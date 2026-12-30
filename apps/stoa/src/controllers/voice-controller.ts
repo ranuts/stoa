@@ -24,11 +24,20 @@ export interface VoiceControllerHooks {
   showNotice: (msg: string) => void;
 }
 
+/** What dictation needs from the computer; tests bring their own. */
+const defaultIo = {
+  resolveBackend: resolveBestSttBackend,
+  record: startVoiceRecording,
+  transcribe: transcribeAudioFile,
+  remove: (wav: string): Promise<void> => fs.unlink(wav).catch(() => undefined),
+};
+export type VoiceIo = typeof defaultIo;
+
 /**
  * Encapsulates voice dictation (STT), neural Read-Aloud (TTS), temp WAV cleanup,
  * and warm whisper-server lifecycle teardown extracted from App.tsx.
  */
-export function createVoiceController(hooks: VoiceControllerHooks) {
+export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo = defaultIo) {
   const { desktop, store, focusComposer, showNotice } = hooks;
 
   let voiceHandle: VoiceRecordingHandle | null = null;
@@ -59,8 +68,17 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
     });
   });
 
-  /** A recording that could not be turned into text yet, and where the text belongs. */
-  let keptRecording: { wav: string; threadId: string } | null = null;
+  /** By conversation, the recording that could not be turned into text yet. */
+  const keptRecordings = new Map<string, { wav: string; isSilent: boolean }>();
+  const keepRecording = (threadId: string, wav: string, isSilent: boolean) => {
+    // Only the latest one in which nothing was heard is worth its space
+    for (const [id, kept] of [...keptRecordings]) {
+      if (!kept.isSilent) continue;
+      keptRecordings.delete(id);
+      void io.remove(kept.wav);
+    }
+    keptRecordings.set(threadId, { wav, isSilent });
+  };
   let voiceStartInFlight = false;
   let voiceStartCancelled = false;
 
@@ -109,7 +127,7 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
 
   async function transcribe(wav: string, threadId: string, backend: typeof activeSttBackend, isRetry: boolean) {
     try {
-      const text = await transcribeAudioFile(wav, {
+      const text = await io.transcribe(wav, {
         language: voiceLang(),
         backend: backend ?? undefined,
       });
@@ -117,10 +135,16 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
         store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text), threadId);
         focusComposer();
         showNotice(tr(store.locale(), "voice.added"));
+      } else if (!isRetry) {
+        keepRecording(threadId, wav, true);
+        showNotice(tr(store.locale(), "voice.notHeard"));
+        return;
+      } else {
+        showNotice(tr(store.locale(), "voice.notHeardAgain"));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!isRetry) keptRecording = { wav, threadId };
+      if (!isRetry) keepRecording(threadId, wav, false);
       const kept = isRetry
         ? tr(store.locale(), "voice.recordingAt", { path: wav })
         : tr(store.locale(), "voice.recordingKept");
@@ -135,7 +159,7 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
       showNotice(`${problem}\n${kept}`);
       return;
     }
-    void fs.unlink(wav).catch(() => undefined);
+    void io.remove(wav);
   }
 
   async function handleToggleVoiceDictation() {
@@ -153,18 +177,19 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
     voiceStartInFlight = true;
     voiceStartCancelled = false;
     try {
-      const backend = await resolveBestSttBackend({
+      const backend = await io.resolveBackend({
         baseUrl: store.cloudConfig().baseUrl,
         apiKey: store.cloudConfig().apiKey,
       });
       if (voiceStartCancelled) return;
 
-      const kept = keptRecording;
+      const threadId = store.activeSessionId();
+      const kept = keptRecordings.get(threadId);
       // In another conversation the microphone means something new
-      if (kept?.threadId === store.activeSessionId()) {
-        keptRecording = null;
+      if (kept) {
+        keptRecordings.delete(threadId);
         voiceTranscribing.set(true);
-        await transcribe(kept.wav, kept.threadId, backend, true);
+        await transcribe(kept.wav, threadId, backend, true);
         voiceTranscribing.set(false);
         return;
       }
@@ -175,7 +200,7 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
           if (backend.kind === "whisper-local" && backend.whisperModel) {
             void ensureWarmWhisperServer(backend.whisperModel);
           }
-          const handle = await startVoiceRecording(backend.recorder);
+          const handle = await io.record(backend.recorder);
           if (voiceStartCancelled) {
             await handle.cancel().catch(() => undefined);
             return;

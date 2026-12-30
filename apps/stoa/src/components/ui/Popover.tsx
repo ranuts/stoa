@@ -1,4 +1,4 @@
-import { View, type JSX } from "nsh";
+import { createMotion, View, type JSX } from "nsh";
 import { Z_LAYER } from "./layers";
 
 export interface PopoverProps {
@@ -15,15 +15,26 @@ export interface PopoverProps {
  * Uses Stoa's standard popover tokens (`rounded-2xl bg-popover border border-border shadow-xl`).
  */
 export function Popover(props: PopoverProps) {
-  const anchorClass = () =>
-    props.placement() === "down" ? "top-full mt-2" : "bottom-full mb-2";
-
   return (
     <If when={props.open()}>
+      <PopoverCard {...props} />
+    </If>
+  );
+}
+
+function PopoverCard(props: PopoverProps) {
+  const anchorClass = () =>
+    props.placement() === "down" ? "top-full mt-2" : "bottom-full mb-2";
+  const motion = createMotion({
+    enter: { keyframes: { opacity: [0, 1], translateY: [props.placement() === "down" ? -6 : 6, 0] } },
+    duration: 140,
+  });
+
+  return (
       <View
         accessibilityLabel={props.accessibilityLabel}
         focusable={false}
-        style={{ zIndex: Z_LAYER.POPOVER }}
+        style={{ zIndex: Z_LAYER.POPOVER, ...motion.style }}
         class={`absolute ${anchorClass()} ${props.widthClass ?? "left-0 right-0"} ${
           props.cardClass ??
           "rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden"
@@ -32,6 +43,5 @@ export function Popover(props: PopoverProps) {
       >
         {props.children}
       </View>
-    </If>
   );
 }

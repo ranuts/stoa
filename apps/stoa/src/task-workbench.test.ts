@@ -26,15 +26,15 @@ test("in a narrow window the list and the files take turns", async () => {
   expect(app.texts()).toContain(en.task.openScheduled);
 });
 
-test("thinking shows next to the composer while it is on", async () => {
+test("thinking is named with the model while it is on", async () => {
   const app = await openApp();
   await app.press("think");
-  expect(app.texts().some((text) => text.includes(en.task.thinkTag))).toBe(true);
+  expect(app.count(`label:${en.task.whereLabel}: ${en.task.runsAuto}, ${en.task.webTag}, ${en.task.thinkTag}`)).toBe(1);
 });
 
-test("the permission a CLI really runs with shows next to the composer", async () => {
+test("the permission a CLI really runs with is named with the model", async () => {
   const app = await openApp();
-  const shows = () => app.texts().some((text) => text.includes("Claude Code: auto"));
+  const shows = () => app.count(`label:${en.task.whereLabel}: ${en.task.runsAuto}, ${en.task.webTag}, Claude Code: auto`) === 1;
   expect(shows()).toBe(false);
   await app.press("use claude");
   expect(shows()).toBe(true);
@@ -46,7 +46,7 @@ test("steps set to stay folded show one line while it works, until the user open
   const open = steps();
   await app.press("fold steps");
   expect(steps()).toBeLessThan(open);
-  await app.press("role:button[read file src/a.ts]");
+  await app.press(`text:${app.texts().find((text) => text.startsWith("cd ~/project"))}`);
   expect(steps()).toBe(open);
 });
 
@@ -67,4 +67,19 @@ test("a long step of a plan wraps inside the window", async () => {
   if (!step) throw new Error("the step is not on screen");
   expect(step.x + step.width <= 860).toBe(true);
   expect(step.height > 30).toBe(true);
+});
+
+test("a request with a file attached is sent now, as a task would lose the file", async () => {
+  const app = await openApp();
+  await app.press("type schedule");
+  expect(app.texts()).toContain(en.task.scheduleHint);
+  await app.press("attach file");
+  expect(app.texts().includes(en.task.scheduleHint)).toBe(false);
+});
+
+test("the start of the app does not claim that no model is ready", async () => {
+  const app = await openApp();
+  expect(app.texts()).toContain(en.task.needsModel);
+  await app.press("toggle launching");
+  expect(app.texts().includes(en.task.needsModel)).toBe(false);
 });

@@ -1,0 +1,166 @@
+import { folderInCopy, workCopies as gitCopies, type WorkCopies } from "../harness/work-copy";
+import { moveThreadBackups } from "../harness/hitl";
+import { tr } from "../i18n";
+import type { AppStore } from "../store/useAppStore";
+import type { Session, WorkCopy } from "../types";
+
+export interface WorkCopyHooks {
+  store: AppStore;
+  showNotice: (msg: string) => void;
+  ownThread: (id: string) => Session | undefined;
+  updateOwn: (id: string, fn: (s: Session) => Session) => void;
+  ensureMessagesLoaded: (id: string) => Promise<boolean>;
+  refreshWorkspaceFiles?: (dir: string) => Promise<void>;
+  /** Whether a reply changes files in there. */
+  isFolderTaken: (folder: string) => boolean;
+  isAnswering: (sessionId: string) => boolean;
+  /** A folder or a thread that something may wait for is free again. */
+  onFree: () => void;
+  workCopies?: WorkCopies;
+}
+
+/** Replaces a folder in every text of a value, such as the steps of a reply. */
+export function withFolder<T>(value: T, from: string, to: string): T {
+  if (typeof value === "string") return value.replaceAll(from, to) as T;
+  if (Array.isArray(value)) return value.map((item) => withFolder(item, from, to)) as T;
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withFolder(item, from, to)])) as T;
+}
+
+/** The copies in which threads change files while another one works in the same folder. */
+export function createWorkCopyActions(hooks: WorkCopyHooks) {
+  const { store, showNotice, ownThread, updateOwn } = hooks;
+  const git = hooks.workCopies ?? gitCopies;
+  /** Threads whose copy is being merged or deleted, with the folder that changes meanwhile. */
+  const busy = new Map<string, string>();
+  const L = (key: Parameters<typeof tr>[1], params?: Record<string, string | number>) => tr(store.locale(), key, params);
+  const reasonOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  /** A program finds its earlier conversation only in the folder it had it in. */
+  const setCopy = (id: string, workCopy: WorkCopy | undefined) =>
+    updateOwn(id, (s) => ({ ...s, workCopy, cliSessionIds: undefined, cliSyncedIds: undefined }));
+
+  /** Deletes the copy. The steps of the replies name files in it, which are those of the project from now on. */
+  async function finish(id: string, copy: WorkCopy): Promise<void> {
+    updateOwn(id, (s) => ({ ...s, messages: withFolder(s.messages, copy.root, copy.repo) }));
+    setCopy(id, undefined);
+    // Its folder may have been deleted by hand
+    await git.removeWorkCopy(copy, id).catch(() => undefined);
+  }
+
+  /** The folder of the thread's copy; empty while it has one of another project. */
+  async function copyOf(id: string, project: string): Promise<{ folder: string } | null> {
+    const copy = ownThread(id)?.workCopy;
+    if (!copy) return null;
+    if (await git.isCopyThere(copy)) return { folder: copy.project === project ? folderInCopy(copy) : "" };
+    setCopy(id, undefined);
+    showNotice(L("workCopy.gone"));
+    return null;
+  }
+
+  /** Makes a copy for the thread and returns its folder, or null when that is not possible. */
+  async function make(id: string, folder: string): Promise<string | null> {
+    try {
+      const project = await git.projectOf(folder);
+      if (!project) return null;
+      const copy = await git.createWorkCopy(folder, project, id);
+      if (!copy) return null;
+      if (!ownThread(id)) {
+        await git.removeWorkCopy(copy, id);
+        return null;
+      }
+      setCopy(id, copy);
+      updateOwn(id, (s) => ({ ...s, workspaceDir: folder }));
+      showNotice(L("workCopy.made"));
+      return folderInCopy(copy);
+    } catch (err) {
+      showNotice(L("workCopy.makeFailed", { error: reasonOf(err) }));
+      return null;
+    }
+  }
+
+  /** The project whose files change with those of the folder: git's, or just the folder. */
+  const rootOf = async (folder: string): Promise<string> =>
+    (await git.projectOf(folder).catch(() => null))?.root ?? folder;
+
+  /** After a reply: a copy in which nothing was made goes, and of any other the thread shows what there is. */
+  async function settle(id: string): Promise<void> {
+    const copy = ownThread(id)?.workCopy;
+    if (!copy) return;
+    try {
+      const [{ length: changed }, ignored] = await Promise.all([git.changesInCopy(copy), git.ignoredInCopy(copy)]);
+      if (changed > 0 || ignored.length > 0) {
+        updateOwn(id, (s) => (s.workCopy ? { ...s, workCopy: { ...s.workCopy, changed, ignored } } : s));
+        return;
+      }
+      await finish(id, copy);
+    } catch {
+      // The copy stays, and merging says what is wrong with it
+    }
+  }
+
+  /** Runs `work` while neither the thread nor its project may change otherwise. */
+  async function whileFree(id: string, needsProject: boolean, work: (copy: WorkCopy) => Promise<void>): Promise<void> {
+    const copy = ownThread(id)?.workCopy;
+    if (!copy || busy.has(id)) return;
+    if (hooks.isAnswering(id)) {
+      showNotice(L("workCopy.stillAnswering"));
+      return;
+    }
+    if (needsProject && (hooks.isFolderTaken(copy.repo) || [...busy.values()].includes(copy.repo))) {
+      showNotice(L("workCopy.projectBusy"));
+      return;
+    }
+    busy.set(id, needsProject ? copy.repo : "");
+    try {
+      await work(copy);
+    } catch (err) {
+      showNotice(L("workCopy.failed", { error: reasonOf(err) }));
+    } finally {
+      busy.delete(id);
+      hooks.onFree();
+    }
+  }
+
+  const merge = (id: string): Promise<void> =>
+    whileFree(id, true, async (copy) => {
+      if (!(await hooks.ensureMessagesLoaded(id))) return;
+      const result = await git.mergeWorkCopy(copy, id);
+      if (result.state === "unresolved") {
+        showNotice(L("workCopy.unresolved", { files: result.files.join(", ") }));
+        return;
+      }
+      if (result.state === "conflict") {
+        updateOwn(id, (s) => ({ ...s, workCopy: { ...result.copy, changed: s.workCopy?.changed } }));
+        showNotice(L("workCopy.conflict", { count: result.files.length }));
+        return;
+      }
+      // Merged is merged, whatever fails from here on
+      updateOwn(id, (s) => ({ ...s, workCopy: result.copy }));
+      await moveThreadBackups(id, copy.root, copy.repo);
+      const ignored = await git.ignoredInCopy(copy);
+      if (ignored.length > 0) updateOwn(id, (s) => ({ ...s, workCopy: { ...result.copy, ignored } }));
+      else await finish(id, copy);
+      if (store.workspaceDir() === copy.project) await hooks.refreshWorkspaceFiles?.(copy.project);
+      showNotice(L("workCopy.merged", { count: result.files.length }));
+    });
+
+  const discard = (id: string): Promise<void> =>
+    whileFree(id, false, async (copy) => {
+      if (!(await hooks.ensureMessagesLoaded(id))) return;
+      await finish(id, copy);
+      showNotice(L("workCopy.discarded"));
+    });
+
+  return {
+    rootOf,
+    copyOf,
+    make,
+    settle,
+    merge,
+    discard,
+    isBusy: (id: string): boolean => busy.has(id),
+    isMergingInto: (folder: string): boolean =>
+      [...busy.values()].some((repo) => repo !== "" && (`${folder}/`.startsWith(`${repo}/`) || `${repo}/`.startsWith(`${folder}/`))),
+  };
+}

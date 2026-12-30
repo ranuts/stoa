@@ -546,6 +546,13 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
   return startPromise;
 }
 
+/** What was said. For silence whisper writes only what it heard instead, such as `[BLANK_AUDIO]` or `(music)`. */
+export function spokenText(transcript: string): string {
+  const spoken = transcript.replace(/\[[^\]]*\]|\([^)]*\)|（[^）]*）|【[^】]*】|\*[^*]*\*/g, "");
+  return /[\p{L}\p{N}]/u.test(spoken) ? transcript.trim() : "";
+}
+
+/** The text of a recording, empty when nobody spoke in it. */
 export async function transcribeAudioFile(
   wavPath: string,
   opts?: { language?: SpeechLang; backend?: SttBackendResolution },
@@ -595,7 +602,7 @@ export async function transcribeAudioFile(
     if (res.code !== 0) throw new Error(res.stderr.trim() || `curl exit ${res.code}`);
     const parsed = JSON.parse(res.stdout) as { text?: string; error?: { message?: string } };
     if (parsed.error?.message) throw new Error(parsed.error.message);
-    return (parsed.text ?? "").trim();
+    return spokenText(parsed.text ?? "");
   }
 
   const modelPath = backend?.whisperModel ?? (await findLocalWhisperModel());
@@ -628,7 +635,7 @@ export async function transcribeAudioFile(
       if (res.code === 0 && res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout) as { text?: string };
         if (typeof parsed.text === "string" && parsed.text.trim()) {
-          return parsed.text.trim();
+          return spokenText(parsed.text);
         }
       }
     } catch {
@@ -675,8 +682,10 @@ export async function transcribeAudioFile(
       }
     });
   });
-  return splitLines(out)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .join(" ");
+  return spokenText(
+    splitLines(out)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .join(" "),
+  );
 }

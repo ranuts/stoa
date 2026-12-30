@@ -94,9 +94,13 @@ function App() {
                 prompt: LONG.word,
                 intervalMins: 240,
                 enabled: true,
+                workspaceDir: `/Users/me/${LONG.word}`,
               }))
             }
+            folder={() => `/Users/me/${LONG.word}`}
+            onPickFolder={async () => null}
             onAddTask={nothing}
+            onEditTask={nothing}
             onToggleTask={nothing}
             onRunTaskNow={nothing}
             onDeleteTask={nothing}

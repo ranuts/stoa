@@ -576,7 +576,7 @@ export function Composer(props: ComposerProps) {
       >
         <Icon
           name={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? "square" : "arrow-up"}
-          size={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? 11 : props.desktop ? 14 : 16}
+          size={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? (props.desktop ? 11 : 15) : props.desktop ? 14 : 16}
           tone={
             props.isGenerating() || props.canSend()
               ? "primary-foreground"

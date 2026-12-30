@@ -1,13 +1,13 @@
 import { signal } from "nsh";
-import { expect, test } from "nsh/test";
+import { describe, expect, test } from "nsh/test";
 import {
   type CliAuthStatus,
   type DetectedCliAgent,
   parseCodexLoginStatusOutput,
   readyCliProviderIds,
 } from "../cli-backend";
-import { refreshCliStatus, registerCliStatus } from "./cli-status";
-import { createAppStore } from "./useAppStore";
+import { refreshCliStatus, registerCliStatus, registerFirstModel } from "./cli-status";
+import { createAppStore, type AppStore } from "./useAppStore";
 
 const claude = (authStatus: CliAuthStatus): DetectedCliAgent => ({
   id: "claude",
@@ -90,4 +90,38 @@ test("the status is refreshed when the user comes back or opens the model menu",
   expect(since(() => store.activePopover.set(null))).toBe(0);
   await scanFinds("ready");
   expect(store.cloudProviderModels()["claude-cli"]).toEqual(["sonnet"]);
+});
+
+describe("at the first use, a signed-in subscription answers without being chosen", () => {
+  const start = (prepare: (store: AppStore) => void = () => {}) => {
+    const store = createAppStore(false);
+    prepare(store);
+    const picked: string[] = [];
+    registerFirstModel(store, () => store.readyClis()[0] ?? null, (cli) => picked.push(cli.id));
+    store.hydrated.set(true);
+    expect(picked).toEqual([]);
+    store.isFirstUse.set(true);
+    return { store, picked };
+  };
+
+  test("once, as soon as it is found", async () => {
+    await scanFinds("needs_login");
+    const { picked } = start();
+    expect(picked).toEqual([]);
+    await scanFinds("ready");
+    expect(picked).toEqual(["claude"]);
+    await scanFinds("needs_login");
+    await scanFinds("ready");
+    expect(picked).toEqual(["claude"]);
+  });
+
+  test("not over what the user already uses", async () => {
+    await scanFinds("ready");
+    const talked = start((store) =>
+      store.sessions.set([{ id: "s", title: "s", messages: [{ id: "u", role: "user", content: "Hi" }] }]),
+    );
+    expect(talked.picked).toEqual([]);
+    expect(start((store) => store.cloudProviderKeys.set({ deepseek: "sk-saved" })).picked).toEqual([]);
+    expect(start((store) => store.runningModelId.set("qwen")).picked).toEqual([]);
+  });
 });

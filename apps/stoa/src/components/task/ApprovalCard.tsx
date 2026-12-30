@@ -26,8 +26,12 @@ export function ApprovalCard(props: {
   const keys = detectPlatform() === "macos" ? "⌘↵" : "Ctrl+↵";
   const button = desktop ? "h-8 rounded-lg" : "h-11 flex-1 rounded-xl";
 
+  const quietButton = `${button} px-3 hover:bg-muted items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
+    desktop ? "" : "bg-secondary"
+  }`;
+
   const finish = (decision: ApprovalOutcome["decision"]) => {
-    props.pending()?.resolve({ decision, feedback: feedback().trim() || undefined });
+    props.pending()?.resolve({ decision, feedback: (wantsOther() && feedback().trim()) || undefined });
   };
   const allow = () => finish(remember() && canRemember() ? "allow-session" : "allow-once");
 
@@ -51,6 +55,12 @@ export function ApprovalCard(props: {
     );
     cleanup(() => offs.forEach((off) => off()));
   });
+
+  const otherWay = () => (
+    <View role="button" class={quietButton} onPress={() => wantsOther.update((v) => !v)}>
+      <Text class="text-sm text-foreground">{wantsOther() ? L("common.cancel") : L("task.otherWay")}</Text>
+    </View>
+  );
 
   return (
     <View
@@ -115,17 +125,12 @@ export function ApprovalCard(props: {
           </View>
         </If>
         <View class="flex-row items-center justify-end gap-2">
-          <View
-            role="button"
-            class={`${button} px-3 hover:bg-muted items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
-              desktop ? "" : "bg-secondary"
-            }`}
-            onPress={() => wantsOther.update((v) => !v)}
-          >
-            <Text class="text-sm text-foreground">
-              {wantsOther() ? L("common.cancel") : L("task.otherWay")}
-            </Text>
-          </View>
+          <If when={desktop || wantsOther()}>{otherWay()}</If>
+          <If when={!wantsOther()}>
+            <View role="button" class={quietButton} onPress={() => finish("deny")}>
+              <Text class="text-sm text-foreground">{L("task.deny")}</Text>
+            </View>
+          </If>
           <View
             role="button"
             class={`${button} px-3.5 flex-row items-center justify-center gap-2 hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
@@ -151,6 +156,10 @@ export function ApprovalCard(props: {
             </If>
           </View>
         </View>
+        {/* Three buttons in a row do not fit on a small phone */}
+        <If when={!desktop && !wantsOther()}>
+          <View class="flex-row">{otherWay()}</View>
+        </If>
       </View>
     </View>
   );

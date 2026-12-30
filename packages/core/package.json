@@ -9,6 +9,7 @@
     "./types": "./src/types.ts",
     "./secret-mask": "./src/secret-mask.ts",
     "./markdown": "./src/markdown.ts",
+    "./work-copy": "./src/work-copy.ts",
     "./protocol": "./src/protocol/index.ts"
   },
   "dependencies": {

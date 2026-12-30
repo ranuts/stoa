@@ -1,9 +1,7 @@
-import { signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
 import { isLiveFactQuery } from "./harness/agent-runner";
-import type { WebSetupDecision } from "./components/WebSetupModal";
 import { createModalQueues } from "./controllers/modal-queues";
-import type { PendingApprovalState, PendingAskUserState } from "./harness/approvals";
+import { createAppStore } from "./store/useAppStore";
 import type { ApprovalRequest } from "./harness";
 import {
   appNotifications,
@@ -15,27 +13,13 @@ import {
   recordProviderSuccess,
   resetProviderPoolForTests,
 } from "./inference/provider-pool";
-import type { DoneAlert } from "./storage";
 import { selectToolsForTurn } from "./harness/tools/schema";
 
 function makeQueues() {
-  const store = {
-    pendingApproval: signal<PendingApprovalState | null>(null),
-    pendingAskUser: signal<PendingAskUserState | null>(null),
-    pendingWebSetup: signal<{
-      query: string;
-      resolve: (d: WebSetupDecision) => void;
-    } | null>(null),
-    locale: signal<"en" | "zh">("en"),
-    activeSessionId: signal("sess-1"),
-    generatingSessionId: signal<string | null>(null),
-    drawerOpen: signal(false),
-    mainView: signal<"chat" | "scheduled">("chat"),
-    notifyDone: signal<DoneAlert>("background"),
-    notifyApproval: signal(true),
-    notifyQuestion: signal(true),
-  };
-  return { store, queues: createModalQueues(store) };
+  const store = createAppStore(false);
+  store.locale.set("en");
+  const open = store.activeSessionId();
+  return { store, open, queues: createModalQueues(store) };
 }
 
 const shellCall: ApprovalRequest = {
@@ -77,12 +61,12 @@ describe("Modal queues & local small-model optimizations", () => {
     expect(isLiveFactQuery("Explain quicksort in TypeScript")).toBe(false);
   });
 
-  test("createModalQueues serializes concurrent HITL requests in FIFO order and caches non-high session approvals", async () => {
-    const { store, queues } = makeQueues();
-    const { pendingApproval, pendingAskUser, generatingSessionId } = store;
+  test("the requests of a thread are asked one after another, and a grant is remembered for that thread", async () => {
+    const { store, open, queues } = makeQueues();
+    const { pendingApproval, pendingAskUser } = store;
 
-    const p1 = queues.requestAskUser("Q1?", ["A"]);
-    const p2 = queues.requestAskUser("Q2?", ["B"]);
+    const p1 = queues.requestAskUser("Q1?", ["A"], open);
+    const p2 = queues.requestAskUser("Q2?", ["B"], open);
     expect(pendingAskUser()?.question).toBe("Q1?");
     pendingAskUser()?.resolve("A");
     expect(await p1).toBe("A");
@@ -91,57 +75,47 @@ describe("Modal queues & local small-model optimizations", () => {
     expect(await p2).toBe("B");
     expect(pendingAskUser()).toBeNull();
 
-    const a1 = queues.requestToolApproval({
-      toolName: "write_text_file",
-      summary: "Write file",
-      detail: "a.txt",
-      riskLevel: "normal",
-      scopeKey: "write:a.txt",
-    });
-    expect(pendingApproval()?.req.toolName).toBe("write_text_file");
-    pendingApproval()?.resolve({ decision: "allow-session" });
-    expect((await a1).decision).toBe("allow-session");
-
-    // Cached session approval resolves immediately without reopening modal
-    const a2 = await queues.requestToolApproval({
-      toolName: "write_text_file",
-      summary: "Write file",
-      detail: "a.txt",
-      riskLevel: "normal",
-      scopeKey: "write:a.txt",
-    });
-    expect(a2.decision).toBe("allow-session");
-    expect(pendingApproval()).toBeNull();
-
-    // The grant belongs to that thread; another one asks again
-    const sameCall: ApprovalRequest = {
+    const write: ApprovalRequest = {
       toolName: "write_text_file",
       summary: "Write file",
       detail: "a.txt",
       riskLevel: "normal",
       scopeKey: "write:a.txt",
     };
-    generatingSessionId.set("sess-2");
-    const other = queues.requestToolApproval(sameCall);
-    const waiting = queues.requestToolApproval(sameCall);
-    const question = queues.requestAskUser("Q3?", ["C"]);
-    expect(pendingApproval()?.req.detail).toBe("a.txt");
-
-    // Stopping the turn denies what is open and what is still waiting
-    queues.cancelPendingPrompts();
-    expect((await other).decision).toBe("deny");
-    expect((await waiting).decision).toBe("deny");
-    expect(await question).toBe("");
+    const calls = [1, 2, 3].map(() => queues.requestToolApproval(write, open));
+    pendingApproval()?.resolve({ decision: "allow-session" });
+    // Those of the same step that need the same grant have it now
+    expect((await Promise.all(calls)).map((o) => o.decision)).toEqual(Array(3).fill("allow-session"));
+    expect((await queues.requestToolApproval(write, open)).decision).toBe("allow-session");
     expect(pendingApproval()).toBeNull();
-    expect(pendingAskUser()).toBeNull();
+
+    void queues.requestToolApproval(write, "another");
+    expect(pendingApproval()?.sessionId).toBe("another");
+  });
+
+  test("two threads ask side by side: the open one comes first, and stopping one leaves the other's request", async () => {
+    const { store, open, queues } = makeQueues();
+    const theirs = queues.requestToolApproval({ ...shellCall, detail: "theirs" }, "another");
+    expect(store.pendingApproval()?.sessionId).toBe("another");
+    const ours = queues.requestToolApproval({ ...shellCall, detail: "ours" }, open);
+    const question = queues.requestAskUser("Q?", [], open);
+    expect(store.pendingApproval()?.req.detail).toBe("ours");
+    expect(store.taskActivity().needsUserIds.includes("another")).toBe(true);
+
+    queues.cancelPendingPrompts(open);
+    expect((await ours).decision).toBe("deny");
+    expect(await question).toBe("");
+    expect(store.pendingApproval()?.req.detail).toBe("theirs");
+    store.pendingApproval()?.resolve({ decision: "allow-once" });
+    expect((await theirs).decision).toBe("allow-once");
   });
 
   test("a request stays unread in the list until it is answered, however it is answered", async () => {
     clearAllNotifications();
-    const { store, queues } = makeQueues();
-    const approval = queues.requestToolApproval(shellCall);
-    const repeated = queues.requestToolApproval(shellCall);
-    const question = queues.requestAskUser("Which folder?", []);
+    const { store, open, queues } = makeQueues();
+    const approval = queues.requestToolApproval(shellCall, open);
+    const repeated = queues.requestToolApproval(shellCall, open);
+    const question = queues.requestAskUser("Which folder?", [], open);
     expect(appNotifications().map((n) => n.title)).toEqual([
       "Stoa has a question for you",
       "Run this command?",

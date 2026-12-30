@@ -1,4 +1,4 @@
-import type { ChatMessage, Session, ToolCallRecord } from "./types";
+import type { ChatMessage, FileEdit, Session, ToolCallRecord } from "./types";
 
 /** What an item is doing, from the user's point of view. */
 export type TaskState = "waiting" | "running" | "queued" | "done";
@@ -10,15 +10,16 @@ export function hasFailed(s: Session): boolean {
 }
 
 export interface TaskActivity {
-  generatingSessionId: string | null;
-  /** The running item needs an approval or an answer. */
-  needsUser: boolean;
-  queuedSessionIds: string[];
+  runningIds: readonly string[];
+  /** Those that wait for an approval or an answer. */
+  needsUserIds: readonly string[];
+  queuedIds: readonly string[];
 }
 
 export function taskStateOf(id: string, activity: TaskActivity): TaskState {
-  if (activity.generatingSessionId === id) return activity.needsUser ? "waiting" : "running";
-  return activity.queuedSessionIds.includes(id) ? "queued" : "done";
+  if (activity.needsUserIds.includes(id)) return "waiting";
+  if (activity.runningIds.includes(id)) return "running";
+  return activity.queuedIds.includes(id) ? "queued" : "done";
 }
 
 export interface TaskGroups {
@@ -82,30 +83,49 @@ export interface ChangedFile {
 }
 
 const FAILED_WRITE = /^(?:Error|Blocked|User denied)/;
+/** The steps with which Claude Code writes files. */
+const CLI_WRITES: ReadonlySet<string> = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+const isOwnWrite = (call: ToolCallRecord) => call.name === "write_text_file" || call.name === "edit_file";
 
 /** The files a reply wrote, each with every write made to it. */
 export function changedFiles(reply: ChatMessage | null): ChangedFile[] {
   const byPath = new Map<string, ToolCallRecord[]>();
   for (const call of reply?.toolCalls ?? []) {
-    if (call.name !== "write_text_file" && call.name !== "edit_file") continue;
-    if (FAILED_WRITE.test(call.result ?? "")) continue;
-    const path = writeArgs(call).path;
-    if (path) byPath.set(path, [...(byPath.get(path) ?? []), call]);
+    if (call.status === "error" || FAILED_WRITE.test(call.result ?? "")) continue;
+    // Stopped halfway, a step may not have written anything
+    if (call.status === "running") continue;
+    const edits = fileEdits(call);
+    for (const path of new Set(edits.map((e) => e.path))) {
+      const write = call.edits ? { ...call, edits: edits.filter((e) => e.path === path) } : call;
+      byPath.set(path, [...(byPath.get(path) ?? []), write]);
+    }
   }
   return [...byPath].map(([path, writes]) => ({ path, writes }));
 }
 
-export function writeArgs(call: ToolCallRecord): { path: string; before: string; after: string } {
+/** Whether a step writes files, without reading what it wrote. */
+export const isWriteStep = (call: ToolCallRecord) =>
+  call.edits !== undefined || isOwnWrite(call) || CLI_WRITES.has(call.name);
+
+/** What a step wrote into files; nothing for a step that writes none. */
+export function fileEdits(call: ToolCallRecord): FileEdit[] {
+  if (call.edits) return call.edits;
+  if (!isWriteStep(call)) return [];
   try {
     const args = JSON.parse(call.args || "{}") as Record<string, unknown>;
-    const text = (key: string) => (typeof args[key] === "string" ? String(args[key]) : "");
-    return {
-      path: text("path").trim(),
-      before: text("old_str"),
-      after: call.name === "edit_file" ? text("new_str") : text("content"),
-    };
+    const text = (from: Record<string, unknown>, ...keys: string[]) =>
+      String(keys.map((key) => from[key]).find((value) => typeof value === "string") ?? "");
+    const path = text(args, "path", "file_path", "notebook_path").trim();
+    if (!path) return [];
+    const parts = Array.isArray(args.edits) ? (args.edits as Array<Record<string, unknown>>) : [args];
+    return parts.map((part) => ({
+      path,
+      before: text(part, "old_str", "old_string"),
+      after: call.name === "edit_file" ? text(part, "new_str") : text(part, "new_string", "content", "new_source"),
+    }));
   } catch {
-    return { path: "", before: "", after: "" };
+    return [];
   }
 }
 

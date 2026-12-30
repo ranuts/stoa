@@ -51,3 +51,18 @@ test("a growing message parses the same as parsing it in one go", () => {
   const other = "Other\n\nmessage.";
   expect(JSON.stringify(parseStreamingBlocksCached(other))).toBe(JSON.stringify(parseContentBlocks(other)));
 });
+
+test("steps with code and loose lists look the same while they are written and afterwards", () => {
+  for (const full of [
+    "1. Do\n\n   ```py\n   a\n\n   - y\n\n   b\n   ```\n\n2. Next\n\nEnd\n\n~~~\nx\n\ny\n~~~\n\nq",
+    "1. a\n\n1. b\n\n1. c\n\ntext\n\n- x\n\n    - y\n\n        - z\n\n**b**",
+    "1. ```bash\n   a\n\n   b\n   ```\n2. c\n\npara\n\n\n\nlast",
+    "- a\n\nRun this:\n\n   ```bash\n   ls\n   ```\n\nend",
+    "Before\n\n$$\na = 1\n\nb = 2\n$$\n\nafter\n\nend",
+    "1. a\n\n1. b\n\n2. c\n\n5. d\n\n- e\n\nend",
+    "1.  ```py\n    if a:\n        b\n    ```\n2.  c\n\nend",
+  ]) {
+    for (let i = 1; i <= full.length; i++) parseStreamingBlocksCached(full.slice(0, i));
+    expect(JSON.stringify(parseStreamingBlocksCached(full))).toBe(JSON.stringify(parseContentBlocks(full)));
+  }
+});

@@ -22,6 +22,17 @@ function App() {
       modelName: "claude-sonnet-4-5-20250929",
     },
   ]);
+  const readOnly = signal(false);
+  const changeReply = (over: Partial<ChatMessage>) =>
+    messages.update((list) => list.map((m) => (m.role === "assistant" ? { ...m, ...over } : m)));
+  const changes: Array<[label: string, apply: () => void]> = [
+    ["fail", () => changeReply({ content: "Error: No answer", error: "No answer", errorFix: "settings" })],
+    ["fail midway", () => changeReply({ content: "Half", error: "No answer" })],
+    ["cut short", () => changeReply({ truncated: true })],
+    ["redo stopped", () => changeReply({ content: "", interrupted: true, versions: [{ content: "Good" }, { content: "" }], activeVersionIndex: 1 })],
+    ["changed a file", () => changeReply({ deliverables: [{ path: "src/login.ts", action: "edited", toolCallId: "t", timestamp: 1 }] })],
+    ["read only", () => readOnly.set(true)],
+  ];
   return (
     <View class="flex-1 bg-background">
       <MessageList
@@ -34,10 +45,20 @@ function App() {
         onForkFromMessage={(id) => note(`fork:${id}`)}
         onQuoteReply={() => note("quote")}
         onRegenerate={(id) => note(`regenerate:${id}`)}
-        onQuickPrompt={() => {}}
+        onSwitchVersion={(id, index) => note(`version:${id}:${index}`)}
+        onOpenModels={() => note("models")}
+        readOnly={readOnly}
+        onQuickPrompt={() => note("continue")}
         onOpenArtifact={(art) => note(`preview:${art.title}`)}
         onCopied={note}
       />
+      <View class="flex-row gap-2">
+        {changes.map(([label, apply]) => (
+          <View role="button" onPress={apply}>
+            <Text class="text-xs text-muted-foreground">{label}</Text>
+          </View>
+        ))}
+      </View>
       <Text class="text-xs text-muted-foreground">{`log ${log().join(",")}`}</Text>
       <ActionMenuHost locale={() => "en"} />
     </View>

@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import en from "../locales/en.json";
 import { LONG } from "./long-names";
 
 type App = Awaited<ReturnType<typeof open>>;
@@ -65,6 +66,7 @@ test("a changed file shows its name, however long the folders before it are", as
   for (const size of WINDOWS) {
     const app = await openPages(size);
     await app.press("open changed files");
+    await app.press(en.task.seeChanges);
     const name = await app.layout("text:stream_guard_settings.fixture.ts");
     if (!name) throw new Error(`the file name is not on screen at ${size.width}`);
     expect(name.x > 0 && name.x + name.width < size.width).toBe(true);

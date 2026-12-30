@@ -1,5 +1,5 @@
 import { wholeRequest } from "../harness/rag";
-import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef, untracked } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, List, type ListRef, screenReaderEnabled, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -14,6 +14,8 @@ import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import { ResultHeader } from "./task/ResultHeader";
+import { RunningSteps } from "./task/RunningSteps";
 import { TurnProcessView } from "./TurnProcessView";
 
 export interface StreamingOverlay {
@@ -32,6 +34,10 @@ export interface MessageListProps {
   olderOnComputer?: () => number;
   messages: () => ChatMessage[];
   streamingOverlay?: () => StreamingOverlay | null;
+  /** The open conversation is stopped at a question or an approval. */
+  waiting?: () => boolean;
+  /** How many milliseconds this phone is ahead of the computer that answers. */
+  clockGap?: () => number;
   isGenerating: () => boolean;
   progressDots: () => string;
   /** How much of the steps shows; "auto" without it. */
@@ -40,6 +46,8 @@ export interface MessageListProps {
   onForkFromMessage?: (msgId: string) => void;
   onQuoteReply?: (excerpt: string) => void;
   onRegenerate: (msgId: string) => void;
+  /** Opens the models page, for a failed reply that another model or its settings would fix. */
+  onOpenModels?: () => void;
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
   onEnableWebAndRetry?: (msgId: string) => void;
@@ -92,9 +100,22 @@ function formatMetrics(m: TurnMetrics, locale: Locale): string {
   return parts.join(" · ");
 }
 
+/** By then a card that was added to the list has its place. */
+const CARD_LAYOUT_MS = 60;
+
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
+  let wasGenerating = false;
+  effect(() => {
+    const isGenerating = props.isGenerating();
+    // The card with the changed files appears below the text once the reply is done
+    if (wasGenerating && !isGenerating && !untracked(showJumpBottom)) {
+      const id = setTimeout(() => listRef?.scrollToEnd({ animated: true }), CARD_LAYOUT_MS);
+      cleanup(() => clearTimeout(id));
+    }
+    wasGenerating = isGenerating;
+  });
   const viewportHeight = signal<number>(0);
   const dynamicMinHeight = computed(() => {
     const vh = viewportHeight();
@@ -390,7 +411,9 @@ export function MessageList(props: MessageListProps) {
             const ov = liveOverlay();
             if (ov) return ov.content; // already stripped in agent-runner
             const raw = msg().content;
-            return isUser() ? raw : stripLeakedToolCalls(raw);
+            if (isUser()) return raw;
+            // A reply that failed before its first word has its error as its text too
+            return msg().error && raw === `Error: ${msg().error}` ? "" : stripLeakedToolCalls(raw);
           });
           const liveReasoning = computed(() => liveOverlay()?.reasoning ?? msg().reasoning ?? "");
           const isLastMessage = computed(() => globalIdx() === totalMessages() - 1);
@@ -403,6 +426,12 @@ export function MessageList(props: MessageListProps) {
               : parseCompletedBlocksCached(msg().id, liveContent()),
           );
           const showThink = computed(() => reasoningToggled()[msg().id] ?? processView() === "open");
+          let wasRunning = false;
+          effect(() => {
+            if (isStreamingThis()) wasRunning = true;
+          });
+          const changedNames = () =>
+            (msg().deliverables ?? []).map((d) => d.path.split(/[/\\]/).pop() || d.path);
           const isEditing = computed(() => editingMsgId() === msg().id);
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
@@ -410,15 +439,17 @@ export function MessageList(props: MessageListProps) {
             () => !isUser() && isLastMessage() && totalMessages() >= 3,
           );
 
-          const isSettled = computed(() => isUser() || (!isStreamingThis() && Boolean(liveContent())));
+          const error = computed(() => (isUser() || isStreamingThis() ? undefined : msg().error));
+          const actionText = () => (isUser() ? msg().content : liveContent() || (error() ?? ""));
+          const isSettled = computed(() => isUser() || (!isStreamingThis() && Boolean(actionText())));
           const showsButtons = () => !isPhone && (isUser() ? !props.readOnly?.() : isSettled());
           const hasSources = () => !isUser() && (msg().sources?.length ?? 0) > 0;
           const hasVersions = () => !isUser() && (msg().versions?.length ?? 0) > 1;
           const isSelecting = computed(() => selectingMsgId() === msg().id);
           const showsPhoneRow = () =>
             isPhone &&
-            isSettled() &&
-            (hasSources() || hasVersions() || isSelecting() || screenReaderEnabled());
+            !isStreamingThis() &&
+            (hasVersions() || (isSettled() && (hasSources() || isSelecting() || screenReaderEnabled())));
           // A row of buttons under a request already sets it apart from its answer
           const gapBelow = () => {
             if (needsViewportSpace()) return "mb-4";
@@ -456,12 +487,12 @@ export function MessageList(props: MessageListProps) {
                       selectable={!isPhone || isSelecting()}
                       onLongPress={
                         isPhone && isSettled() && !isSelecting()
-                          ? () => void openActions(msg(), isUser() ? msg().content : liveContent())
+                          ? () => void openActions(msg(), actionText())
                           : undefined
                       }
                       class={
                         isUser()
-                          ? "max-w-full px-4 py-2.5 rounded-3xl bg-muted overflow-hidden"
+                          ? "max-w-full px-4 py-2.5 rounded-2xl bg-accent/10 overflow-hidden"
                           : "w-full"
                       }
                     >
@@ -480,7 +511,24 @@ export function MessageList(props: MessageListProps) {
                       </If>
 
                       {/* Unified Turn Process: Borderless Reasoning + Tool Steps */}
-                      <If when={!isUser()}>
+                      <If when={isStreamingThis()}>
+                        <View class="mb-4">
+                          <RunningSteps
+                            locale={currentLocale}
+                            reply={msg}
+                            reasoning={liveReasoning}
+                            written={() => liveContent().length}
+                            waiting={props.waiting}
+                            clockGap={props.clockGap}
+                            processView={processView}
+                            toggled={() => processToggled()[msg().id] ?? null}
+                            onToggle={(open) =>
+                              processToggled.update((prev) => ({ ...prev, [msg().id]: open }))
+                            }
+                          />
+                        </View>
+                      </If>
+                      <If when={!isUser() && !isStreamingThis()}>
                         <TurnProcessView
                           messageId={msg().id}
                           reasoning={liveReasoning}
@@ -510,7 +558,7 @@ export function MessageList(props: MessageListProps) {
                       <Each of={msg().supplements ?? []} key={(s) => s.id}>
                         {(added) => (
                           <View
-                            class="mb-3 self-end max-w-full px-4 py-2.5 rounded-3xl bg-muted overflow-hidden"
+                            class="mb-3 self-end max-w-full px-4 py-2.5 rounded-2xl bg-accent/10 overflow-hidden"
                           >
                             <Text class={isPhone ? "text-base text-foreground" : "text-sm text-foreground"}>
                               {added().text}
@@ -520,7 +568,7 @@ export function MessageList(props: MessageListProps) {
                       </Each>
 
                       {/* Live Agent Task Plan Checklist */}
-                      <If when={!isUser() && Boolean(msg().plan && msg().plan!.length > 0)}>
+                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().plan && msg().plan!.length > 0)}>
                         <View class="mb-3 rounded-2xl bg-secondary border border-border px-3.5 py-2.5 flex-col gap-1.5">
                           <View class="flex-row items-center justify-between">
                             <Text class="text-xs font-medium text-foreground">
@@ -564,16 +612,13 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().error)}>
-                        <Text class="text-sm leading-6 text-destructive">{msg().error}</Text>
-                      </If>
-
                       {/* Interrupted empty reply recovery button */}
                       <If
                         when={
                           !isUser() &&
                           !props.readOnly?.() &&
                           !props.isGenerating() &&
+                          !error() &&
                           !liveContent() &&
                           !liveReasoning()
                         }
@@ -590,24 +635,6 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Waiting for TTFT / Prefill indicator */}
-                      <If
-                        when={
-                          !isUser() &&
-                          isStreamingThis() &&
-                          !liveContent() &&
-                          !liveReasoning() &&
-                          !msg().toolCalls?.length
-                        }
-                      >
-                        <View class="self-start px-3 py-1.5 rounded-full bg-secondary/75 border border-border/50 flex-row items-center gap-2 my-1">
-                          <Icon name="sparkles" size={13} tone="accent" />
-                          <Text class="text-sm font-medium text-muted-foreground">
-                            {`${props.t().generatingLabel}…`}
-                          </Text>
-                        </View>
-                      </If>
-
                       <MarkdownBlocks
                         t={props.t}
                         locale={currentLocale}
@@ -616,6 +643,20 @@ export function MessageList(props: MessageListProps) {
                         onOpenArtifact={props.onOpenArtifact}
                         onOpenWorkspaceFile={props.onOpenWorkspaceFile}
                       />
+
+                      {/* After the text: that is where a phone stands when a reply ends */}
+                      <If when={!isUser() && !isStreamingThis() && changedNames().length > 0}>
+                        <View class="mt-4 rounded-2xl bg-secondary border border-border/60">
+                          <ResultHeader
+                            locale={currentLocale}
+                            reply={msg}
+                            fileNames={changedNames}
+                            large={isPhone}
+                            isNew={wasRunning}
+                            onPress={() => props.onOpenDeliverables?.(msg().id)}
+                          />
+                        </View>
+                      </If>
 
                       {/* Inline Published Artifact Cards (token rounded-2xl card + rounded-lg icon tile) */}
                       <If when={!isUser() && Boolean(msg().artifacts && msg().artifacts!.length > 0)}>
@@ -653,21 +694,38 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Deliverables pill: opens the changes */}
-                      <If when={!isUser() && Boolean(msg().deliverables && msg().deliverables!.length > 0)}>
-                        <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
-                          <View
-                            role="button"
-                            class="min-h-9 px-3 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:bg-muted flex-row items-center gap-1.5"
-                            onPress={() => props.onOpenDeliverables?.(msg().id)}
-                          >
-                            <Icon name="pen-line" size={11} tone="accent" />
-                            <Text class="text-xs font-medium text-foreground">
-                              {tr(currentLocale(), "chatExtra.deliverablesChanged", {
-                                count: msg().deliverables!.length,
-                              })}
+                      <If when={Boolean(error())}>
+                        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
+                          <View class="flex-col gap-0.5">
+                            <Text class="text-sm font-medium text-foreground">
+                              {tr(currentLocale(), "task.failed")}
                             </Text>
+                            <Text class="text-xs leading-5 text-muted-foreground">{error() ?? ""}</Text>
                           </View>
+                          <If when={!props.readOnly?.() && !props.isGenerating()}>
+                            <View class="flex-row flex-wrap items-center gap-2">
+                              <View
+                                role="button"
+                                class="h-11 px-4 rounded-xl bg-primary items-center justify-center active:scale-95"
+                                onPress={() => props.onRegenerate(msg().id)}
+                              >
+                                <Text class="text-sm font-medium text-primary-foreground">
+                                  {tr(currentLocale(), "task.retry")}
+                                </Text>
+                              </View>
+                              <If when={msg().errorFix === "settings" && Boolean(props.onOpenModels)}>
+                                <View
+                                  role="button"
+                                  class="h-11 px-4 rounded-xl bg-secondary items-center justify-center active:scale-95"
+                                  onPress={() => props.onOpenModels?.()}
+                                >
+                                  <Text class="text-sm text-foreground">
+                                    {tr(currentLocale(), "palette.actionModels")}
+                                  </Text>
+                                </View>
+                              </If>
+                            </View>
+                          </If>
                         </View>
                       </If>
 
@@ -686,17 +744,19 @@ export function MessageList(props: MessageListProps) {
                           <Text class="shrink min-w-0 text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.truncatedHint")}
                           </Text>
-                          <View
-                            role="button"
-                            class="shrink-0 px-2 py-0.5 rounded-md bg-primary active:scale-95"
-                            onPress={() =>
-                              props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
-                            }
-                          >
-                            <Text class="text-xs font-medium text-primary-foreground">
-                              {tr(currentLocale(), "process.continueReply")}
-                            </Text>
-                          </View>
+                          <If when={!props.isGenerating()}>
+                            <View
+                              role="button"
+                              class="shrink-0 px-2 py-0.5 rounded-md bg-primary active:scale-95"
+                              onPress={() =>
+                                props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
+                              }
+                            >
+                              <Text class="text-xs font-medium text-primary-foreground">
+                                {tr(currentLocale(), "process.continueReply")}
+                              </Text>
+                            </View>
+                          </If>
                         </View>
                       </If>
 
@@ -705,6 +765,8 @@ export function MessageList(props: MessageListProps) {
                         when={
                           !isUser() &&
                           !isStreamingThis() &&
+                          !props.readOnly?.() &&
+                          !props.isGenerating() &&
                           Boolean(msg().suggestWebSearchRetry) &&
                           Boolean(props.onEnableWebAndRetry)
                         }
@@ -786,7 +848,7 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.messageActions")}
                           class="w-11 h-11 rounded-full items-center justify-center active:bg-muted"
-                          onPress={() => void openActions(msg(), isUser() ? msg().content : liveContent())}
+                          onPress={() => void openActions(msg(), actionText())}
                         >
                           <Text class="text-xs font-medium text-muted-foreground">···</Text>
                         </View>
@@ -812,7 +874,7 @@ export function MessageList(props: MessageListProps) {
                             ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
                         }`}
-                        onPress={() => triggerMsgCopy(msg().id, isUser() ? msg().content : liveContent())}
+                        onPress={() => triggerMsgCopy(msg().id, actionText())}
                       >
                         <If
                           when={copiedMsgId() === msg().id}

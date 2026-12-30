@@ -195,6 +195,15 @@ export class AcpClient {
     this.armIdleClose();
   }
 
+  private isClaimed = false;
+
+  /** Reserves the client for one turn, which `runPromptTurn` ends. */
+  claim(): boolean {
+    if (this.closed || this.isClaimed) return false;
+    this.isClaimed = true;
+    return true;
+  }
+
   get isAlive(): boolean {
     return !this.closed;
   }
@@ -659,6 +668,9 @@ export class AcpClient {
       .then(() => this.runPromptTurnSerial(input));
     // A mode change still under way must not reach into the next turn
     this.turnChain = exec.catch(() => undefined).then(() => this.modeChange);
+    void this.turnChain.then(() => {
+      this.isClaimed = false;
+    });
     return exec;
   }
 
@@ -857,8 +869,23 @@ function poolKeyOf(spec: AcpServerLaunchSpec): string {
   return `${spec.key}::${spec.binaryPath}::${spec.cwd ?? ""}`;
 }
 
-export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec): Promise<AcpClient> {
-  const key = poolKeyOf(spec);
+/**
+ * The client for one turn. A client answers one question at a time, so conversations that are answered
+ * together each get their own, if possible the one that already knows the conversation.
+ */
+export async function claimAcpClient(spec: AcpServerLaunchSpec, sessionId = ""): Promise<AcpClient> {
+  const base = poolKeyOf(spec);
+  for (const [key, client] of activeClients) {
+    if (key.startsWith(base) && client.isAlive && client.knownSessions.has(sessionId) && client.claim()) return client;
+  }
+  for (let n = 1; ; n++) {
+    const client = await getOrCreateAcpClient(spec, n);
+    if (client.claim()) return client;
+  }
+}
+
+export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec, n = 1): Promise<AcpClient> {
+  const key = n > 1 ? `${poolKeyOf(spec)}::${n}` : poolKeyOf(spec);
   const existing = activeClients.get(key);
   if (existing && existing.isAlive) {
     return existing;

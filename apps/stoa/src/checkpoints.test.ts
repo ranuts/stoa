@@ -123,11 +123,13 @@ describe("Checkpoints write what changed and nothing else", () => {
     expect(state?.lostAttachments).toEqual({});
   });
 
-  test("a conversation that is too large says so and keeps no other one from being saved", async () => {
+  test("attachments that are too large say so and keep no other conversation from being saved", async () => {
     const problemsWithTitles: Array<[StorageProblem, string?]> = [];
     onStorageProblem((...problem) => problemsWithTitles.push(problem));
-    const huge = message("a", "x".repeat(9 * 1024 * 1024));
-    await save([thread("huge", [huge]), thread("after", [message("b", "two")])]);
+    const huge = { id: "d", name: "huge.txt", text: "x".repeat(9 * 1024 * 1024), chars: 9 * 1024 * 1024, path: "/huge.txt" };
+    await save([thread("huge", []), thread("after", [message("b", "two")])], {
+      composer: { huge: { draft: "", docs: [huge], images: [] } },
+    });
     expect(problemsWithTitles).toEqual([["thread-too-large", "Title of huge"]]);
     expect(await onDisk("after")).toEqual([message("b", "two")]);
     const index = await fs.readFile(`${dir}/index.json`, "utf8");

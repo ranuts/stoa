@@ -1,10 +1,11 @@
 import { batch } from "nsh";
+import { workCopies } from "../harness/work-copy";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../harness/rag";
 import { deletePersistedThread, markThreadsDeleted } from "../storage";
 import { makeSession, nextId, type AppStore, threadsForDisk } from "../store/useAppStore";
-import type { ImageAttachment } from "../types";
+import type { ImageAttachment, Session } from "../types";
 
 /**
  * Forks the active session up to (and including) `msgId` into a new branched
@@ -52,6 +53,8 @@ export function clearWorkspace(store: AppStore): void {
 export const DELETE_UNDO_MS = 8000;
 
 interface PendingDelete {
+  /** As they were when they were deleted. */
+  threads: Session[];
   store: AppStore;
   ids: string[];
   restore: (ids: string[]) => void;
@@ -76,12 +79,17 @@ export async function finishPendingDeletes(): Promise<void> {
   await Promise.all(pending.map(deleteFiles));
 }
 
-async function deleteFiles({ store, ids }: PendingDelete): Promise<void> {
+async function deleteFiles({ store, ids, threads }: PendingDelete): Promise<void> {
   const alive = new Set(store.sessions().map((s) => s.id));
   const gone = ids.filter((id) => !alive.has(id));
   markThreadsDeleted([...alive], false);
   for (const value of [store.draft, store.pendingImages, store.attachedDocs]) value.forget(gone);
-  await Promise.all(gone.map((id) => deletePersistedThread(id)));
+  const copies = threads.flatMap(({ id, workCopy }) => (workCopy && gone.includes(id) ? [{ id, workCopy }] : []));
+  await Promise.all([
+    ...gone.map((id) => deletePersistedThread(id)),
+    // Its folder may have been deleted by hand
+    ...copies.map(({ id, workCopy }) => workCopies.removeWorkCopy(workCopy, id).catch(() => undefined)),
+  ]);
 }
 
 /**
@@ -89,11 +97,10 @@ async function deleteFiles({ store, ids }: PendingDelete): Promise<void> {
  * `DELETE_UNDO_MS`; the returned function brings the threads back until then.
  */
 export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => void {
-  const running = store.generatingSessionId();
-  if (running && ids.includes(running)) {
-    // The answer ends here, and what has arrived so far is still only in the overlay
-    const overlay = store.streamingOverlay();
-    store.sessions.update((list) => threadsForDisk(list, { sessionId: running, overlay }, [], ""));
+  const runningIds = store.runningIds().filter((id) => ids.includes(id));
+  if (runningIds.length > 0) {
+    // The answers end here, and what has arrived so far is still only in the overlays
+    store.sessions.update((list) => threadsForDisk(list, { runningIds, overlays: store.overlays() }, [], ""));
   }
   const removeSet = new Set(ids);
   const before = store.sessions();
@@ -118,7 +125,7 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
     store.sessions.set(restored);
     markThreadsDeleted(wanted, false);
   };
-  const entry: PendingDelete = { store, ids, restore };
+  const entry: PendingDelete = { store, ids, restore, threads: before.filter((s) => removeSet.has(s.id)) };
   awaitingDelete = [...awaitingDelete, entry];
   clearTimeout(deleteTimer);
   deleteTimer = setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS);

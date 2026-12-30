@@ -142,6 +142,8 @@ export function extractImplicitMemories(
   return found;
 }
 
+export const MEMORY_LIMIT = 120;
+
 /**
  * Deduplicates incoming memory candidates against existing memories using
  * normalized text and token Jaccard similarity (>= 0.72 treated as duplicate).
@@ -173,5 +175,31 @@ export function mergeMemories(existing: MemoryItem[], incoming: MemoryItem[]): M
       result.unshift(cand);
     }
   }
-  return result.slice(0, 120);
+  // A list that is longer already loses one for one, not everything above the limit
+  return result.slice(0, Math.max(MEMORY_LIMIT, existing.length));
+}
+
+/**
+ * Adds what the person asked to remember. Only the very same words count as known: a correction can
+ * differ in a single one. `dropped` had to make room for it in a full list.
+ */
+export function rememberFact(
+  existing: MemoryItem[],
+  item: MemoryItem,
+): { memories: MemoryItem[]; dropped: MemoryItem | undefined } {
+  const words = (m: MemoryItem) => m.content.trim().toLowerCase();
+  const known = existing.find(
+    (m) => words(m) === words(item) && scopeCovers(m.scope, item.scope ?? "global"),
+  );
+  if (known) {
+    const memories = existing.map((m) => (m === known ? { ...m, enabled: true } : m));
+    return { memories, dropped: undefined };
+  }
+  const memories = [item, ...existing].slice(0, Math.max(MEMORY_LIMIT, existing.length));
+  return { memories, dropped: existing.find((m) => !memories.includes(m)) };
+}
+
+/** Adds what was only gathered from the conversation, as far as there is room: nothing goes for it. */
+export function addGathered(existing: MemoryItem[], candidates: MemoryItem[]): MemoryItem[] {
+  return mergeMemories(existing, candidates.slice(0, Math.max(0, MEMORY_LIMIT - existing.length)));
 }

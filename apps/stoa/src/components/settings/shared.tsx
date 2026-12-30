@@ -7,6 +7,8 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import type { ContextMode, HardwareProfile } from "../../inference/fit";
 import type { ConnectedMobilePeer } from "../../gateway";
 import type { GmailSession } from "../../gmail";
+import { Icon } from "../Icon";
+import { Enter } from "../ui/Enter";
 import { type I18nKey, type Locale, tr, type UiStrings } from "../../i18n";
 import type { RemoteDesktopConfig } from "../../remote-client";
 import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
@@ -215,6 +217,41 @@ export function CliIgnoresNote(props: { locale: () => Locale; cliName: () => str
         {tr(props.locale(), "settings.cliIgnores", { name: props.cliName() ?? "" })}
       </Text>
     </If>
+  );
+}
+
+/** Settings most people never touch: folded, and opened by a search that leads to one of them. */
+export function RareSettings(p: {
+  title: string;
+  hint: string;
+  sections: I18nKey[];
+  locale: () => Locale;
+  children?: JSX.Element | JSX.Element[];
+}) {
+  const open = signal(false);
+  effect(() => {
+    const wanted = sectionToShow();
+    if (wanted && p.sections.includes(wanted)) open.set(true);
+  });
+  return (
+    <View class="flex-col gap-6">
+      <View
+        role="button"
+        accessibilityLabel={p.title}
+        accessibilityState={{ expanded: open() }}
+        class="rounded-2xl bg-secondary px-4 py-3 flex-row items-center gap-3 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+        onPress={() => open.update((v) => !v)}
+      >
+        <View class="flex-1 min-w-0 flex-col gap-0.5">
+          <Text class="text-sm font-medium text-foreground">{p.title}</Text>
+          <Text class="text-xs text-muted-foreground">{p.hint}</Text>
+        </View>
+        <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} tone="muted" />
+      </View>
+      <If when={open()}>
+        <Enter class="flex-col gap-6">{p.children}</Enter>
+      </If>
+    </View>
   );
 }
 

@@ -4,6 +4,8 @@ import { expect, test } from "nsh/test";
 import { cliSessionForNext, cliWorkingDir, resumableCliSession } from "./cli-backend";
 import { createTurnController, type TurnControllerHooks } from "./controllers/turn-controller";
 import { isSameModelFile } from "./inference/engine";
+import { addGathered, rememberFact } from "./harness/memory";
+import { tr } from "./i18n";
 import { buildLineDiff } from "./harness/hitl";
 import {
   createAppStore,
@@ -76,7 +78,10 @@ test("closing the app keeps the text that has arrived and the requests that wait
   const waiting = threadOf([]);
   const [first, second] = threadsForDisk(
     [running, waiting],
-    { sessionId: running.id, overlay: { msgId: "a1", content: "half an answ", reasoning: "" } },
+    {
+      runningIds: [running.id],
+      overlays: { [running.id]: { msgId: "a1", content: "half an answ", reasoning: "" } },
+    },
     [{ id: "q1", sessionId: waiting.id, text: "next thing", images: [] }],
     "not started",
   );
@@ -225,7 +230,7 @@ test("a redo that fails keeps the earlier answer one step away", async () => {
 
 test("a phone reads a reply again after the computer closed in the middle of it", () => {
   const running = { ...threadOf([user("u1"), reply("a1", "")]), updatedAt: 5 };
-  const [saved] = threadsForDisk([running], { sessionId: running.id, overlay: null }, [], "");
+  const [saved] = threadsForDisk([running], { runningIds: [running.id], overlays: {} }, [], "");
   expect(saved.updatedAt).not.toBe(5);
 });
 
@@ -249,6 +254,110 @@ test("a scheduled run whose local model does not start is tried again like any f
   tick(0);
   await Promise.all(sends);
   expect(store.sessions()[0].messages.at(-1)?.error).toBeTruthy();
+  // It has ended, so closing the app now leaves nothing to make up for
+  expect(store.scheduledTasks()[0].openRun).toBe(undefined);
   tick(1);
   expect(nextRetryAt(store.scheduledTasks()[0])).toBe(now + 3 * 60_000);
+});
+
+test("going back to a failed version shows it as failed, with what puts it right", async () => {
+  const failed: ChatMessage = {
+    ...reply("a1", "Error: The key is wrong"),
+    error: "The key is wrong",
+    errorFix: "settings",
+    versions: [{ content: "good answer" }, { content: "Error: The key is wrong" }],
+    activeVersionIndex: 1,
+  };
+  const store = offlineStore(threadOf([user("u1"), failed]));
+  const turns = controllerFor(store);
+  const shown = () => store.activeSession().messages[1];
+  turns.handleSwitchVersion("a1", 0);
+  expect([shown().content, shown().error, shown().errorFix]).toEqual(["good answer", undefined, undefined]);
+  turns.handleSwitchVersion("a1", 1);
+  expect([shown().error, shown().errorFix]).toEqual(["The key is wrong", "settings"]);
+});
+
+test("a failed version saved by an older release is told from an answer about an error", () => {
+  const old: ChatMessage = {
+    ...reply("a1", "good answer"),
+    versions: [
+      { content: "good answer" },
+      { content: "Error: offline" },
+      { content: "Error: means it broke", metrics: { wallMs: 5 } },
+    ],
+    activeVersionIndex: 0,
+  };
+  const store = offlineStore(threadOf([user("u1"), old]));
+  const turns = controllerFor(store);
+  const errorOf = (index: number) => {
+    turns.handleSwitchVersion("a1", index);
+    return store.activeSession().messages[1].error;
+  };
+  expect([errorOf(1), errorOf(2), errorOf(0)]).toEqual(["offline", undefined, undefined]);
+});
+
+test("a retry while another request is starting says why nothing happens", async () => {
+  const store = offlineStore(threadOf([user("u1"), { ...reply("a1", ""), error: "offline" }]));
+  store.routeTarget.set("local");
+  const notices: string[] = [];
+  let started: (problem: string) => void = () => undefined;
+  const turns = controllerFor(store, {
+    showNotice: (m) => void notices.push(m),
+    onStartModel: () => new Promise((resolve) => (started = resolve)),
+  });
+  store.cachedModels.set({ [store.allModels()[0].id]: { modelPath: "/m.gguf" } });
+  const sending = turns.sendPrompt("something else", undefined, []);
+  while (notices.length === 0) await new Promise((r) => setTimeout(r, 5));
+  await turns.handleRegenerate("a1");
+  expect(notices.at(-1)).toBe(tr(store.locale(), "notices.retryWhileBusy"));
+  started("no memory");
+  await sending;
+});
+
+test("a full memory takes what the user asks to remember, and names what had to go", async () => {
+  const store = offlineStore(threadOf([]));
+  store.locale.set("en");
+  store.routeTarget.set("cloud");
+  const words = (i: number) => `fact${i} alpha${i} beta${i}`;
+  store.memories.set(
+    Array.from({ length: 120 }, (_, i) => ({ id: `m${i}`, content: words(i), enabled: true, createdAt: i })),
+  );
+  const notices: string[] = [];
+  const turns = controllerFor(store, { showNotice: (m) => void notices.push(m) });
+  await turns.sendPrompt("记住：我对花生过敏", undefined, []);
+  expect(store.memories()[0].content).toContain("花生过敏");
+  expect(store.memories().length).toBe(120);
+  expect(notices.some((n) => n.includes(words(119)))).toBe(true);
+});
+
+test("a corrected fact is saved next to the old one, and one switched off is used again", () => {
+  const item = (id: string, content: string, enabled = true) => ({ id, content, enabled, createdAt: 1 });
+  const old = item("old", "the staging server is at port 8080");
+  const corrected = item("new", "the staging server is at port 9090");
+  expect(rememberFact([old], corrected).memories).toEqual([corrected, old]);
+  expect(rememberFact([item("off", "I like tea", false)], item("again", "i like tea")).memories).toEqual([
+    item("off", "I like tea"),
+  ]);
+});
+
+test("what is only gathered from a conversation never pushes a memory out", () => {
+  const item = (id: string, content = `${id} x${id} y${id}`) => ({ id, content, enabled: true, createdAt: 1 });
+  const full = Array.from({ length: 120 }, (_, i) => item(`m${i}`));
+  expect(addGathered(full, [item("new")]).map((m) => m.id)).toEqual(full.map((m) => m.id));
+  expect(addGathered(full.slice(1), [item("new"), item("more")]).map((m) => m.id)).toEqual([
+    "new",
+    ...full.slice(1).map((m) => m.id),
+  ]);
+});
+
+test("how full a conversation is goes by the model that answers", () => {
+  const store = offlineStore(threadOf([user("u1", "word ".repeat(24_000))]));
+  store.routeTarget.set("local");
+  expect(store.contextPercent()).toBeGreaterThan(60);
+  store.routeTarget.set("cloud");
+  expect(store.contextPercent()).toBeLessThan(30);
+  expect(store.contextOccupancyLabel()).toContain("/ 128K");
+  // A CLI and a paired computer shorten their conversations themselves
+  store.cloudConfig.set({ baseUrl: "cli://claude", model: "opus", apiKey: "" });
+  expect([store.contextPercent(), store.contextOccupancyLabel()]).toEqual([0, ""]);
 });

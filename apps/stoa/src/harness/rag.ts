@@ -876,10 +876,10 @@ export function unfinishedStepsNote(session: CompactableSession, maxChars: numbe
   const lines: string[] = [];
   let room = maxChars;
   for (let i = steps.length - 1; i >= 0; i--) {
-    const { name, args, result = "" } = steps[i];
+    const { name, args, result = "", status } = steps[i];
     const shown = compactToolOutput(result.replace(savedOutputNote(result), "").trim(), STEP_RESULT_CHARS);
     const line = [
-      `${i + 1}. ${name} ${compactToolOutput(args, STEP_ARGS_CHARS)}`,
+      `${i + 1}. ${name} ${compactToolOutput(args, STEP_ARGS_CHARS)}${status === "running" ? " (it did not finish)" : ""}`,
       shown,
       savedOutputNote(result),
     ]
@@ -893,7 +893,7 @@ export function unfinishedStepsNote(session: CompactableSession, maxChars: numbe
   const missing = steps.length - lines.length;
   return [
     "<previous-steps>",
-    "The work was not finished when your last reply ended. These steps were already taken; do not repeat them without a reason.",
+    "The work was not finished when your last reply ended. These steps were already taken; do not repeat the finished ones without a reason.",
     ...(missing > 0 ? [`(${missing} earlier steps are not listed)`] : []),
     ...lines,
     "</previous-steps>",

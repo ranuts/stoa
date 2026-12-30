@@ -1,20 +1,43 @@
 import { computed, signal, Text, View } from "nsh";
 import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../harness/hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
+import { changedFiles, fileEdits, type ChangedFile } from "../../task-state";
 import type { ChatMessage, ToolCallRecord } from "../../types";
 import { Icon } from "../Icon";
+import { Enter } from "../ui/Enter";
+import { pathInWorkspace } from "../workspace/path";
 import { DiffLines } from "./DiffLines";
+import { ResultHeader } from "./ResultHeader";
 
 const MAX_DIFF_LINES = 40;
 
 /** One write as a diff; an empty text has no lines, so it shows as neither added nor removed. */
 export function writeDiff(w: ToolCallRecord, maxLines: number): string {
-  const { before: replaced, after } = writeArgs(w);
-  const before = w.name === "edit_file" ? replaced : (contentBeforeWrite(w.id) ?? "");
-  const diff = buildLineDiff(before, after, maxLines);
-  if (before === "") return diff.replace(/^- (?:\n|$)/, "");
-  return after === "" ? diff.replace(/(?:^|\n)\+ $/, "") : diff;
+  return fileEdits(w)
+    .map(({ before: replaced, after }) => {
+      const before = w.name === "write_text_file" ? (contentBeforeWrite(w.id) ?? "") : replaced;
+      if (!before && !after) return "";
+      const diff = buildLineDiff(before, after, maxLines);
+      if (before === "") return diff.replace(/^- (?:\n|$)/, "");
+      return after === "" ? diff.replace(/(?:^|\n)\+ $/, "") : diff;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** How many lines the files gained and lost. */
+function countLines(files: ChangedFile[]): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  // Claude Code does not tell what a file held before it wrote it whole
+  if (files.some((f) => f.writes.some((w) => w.name === "Write"))) return { added, removed };
+  for (const w of files.flatMap((f) => f.writes)) {
+    for (const line of writeDiff(w, Infinity).split("\n")) {
+      if (line.startsWith("+ ")) added++;
+      else if (line.startsWith("- ")) removed++;
+    }
+  }
+  return { added, removed };
 }
 
 function diffOf(file: ChangedFile): string {
@@ -31,21 +54,29 @@ async function undoFile(file: ChangedFile): Promise<boolean> {
 
 const nameStart = (path: string) => Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
 
+/** How a reply that changed files ended, with everything it changed one press away. */
 export function ChangedFiles(props: {
   locale: () => Locale;
   reply: () => ChatMessage | null;
+  /** The folder of the conversation, which the paths are shown within. */
+  folder?: () => string;
+  /** It ended just now, before the user's eyes. */
+  isNew?: boolean;
   onOpenFile: (path: string) => void;
   onNotice: (msg: string) => void;
 }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const files = computed(() => changedFiles(props.reply()));
+  const lines = computed(() => countLines(files()));
+  const showsFiles = signal(false);
   const openPath = signal<string | null>(null);
   const kept = signal(false);
   const busy = signal(false);
   const canUndo = (f: ChangedFile) => f.writes.some((w) => hasUndoableBackup(w.id));
   const isTooLarge = (f: ChangedFile) => f.writes.some((w) => isTooLargeToUndo(w.id));
   const undoable = () => files().filter(canUndo);
-  const isOpen = (path: string) => openPath() === path || (openPath() === null && files().length === 1);
+  const shownPath = (path: string) => (props.folder?.() ? pathInWorkspace(path, props.folder?.() ?? "") : path);
+  const isOpen = (path: string) => openPath() === path || (openPath() === null && files()[0]?.path === path);
 
   const undo = async (targets: ChangedFile[]) => {
     if (busy()) return;
@@ -64,41 +95,47 @@ export function ChangedFiles(props: {
 
   return (
     <If when={files().length > 0}>
-      <View class="mt-4 rounded-2xl bg-card border border-border overflow-hidden flex-col">
-        <View class="px-4 h-11 flex-row items-center justify-between gap-3">
-          <Text class="text-sm font-medium text-foreground">
-            {files().length === 1
-              ? L("task.fileChanged")
-              : L("task.filesChanged", { count: files().length })}
-          </Text>
-          <If when={undoable().length > 0 && !kept()}>
-            <View class="flex-row items-center gap-1">
-              <View
-                role="button"
-                class="h-7 px-2.5 rounded-lg hover:bg-muted items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-                onPress={() => void undo(undoable())}
-              >
-                <Text class="text-xs text-foreground">
-                  {files().length === 1 ? L("common.undo") : L("task.undoAll")}
-                </Text>
-              </View>
-              <View
-                role="button"
-                class="h-7 px-2.5 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-                onPress={() => kept.set(true)}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">{L("task.keep")}</Text>
-              </View>
+      <Enter
+        still={!props.isNew}
+        class="mb-5 rounded-2xl bg-secondary border border-border/60 overflow-hidden flex-col"
+      >
+        <ResultHeader
+          locale={props.locale}
+          reply={props.reply}
+          fileNames={() => files().map((f) => f.path.slice(nameStart(f.path)))}
+          lines={lines}
+          expanded={showsFiles}
+          isNew={props.isNew}
+          onPress={() => showsFiles.update((v) => !v)}
+        />
+        <If when={showsFiles()}>
+        <If when={undoable().length > 0 && !kept()}>
+          <View class="px-3 pb-2.5 flex-row items-center justify-end gap-1">
+            <View
+              role="button"
+              class="h-7 px-2.5 rounded-lg hover:bg-muted items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => void undo(undoable())}
+            >
+              <Text class="text-xs text-foreground">
+                {files().length === 1 ? L("common.undo") : L("task.undoAll")}
+              </Text>
             </View>
-          </If>
-        </View>
+            <View
+              role="button"
+              class="h-7 px-2.5 rounded-lg hover:bg-muted items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => kept.set(true)}
+            >
+              <Text class="text-xs text-foreground">{L("task.keep")}</Text>
+            </View>
+          </View>
+        </If>
         <Each of={files()} key={(f) => f.path}>
           {(file) => (
-            <View class="border-t border-border/70 flex-col">
+            <View class="border-t border-border/70 bg-card flex-col">
               <View class="px-4 h-10 flex-row items-center gap-2">
                 <View
                   role="button"
-                  accessibilityLabel={file().path}
+                  accessibilityLabel={shownPath(file().path)}
                   class="flex-1 min-w-0 flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={() => openPath.set(isOpen(file().path) ? "" : file().path)}
                 >
@@ -108,13 +145,13 @@ export function ChangedFiles(props: {
                       class="shrink min-w-0 text-sm text-muted-foreground"
                       style={{ numberOfLines: 1, textOverflow: "ellipsis-start" }}
                     >
-                      {file().path.slice(0, nameStart(file().path))}
+                      {shownPath(file().path).slice(0, nameStart(shownPath(file().path)))}
                     </Text>
                     <Text
                       class="shrink-0 max-w-full text-sm text-foreground"
                       style={{ numberOfLines: 1, textOverflow: "ellipsis-middle" }}
                     >
-                      {file().path.slice(nameStart(file().path))}
+                      {shownPath(file().path).slice(nameStart(shownPath(file().path)))}
                     </Text>
                   </View>
                 </View>
@@ -149,7 +186,8 @@ export function ChangedFiles(props: {
             </View>
           )}
         </Each>
-      </View>
+        </If>
+      </Enter>
     </If>
   );
 }

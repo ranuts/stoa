@@ -1,6 +1,7 @@
 import { keymap, mount, signal, Text, View } from "nsh";
 import { TaskPage } from "./components/task/TaskPage";
 import { TaskSidebar } from "./components/task/TaskSidebar";
+import { TaskTitle } from "./components/task/TaskTitle";
 import { getStrings } from "./i18n";
 import type { Session } from "./types";
 
@@ -43,7 +44,7 @@ function App() {
         locale={() => "en"}
         sessions={sessions}
         selectedId={() => "a"}
-        activity={() => ({ generatingSessionId: null, queuedSessionIds: [], needsUser: false })}
+        activity={() => ({ runningIds: [], queuedIds: [], needsUserIds: [] })}
         titleOf={(s) => s.title}
         scheduledTasks={() => []}
         scheduledOpen={() => false}
@@ -70,14 +71,8 @@ function App() {
         covered={() => false}
         speakingMsgId={() => null}
         processView={() => "auto"}
-        renaming={renaming}
         jumpTo={() => null}
         onJumped={nothing}
-        onRename={(title) => {
-          if (!renaming()) return;
-          renaming.set(false);
-          if (title) sessions.update((l) => l.map((s, i) => (i === 0 ? { ...s, title } : s)));
-        }}
         actions={{
           onRegenerate: nothing,
           onEditAndBranch: nothing,
@@ -94,7 +89,19 @@ function App() {
           onNotice: nothing,
         }}
       />
-      <View>
+      <View class="w-80">
+        <TaskTitle
+          locale={() => "en"}
+          title={() => sessions()[0].title}
+          meta={() => ""}
+          renaming={renaming}
+          onStartRename={startRename}
+          onRename={(title) => {
+            if (!renaming()) return;
+            renaming.set(false);
+            if (title) sessions.update((l) => l.map((s, i) => (i === 0 ? { ...s, title } : s)));
+          }}
+        />
         <Text>{`stops ${stops()} marked ${marked()?.length ?? "off"} title ${sessions()[0].title}`}</Text>
         <View role="button" onPress={() => marked.set([])}>
           <Text>mark</Text>

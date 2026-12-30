@@ -92,6 +92,33 @@ describe("@stoa/core pure package", () => {
     expect(isContextOverflowError("network timeout")).toBe(false);
   });
 
+  test("isContextOverflowError knows the words of each provider, and no limit that a shorter conversation does not lift", () => {
+    for (const said of [
+      "Your input exceeds the context window of this model. Please adjust your input and try again.",
+      "Please reduce the length of the messages or completion.",
+      "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+      "input length and `max_tokens` exceed context limit: 190000 + 20000 > 200000",
+      "This model's maximum prompt length is 131072 but the request contains 200000 tokens.",
+      "Invalid request: Your request exceeded model token limit: 8192",
+      "HTTP 429: context_length_exceeded",
+      "Input is too long for requested model.",
+      "length of prompt_tokens (9000) must be less than max_seq_len (8192).",
+    ]) {
+      expect({ said, isOverflow: isContextOverflowError(said) }).toEqual({ said, isOverflow: true });
+    }
+    for (const said of [
+      "max_tokens is too large: 100000. This model supports at most 16384 completion tokens.",
+      "'max_tokens' or 'max_completion_tokens' is too large: 8000. This model's maximum context length is 4096 tokens",
+      "max_tokens: 100000 > 8192, which is the maximum allowed number of output tokens",
+      "HTTP 429: Too many tokens, please wait",
+      "Too many tokens, please wait before trying again.",
+      "HTTP 413: Request too large for model `m` on tokens per minute (TPM): Limit 6000, Requested 7000",
+      "Too many tokens per day (rate_limit_exceeded)",
+    ]) {
+      expect({ said, isOverflow: isContextOverflowError(said) }).toEqual({ said, isOverflow: false });
+    }
+  });
+
   test("ACP v1 protocol helpers normalize updates, map permission options, and match modes", () => {
     expect(
       normalizeAcpSessionUpdate({
@@ -121,6 +148,34 @@ describe("@stoa/core pure package", () => {
       expect(toolStart.tool.filePath).toBe("/repo/App.tsx");
       expect(toolStart.tool.isEdit).toBe(true);
     }
+
+    const reported = normalizeAcpSessionUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tc-2",
+      status: "completed",
+      content: [{ type: "diff", path: "/repo/a.ts", oldText: null, newText: "const a = 1;" }],
+    });
+    expect(reported?.kind).toBe("tool");
+    if (reported?.kind === "tool") {
+      expect(reported.tool.filePath).toBe("/repo/a.ts");
+      expect(reported.tool.edits).toEqual([{ path: "/repo/a.ts", before: "", after: "const a = 1;" }]);
+    }
+    const editsOf = (oldText: string, newText: string) => {
+      const update = normalizeAcpSessionUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-3",
+        status: "completed",
+        content: [{ type: "diff", path: "/repo/b.ts", oldText, newText }],
+      });
+      return update?.kind === "tool" ? update.tool.edits : undefined;
+    };
+    // A program may send the whole file; only what differs is kept, with a few lines around it
+    const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+    const changed = lines.with(50, "new");
+    expect(editsOf(lines.join("\n"), changed.join("\n"))).toEqual([
+      { path: "/repo/b.ts", before: lines.slice(47, 54).join("\n"), after: changed.slice(47, 54).join("\n") },
+    ]);
+    expect(editsOf("a", "b".repeat(30_000))).toEqual([{ path: "/repo/b.ts", before: "", after: "" }]);
 
     const plan = normalizeAcpSessionUpdate({
       sessionUpdate: "plan",

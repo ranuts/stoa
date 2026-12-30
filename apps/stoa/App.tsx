@@ -1,5 +1,6 @@
-import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
-import { Application, Window } from "nsh/desktop";
+import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, untracked, View } from "nsh";
+import os from "os";
+import { Application, FileDialog, Window } from "nsh/desktop";
 import {
   BackHandler,
   isAvailable as isMobileNative,
@@ -37,6 +38,9 @@ import { TopBar } from "./src/components/TopBar";
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { ApprovalCard } from "./src/components/task/ApprovalCard";
 import { QuestionCard } from "./src/components/task/QuestionCard";
+import { HomeIntro } from "./src/components/task/HomeIntro";
+import { Enter } from "./src/components/ui/Enter";
+import { lastReply } from "./src/task-state";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
 import { WorkSheet } from "./src/components/WorkSheet";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
@@ -55,7 +59,8 @@ import {
   forkSessionAtMessage,
   handleDroppedFileUris,
 } from "./src/controllers/session-actions";
-import { runTask } from "./src/controllers/scheduler";
+import { addTask, editTask, runTask } from "./src/controllers/scheduler";
+import { formatMoment, nextRunAt } from "./src/schedule";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import {
@@ -65,7 +70,7 @@ import {
 } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { createWorkSheet } from "./src/controllers/work-sheet";
-import type { DetectedCliAgent } from "./src/cli-backend";
+import { detectedCliAgents, isInsideHome, type DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import {
@@ -80,6 +85,7 @@ import {
 } from "./src/remote-client";
 import { cliPermissionNote } from "./src/components/permission-text";
 import { tr } from "./src/i18n";
+import { isScanningClis, registerFirstModel } from "./src/store/cli-status";
 import {
   pasteClipboardImage,
   MAX_REMOTE_IMAGES,
@@ -108,7 +114,6 @@ import {
 import {
   createAppStore,
   makeSession,
-  nextId,
   openOrCreateEmptyThread,
   titleOf,
 } from "./src/store/useAppStore";
@@ -411,17 +416,19 @@ function App() {
 
   function deleteSessions(ids: string[]) {
     const title = titleOf(store.sessions().find((s) => s.id === ids[0]), store.t());
+    const lostFiles = store.sessions().reduce((n, s) => n + (ids.includes(s.id) ? (s.workCopy?.changed ?? 0) : 0), 0);
     const bringBack = deleteSessionsWithUndo(store, ids);
     // Aborting comes second: what the answer had so far is kept first
     const queueAgain = turns.discardSessions(ids);
     for (const id of ids) clearSessionApprovals(id);
     const earlier = deletedNow && store.undoOffer() === deletedNow.offer ? deletedNow : null;
     const count = ids.length + (earlier?.count ?? 0);
+    const deleted =
+      count === 1
+        ? tr(store.locale(), "notices.deletedThread", { title })
+        : tr(store.locale(), "notices.deletedThreads", { count });
     const offer = {
-      text:
-        count === 1
-          ? tr(store.locale(), "notices.deletedThread", { title })
-          : tr(store.locale(), "notices.deletedThreads", { count }),
+      text: lostFiles > 0 ? `${deleted} ${tr(store.locale(), "workCopy.deletedWith", { count: lostFiles })}` : deleted,
       undo: () => {
         store.undoOffer.set(null);
         bringBack();
@@ -449,7 +456,7 @@ function App() {
         store,
         keepDeletedSession,
         sendPrompt: (text, sid, imgs) => void sendPrompt(text, sid, imgs),
-        abortActiveTurn,
+        abortTurn,
         steerQueued: (sid) => turns.steerNow(sid),
         removeQueued: (id) => void turns.removeQueued(id),
         ensureMessagesLoaded: turns.ensureMessagesLoaded,
@@ -489,6 +496,7 @@ function App() {
     requestWebSetup,
     cancelPendingPrompts,
     onToggleChromeMcp: () => actions.handleToggleChromeMcp(),
+    refreshWorkspaceFiles: (dir) => actions.refreshWorkspaceFiles(dir),
     onRefreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     onStartModel: (m) => actions.handleStartModel(m),
     onNotifyIfBackground: actions.notifyIfBackground,
@@ -501,7 +509,7 @@ function App() {
       return id;
     },
   });
-  const { sendPrompt, handleRegenerate, handleSwitchVersion, abortActiveTurn } = turns;
+  const { sendPrompt, handleRegenerate, handleSwitchVersion, abortTurn } = turns;
 
   const { saveNow } = registerAppLifecycle({
     desktop,
@@ -531,6 +539,8 @@ function App() {
     },
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text, sessionId) => void sendPrompt(text, sessionId, []),
+    onLaunched: () => void turns.startWaiting(),
+    cancelPendingPrompts,
     onPairDeepLink: (raw) => void remoteBridge.pairDesktopFromDeepLink(raw),
   });
 
@@ -622,6 +632,7 @@ function App() {
   // Native NSH keymap bindings (work reliably even when a native <Input> has focus)
   effect(() => {
     const dispose = registerGlobalKeymap({
+      isCovered: () => notificationsOpen() || remoteBridge.remoteScreenOpen(),
       store,
       openDrawer: toggleDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
@@ -629,7 +640,7 @@ function App() {
       selectSession,
       deleteActiveSession: () => deleteSessions([store.activeSession().id]),
       showNotice,
-      abortGeneration: () => abortActiveTurn(),
+      abortGeneration: () => abortTurn(store.activeSession().id),
       dismissNotifications: () => {
         if (!notificationsOpen()) return false;
         notificationsOpen.set(false);
@@ -736,12 +747,10 @@ function App() {
     isMirroring: () => paired() && store.localThreadsStash() !== null,
     requestWork: requestRemoteWork,
   });
-  const isActiveThreadRunning = () =>
-    store.isGenerating() && store.generatingSessionId() === store.activeSession().id;
+  /** A thread whose request is not the one that was sent is waiting all the same. */
+  const askingId = () => (store.pendingApproval() ?? store.pendingAskUser())?.sessionId ?? store.remoteWaitingIds()[0];
   const waitingThread = () =>
-    paired() && Boolean(store.pendingApproval() ?? store.pendingAskUser())
-      ? (store.sessions().find((s) => s.id === store.generatingSessionId()) ?? store.activeSession())
-      : null;
+    paired() ? (store.sessions().find((s) => s.id === askingId()) ?? null) : null;
 
   // Commands work on this device's own threads, models and files
   const slashMatches = computed(() =>
@@ -758,7 +767,7 @@ function App() {
         items.push({ label: d.name, fullPath: d.path, attached: true });
       }
     }
-    const dir = store.workspaceDir();
+    const dir = store.openFolder();
     if (dir) {
       for (const name of store.workspaceFiles()) {
         if (items.some((i) => i.label === name)) continue;
@@ -812,7 +821,7 @@ function App() {
     if (!now) return;
     const note = cliPermissionNote(store.locale(), now);
     // Without an adapter the running program cannot be told
-    const isLater = !now.canAsk && Boolean(store.generatingSessionId());
+    const isLater = !now.canAsk && store.isGenerating();
     showNotice(isLater ? `${note} ${tr(store.locale(), "perm.noteNextMessage")}` : note);
   }
 
@@ -839,14 +848,21 @@ function App() {
       ? (store.readyClis()[0] ?? null)
       : null;
 
+  const subscriptionName = (cli: DetectedCliAgent) => cli.label.replace(/ CLI\b.*$/, "");
   const useCli = (cli: DetectedCliAgent) => {
     store.autoRoute.set(false);
     activateCloudModel(cli.providerId as CloudProviderId, cli.discoveredModels[0]);
   };
+  if (desktop) {
+    registerFirstModel(store, readyCli, (cli) => {
+      useCli(cli);
+      showNotice(tr(store.locale(), "home.foundSubscription", { name: subscriptionName(cli) }));
+    });
+  }
 
   const queuedHere = computed(() => {
     const here = store.activeSession().id;
-    const isRunning = isActiveThreadRunning() || store.startingSessionId() === here;
+    const isRunning = store.isOpenRunning() || store.startingIds().includes(here);
     return store
       .queued()
       .filter((q) => q.sessionId === here)
@@ -862,7 +878,7 @@ function App() {
       draft={store.draft}
       onDraftChange={(v) => store.draft.set(v)}
       queued={queuedHere}
-      canSteerNow={() => isActiveThreadRunning()}
+      canSteerNow={store.isOpenRunning}
       onSteerNow={() => {
         const cfg = !desktop ? store.remoteDesktop() : null;
         const sid = store.activeSession().id;
@@ -962,6 +978,10 @@ function App() {
       workspaceFiles={store.workspaceFiles}
       onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
       onClearWorkspaceDir={() => {
+        if (store.activeSession().workCopy) {
+          showNotice(tr(store.locale(), "workCopy.folderFixed"));
+          return;
+        }
         clearWorkspace(store);
       }}
       permissionMode={store.permissionMode}
@@ -1079,7 +1099,7 @@ function App() {
         const next = order[(idx + 1) % order.length];
         store.maxTokens.set(next);
       }}
-      isGenerating={() => (task || paired() ? isActiveThreadRunning() : store.isGenerating())}
+      isGenerating={store.isOpenRunning}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
       contextPercent={contextPercent}
@@ -1122,9 +1142,31 @@ function App() {
         if (task) task.onSend();
         else void sendPrompt();
       }}
-      onStop={() => abortActiveTurn()}
+      onStop={() => abortTurn(store.activeSession().id)}
     />
   );
+
+  if (mobile) {
+    // Felt only when the user has to do something or what they watch is done
+    let watched = "";
+    effect(() => {
+      const id = store.activeSessionId();
+      const isRunning = store.isOpenRunning();
+      if (watched === id && !isRunning && untracked(lifecycle) === "active") {
+        const reply = untracked(() => lastReply(store.activeSession()));
+        // Whoever stopped it knows
+        if (!reply?.interrupted) hapticNotification(reply?.error ? "error" : "success");
+      }
+      watched = isRunning ? id : "";
+    });
+    const felt = new Set<string>();
+    effect(() => {
+      const id = store.approvals()[0]?.id ?? store.questions()[0]?.id;
+      if (id === undefined || felt.has(id)) return;
+      felt.add(id);
+      hapticNotification("warning");
+    });
+  }
 
   const renderPhoneAsk = () => (
     <If when={waitingThread() !== null}>
@@ -1162,16 +1204,31 @@ function App() {
     </If>
   );
 
+  async function pickTaskFolder(): Promise<string | null> {
+    const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder }).catch(() => null);
+    if (!picked) return null;
+    if (isInsideHome(picked, os.homedir())) return picked;
+    showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }));
+    return null;
+  }
+
   const renderScheduledPage = () => (
     <ScheduledPage
       locale={store.locale}
       tasks={store.scheduledTasks}
-      onAddTask={(title, prompt, intervalMins) => {
-        store.scheduledTasks.update((list) => [
-          { id: nextId("task"), title, prompt, intervalMins, enabled: true },
-          ...list,
-        ]);
-        showNotice(tr(store.locale(), "notices.addedTask", { title }));
+      folder={store.workspaceDir}
+      onPickFolder={pickTaskFolder}
+      onAddTask={(draft) => {
+        const now = Date.now();
+        const first = formatMoment(nextRunAt(addTask(store, draft, now), now), now, store.locale());
+        showNotice(tr(store.locale(), "notices.addedTask", { title: draft.title, first }));
+      }}
+      onEditTask={(id, draft) => {
+        const now = Date.now();
+        const task = editTask(store, id, draft, now);
+        if (!task?.enabled) return;
+        const next = formatMoment(nextRunAt(task, now), now, store.locale());
+        showNotice(tr(store.locale(), "notices.changedTask", { title: draft.title, next }));
       }}
       onToggleTask={(id) =>
         store.scheduledTasks.update((list) =>
@@ -1264,13 +1321,15 @@ function App() {
       }}
     >
       <If when={mobile && store.sidebarOpen()}>
-        <View
-          role="button"
-          accessibilityLabel={tr(store.locale(), "a11y.closeSidebar")}
-          class="absolute inset-0 z-20"
-          style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
-          onPress={() => store.sidebarOpen.set(false)}
-        />
+        <Enter motion="fadeIn" duration={180} class="absolute inset-0 z-20">
+          <View
+            role="button"
+            accessibilityLabel={tr(store.locale(), "a11y.closeSidebar")}
+            class="absolute inset-0"
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
+            onPress={() => store.sidebarOpen.set(false)}
+          />
+        </Enter>
       </If>
       <If when={desktop}>
         <TaskWorkbench
@@ -1306,10 +1365,20 @@ function App() {
           onOpenModels={() => openDrawer("models")}
           subscription={() => {
             const cli = readyCli();
-            return cli && { name: cli.label.replace(/ CLI\b.*$/, ""), use: () => useCli(cli) };
+            return cli && { name: subscriptionName(cli), use: () => useCli(cli) };
           }}
+          lookingForModel={() => isScanningClis() && detectedCliAgents() === null}
           onFocusComposer={focusComposer}
           onOpenSettings={() => toggleDrawer("general")}
+          onMergeCopy={(id) => void turns.mergeCopy(id)}
+          onDiscardCopy={(id) => void turns.discardCopy(id)}
+          onResolveConflicts={({ id, workCopy }) =>
+            void sendPrompt(
+              tr(store.locale(), "workCopy.resolvePrompt", { files: (workCopy?.conflicts ?? []).filter((f) => !workCopy?.unmarked?.includes(f)).join(", ") }),
+              id,
+              [],
+            )
+          }
           onToggleFiles={toggleWorkspacePanel}
           onNotice={showNotice}
         />
@@ -1346,9 +1415,8 @@ function App() {
           locale={store.locale}
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
-          generatingSessionId={store.generatingSessionId}
+          activity={store.taskActivity}
           readOnly={() => paired() && store.localThreadsStash() !== null}
-          pendingApproval={() => Boolean(store.pendingApproval() ?? store.pendingAskUser())}
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteConnected={store.remoteConnected}
           onOpenComputer={mobile ? () => { store.sidebarOpen.set(false); openDrawer("network"); } : undefined}
@@ -1462,7 +1530,9 @@ function App() {
                 olderOnComputer={() => store.remoteCuts()[store.activeSessionId()]?.omitted ?? 0}
                 messages={() => store.activeSession().messages}
                 streamingOverlay={store.streamingOverlay}
-                isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
+                isGenerating={store.isOpenRunning}
+                waiting={() => waitingThread()?.id === store.activeSession().id}
+                clockGap={store.remoteClockGap}
                 readOnly={() => paired() && store.localThreadsStash() !== null}
                 jumpTo={() => store.jumpTargetIn(store.activeSessionId())}
                 onJumped={() => store.jumpToMessage.set(null)}
@@ -1484,6 +1554,10 @@ function App() {
                 activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
                 onToggleSources={toggleSources}
                 onCopied={showNotice}
+                onOpenModels={() => {
+                  store.modelsSubTab.set("cloud");
+                  openDrawer("models");
+                }}
               />
               <View class="px-3 pb-3 pt-2">
                 {renderPhoneAsk()}
@@ -1507,7 +1581,21 @@ function App() {
                 openDrawer("models");
               }}
               onOpenNetwork={openConnectPage}
-            />
+            >
+              <HomeIntro
+                locale={store.locale}
+                sessions={store.sessions}
+                activity={store.taskActivity}
+                titleOf={(s) => titleOf(s, store.t())}
+                project={() => ""}
+                starters={() => store.t().starterChips}
+                onSelect={selectSession}
+                onSuggest={(prompt) => {
+                  store.draft.set(prompt);
+                  focusComposer();
+                }}
+              />
+            </WelcomeStage>
             <If
               when={
                 Boolean(mobile && store.remoteDesktop()) ||
@@ -1540,7 +1628,7 @@ function App() {
       <If when={desktop && store.workspacePanelOpen()}>
         <WorkspacePanel
           locale={store.locale}
-          rootDir={store.workspaceDir}
+          rootDir={store.openFolder}
           activeTab={store.rightDockTab}
           onSelectTab={(tab) => store.rightDockTab.set(tab)}
           artifact={store.activeArtifact}

@@ -14,6 +14,8 @@ export interface GlobalShortcutContext {
   selectSession: (id: string) => void;
   /** Deletes at once; the notice that follows offers to undo it. */
   deleteActiveSession?: () => void;
+  /** Whether a page that only the app knows of lies over the conversation. */
+  isCovered?: () => boolean;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
   dismissNotifications?: () => boolean;
@@ -25,8 +27,9 @@ export interface GlobalShortcutContext {
 export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
   const { store } = ctx;
   // There a request is part of the item's page, so Esc only answers it when nothing is on top
-  const isRunningItemShown =
-    store.mainView() === "chat" && store.activeSessionId() === store.generatingSessionId();
+  const isRunningItemShown = store.mainView() === "chat" && store.isOpenRunning();
+  // Another conversation may be asking
+  const isAskShown = (store.pendingApproval() ?? store.pendingAskUser())?.sessionId === store.activeSessionId();
   if (store.pendingApproval() && !store.asksInPage()) {
     store.pendingApproval()?.resolve({ decision: "deny" });
   } else if (store.pendingAskUser() && !store.asksInPage()) {
@@ -59,11 +62,11 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     } else {
       store.drawerOpen.set(false);
     }
-  } else if (store.pendingApproval()) {
+  } else if (isAskShown && store.pendingApproval()) {
     if (isRunningItemShown) store.pendingApproval()?.resolve({ decision: "deny" });
-  } else if (store.pendingAskUser()) {
+  } else if (isAskShown && store.pendingAskUser()) {
     if (isRunningItemShown) store.pendingAskUser()?.resolve("User dismissed the prompt.");
-  } else if (store.isGenerating() && (!isDesktopPlatform() || isRunningItemShown)) {
+  } else if (store.isOpenRunning() && (!isDesktopPlatform() || isRunningItemShown)) {
     ctx.abortGeneration();
   }
 }
@@ -119,6 +122,17 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
     () => store.shortcutsOpen.update((v) => !v),
     { when: "always", overFocused: true },
   );
+  /** Something else is on screen, so an action on the open conversation would go unseen. */
+  const isActiveSessionCovered = () =>
+    store.mainView() !== "chat" ||
+    store.drawerOpen() ||
+    store.searchOpen() ||
+    store.shortcutsOpen() ||
+    store.quickAskOpen() ||
+    store.compareModalPrompt() !== null ||
+    store.pendingWebSetup() !== null ||
+    isActionMenuOpen() ||
+    Boolean(ctx.isCovered?.());
   /** Walks the conversations in the order the sidebar lists them. */
   const step = (by: 1 | -1) => {
     if (store.drawerOpen() || store.searchOpen() || store.shortcutsOpen()) return;
@@ -189,6 +203,7 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+backspace",
     () => {
+      if (isActiveSessionCovered()) return;
       ctx.deleteActiveSession?.();
       ctx.focusComposer();
     },

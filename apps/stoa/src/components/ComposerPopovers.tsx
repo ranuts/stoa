@@ -61,14 +61,18 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       ? "max-h-48"
       : effectivePlacement() === "down"
         ? "max-h-60"
-        : "max-h-72";
+        : props.desktop
+          ? "max-h-72"
+          : "max-h-96";
 
+  const showsRare = signal(false);
   const modelFilter = signal("");
   const activeCloudProviderId = computed(
     () => detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.id ?? null,
   );
   effect(() => {
     if (props.activePopover() !== "model") modelFilter.set("");
+    if (props.activePopover() !== "plus") showsRare.set(false);
   });
 
   const shortProviderLabel = (prov: (typeof CLOUD_PROVIDERS)[number]): string => {
@@ -727,8 +731,66 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           </If>
           <Scroll class={scrollMaxClass()} style={scrollMaxStyle()}>
             <View class="flex-col gap-0.5">
+          <If when={props.desktop || !props.isRemoteMode?.()}>
+          <If when={props.desktop}>
+            <View
+              role="button"
+              class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
+              onPress={() => {
+                props.onClosePopover();
+                props.onChooseWorkspaceDir();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <Icon name="folder" size={14} tone={props.workspaceDir() ? "accent" : "muted"} />
+                <Text class="text-sm text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                  {props.workspaceDir()
+                    ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
+                    : L("composer.openFolder", { shortcut: formatShortcut("⌘O") })}
+                </Text>
+              </View>
+              <If when={Boolean(props.workspaceDir())}>
+                <Text class="text-xs text-accent">{props.workspaceFiles().length}</Text>
+              </If>
+            </View>
+          </If>
+          <View
+            role="button"
+            class={`px-3 ${props.desktop ? "py-2" : "h-11"} rounded-xl hover:bg-muted/80 active:bg-muted flex-row items-center gap-2.5 transition-colors`}
+            onPress={() => {
+              props.onClosePopover();
+              props.onPickDocs();
+            }}
+          >
+            <Icon name="paperclip" size={14} tone="muted" />
+            <Text class="text-sm text-foreground">{L("composer.attachFiles")}</Text>
+          </View>
+          </If>
+          <View
+            role="button"
+            class={`px-3 ${props.desktop ? "py-2" : "h-11"} rounded-xl hover:bg-muted/80 active:bg-muted flex-row items-center gap-2.5 transition-colors`}
+            onPress={() => {
+              props.onClosePopover();
+              props.onPickImages();
+            }}
+          >
+            <Icon name="image" size={14} tone="muted" />
+            <Text class="text-sm text-foreground">{L("composer.attachImages")}</Text>
+          </View>
+          <View
+            role="button"
+            class={`px-3 ${props.desktop ? "py-2" : "h-11"} rounded-xl hover:bg-muted/80 active:bg-muted flex-row items-center gap-2.5 transition-colors`}
+            onPress={() => {
+              props.onClosePopover();
+              props.onPasteImage();
+            }}
+          >
+            <Icon name="copy" size={14} tone="muted" />
+            <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
+          </View>
           {/* Mobile-native Mode Toggles (Web Search, Deep Thinking, Permission) inside `+` sheet */}
           <If when={!props.desktop}>
+            <View class="h-px bg-border my-1" />
             <View
               role="button"
               class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
@@ -805,67 +867,19 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               <Icon name="chevron-right" size={14} tone="muted" />
             </View>
             </If>
-            <View class="h-px bg-border my-1" />
           </If>
-          <If when={props.desktop || !props.isRemoteMode?.()}>
-          <If when={props.desktop}>
-            <View
-              role="button"
-              class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
-              onPress={() => {
-                props.onClosePopover();
-                props.onChooseWorkspaceDir();
-              }}
-            >
-              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <Icon name="folder" size={14} tone={props.workspaceDir() ? "accent" : "muted"} />
-                <Text class="text-sm text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                  {props.workspaceDir()
-                    ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                    : L("composer.openFolder", { shortcut: formatShortcut("⌘O") })}
-                </Text>
-              </View>
-              <If when={Boolean(props.workspaceDir())}>
-                <Text class="text-xs text-accent">{props.workspaceFiles().length}</Text>
-              </If>
-            </View>
-          </If>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              props.onClosePopover();
-              props.onPickDocs();
-            }}
-          >
-            <Icon name="paperclip" size={14} tone="muted" />
-            <Text class="text-sm text-foreground">{L("composer.attachFiles")}</Text>
-          </View>
-          </If>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              props.onClosePopover();
-              props.onPickImages();
-            }}
-          >
-            <Icon name="image" size={14} tone="muted" />
-            <Text class="text-sm text-foreground">{L("composer.attachImages")}</Text>
-          </View>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              props.onClosePopover();
-              props.onPasteImage();
-            }}
-          >
-            <Icon name="copy" size={14} tone="muted" />
-            <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
-          </View>
           <If when={(props.desktop || !props.isRemoteMode?.()) && !selectedCli()}>
           <View class="h-px bg-border my-1" />
+          <View
+            role="button"
+            accessibilityState={{ expanded: showsRare() }}
+            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            onPress={() => showsRare.update((v) => !v)}
+          >
+            <Text class="text-sm text-muted-foreground">{L("settings.rare")}</Text>
+            <Icon name={showsRare() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+          </View>
+          <If when={showsRare()}>
           <View
             role="button"
             class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
@@ -886,6 +900,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               {props.maxTokens() <= 0 ? L("common.themeAuto") : String(props.maxTokens())}
             </Text>
           </View>
+          </If>
           </If>
             </View>
           </Scroll>

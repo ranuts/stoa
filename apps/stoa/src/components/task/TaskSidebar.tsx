@@ -3,6 +3,7 @@ import { Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";
+import { shortTime } from "../../short-time";
 import { groupTasks, type TaskActivity } from "../../task-state";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
@@ -65,6 +66,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
   const enabledTasks = () => props.scheduledTasks().filter((t) => t.enabled).length;
   const mac = detectPlatform() === "macos";
 
+  const now = signal(Date.now());
+  effect(() => {
+    const timer = setInterval(() => now.set(Date.now()), 60_000);
+    cleanup(() => clearInterval(timer));
+  });
+
   const isMarked = (id: string) => props.marked()?.includes(id) ?? false;
   const press = (id: string) => {
     const ids = props.marked();
@@ -112,6 +119,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
       >
         {props.titleOf(s())}
       </Text>
+      {/* What is still going on shows its state instead */}
+      <If when={Boolean(s().updatedAt) && (mark() === null || mark() === "failed" || mark() === "unread")}>
+        <Text class="text-xs text-muted-foreground/70 shrink-0" style={{ numberOfLines: 1 }}>
+          {shortTime(s().updatedAt ?? 0, props.locale(), Math.max(now(), s().updatedAt ?? 0))}
+        </Text>
+      </If>
       <If when={Boolean(s().pinned)}>
         <Icon name="pin" size={11} tone="muted" />
       </If>
@@ -176,7 +189,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <GroupLabel label={L("task.groupActive")} />
           <Each of={groups().active} key={(s) => s.id}>
             {(s) =>
-              row(s, () => (props.activity().generatingSessionId === s().id ? "running" : "queued"))
+              row(s, () => (props.activity().runningIds.includes(s().id) ? "running" : "queued"))
             }
           </Each>
         </If>

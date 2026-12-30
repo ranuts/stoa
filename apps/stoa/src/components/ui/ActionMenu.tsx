@@ -1,4 +1,4 @@
-import { safeArea, Scroll, signal, Text, View, windowSize } from "nsh";
+import { createMotion, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { tr, type Locale } from "../../i18n";
 import { hapticSelection } from "../../mobile-haptics";
 import { isDesktopPlatform } from "../../platform";
@@ -23,6 +23,16 @@ export interface ActionMenuRequest {
   subtitle?: string;
   items: ActionMenuItem[];
   anchor?: { x: number; y: number };
+}
+
+/** Mounted with each menu, so that each one fades in. */
+function MenuLayer(props: { class: string; children?: JSX.Element | JSX.Element[] }) {
+  const motion = createMotion({ enter: "fadeIn", duration: 140 });
+  return (
+    <View class={props.class} style={{ ...motion.style, zIndex: Z_LAYER.ACTION_MENU }}>
+      {props.children}
+    </View>
+  );
 }
 
 const activeMenu = signal<ActionMenuRequest | null>(null);
@@ -87,10 +97,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
       <If
         when={desktop}
         else={
-          <View
-            class="absolute inset-0 justify-end"
-            style={{ zIndex: Z_LAYER.ACTION_MENU }}
-          >
+          <MenuLayer class="absolute inset-0 justify-end">
             <View
               role="button"
               focusable={false}
@@ -190,13 +197,10 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                 </Text>
               </View>
             </View>
-          </View>
+          </MenuLayer>
         }
       >
-        <View
-          class="absolute inset-0"
-          style={{ zIndex: Z_LAYER.ACTION_MENU }}
-        >
+        <MenuLayer class="absolute inset-0">
           <View
             role="button"
             focusable={false}
@@ -268,7 +272,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
               }}
             </Each>
           </View>
-        </View>
+        </MenuLayer>
       </If>
     </If>
   );

@@ -25,7 +25,7 @@ export function DiffLines(props: {
   return (
     <View class="flex-col">
       <View selectable={!props.comments} class="flex-col">
-        <If when={props.comments} else={<Each of={shown()} key="index">{(line) => <DiffLine line={line} />}</Each>}>
+        <If when={props.comments} else={<Each of={shown()} key="index">{(line) => <DiffLine locale={locale} line={line} />}</Each>}>
           {(comments) => <CommentableLines locale={locale} lines={shown} comments={comments()} />}
         </If>
       </View>
@@ -45,7 +45,18 @@ export function DiffLines(props: {
   );
 }
 
-function DiffLine(props: { line: () => string }) {
+const UNCHANGED = /^ {2}… \((\d+) unchanged lines\)$/;
+const NOT_SHOWN = /^ {2}… \(\+(\d+) more changed lines\)$/;
+
+/** The model and the comments read the notes about left out lines in English; people read their own language. */
+function shownLine(line: string, locale: Locale): string {
+  const unchanged = UNCHANGED.exec(line);
+  if (unchanged) return `  … ${tr(locale, "changes.unchangedLines", { count: Number(unchanged[1]) })}`;
+  const notShown = NOT_SHOWN.exec(line);
+  return notShown ? `  … ${tr(locale, "changes.moreChangedLines", { count: Number(notShown[1]) })}` : line;
+}
+
+function DiffLine(props: { locale: () => Locale; line: () => string }) {
   const kind = () => classifyDiffLine(props.line());
   const mono = () => (getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {});
   return (
@@ -58,7 +69,7 @@ function DiffLine(props: { line: () => string }) {
         class={`text-xs leading-5 ${kind() === "ctx" ? "text-muted-foreground" : "text-foreground"}`}
         style={mono()}
       >
-        {props.line() || " "}
+        {shownLine(props.line(), props.locale()) || " "}
       </Text>
     </View>
   );
@@ -113,7 +124,7 @@ function CommentableLines(props: { locale: () => Locale; lines: () => string[]; 
         };
         return (
           <View class="flex-col">
-            <If when={key() !== null} else={<DiffLine line={line} />}>
+            <If when={key() !== null} else={<DiffLine locale={props.locale} line={line} />}>
               <View
                 ref={(r: ViewRef) => rows.set(index(), r)}
                 role="button"
@@ -133,7 +144,7 @@ function CommentableLines(props: { locale: () => Locale; lines: () => string[]; 
                 }}
                 onPress={open}
               >
-                <DiffLine line={line} />
+                <DiffLine locale={props.locale} line={line} />
                 <If when={isDesktopPlatform()}>
                   <View class="absolute right-0 top-0 w-5 h-5 rounded bg-primary items-center justify-center opacity-0 group-hover:opacity-100">
                     <Icon name="plus" size={12} tone="primary-foreground" />
@@ -184,7 +195,7 @@ function DetachedComments(props: { locale: () => Locale; shownCount: () => numbe
     <Each of={detached()} key={(c) => c.key}>
       {(comment) => (
         <View class="mt-1 flex-col border-l-2 border-primary">
-          <DiffLine line={() => comment().line} />
+          <DiffLine locale={props.locale} line={() => comment().line} />
           <If
             when={props.comments.draft()?.key === comment().key}
             else={

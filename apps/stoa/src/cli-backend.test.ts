@@ -415,6 +415,14 @@ describe("Official CLI subprocess backends (Route B: claude / codex / agy)", () 
     expect(claudeDenied?.authoritativeFinal).toBe(true);
     expect(claudeDenied?.permissionDenials).toEqual(["Bash"]);
 
+    const codexFiles = parseCodexStreamLine(
+      JSON.stringify({
+        type: "item.completed",
+        item: { id: "f-1", type: "file_change", status: "completed", changes: [{ path: "a.ts", kind: "update" }, { path: "b.ts", kind: "add" }] },
+      }),
+    );
+    expect(codexFiles?.toolEvents?.[0]?.edits?.map((e) => e.path)).toEqual(["a.ts", "b.ts"]);
+
     const codexCmd = parseCodexStreamLine(
       JSON.stringify({
         type: "item.completed",

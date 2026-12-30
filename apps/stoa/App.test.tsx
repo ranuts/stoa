@@ -1,3 +1,4 @@
+import { greetingKey } from "./src/components/task/HomeIntro";
 import { expect, open, test } from "nsh/test";
 import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
 import { formatApprovalDetail } from "./src/harness/approvals";
@@ -298,6 +299,10 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   await app.press("Light");
   await app.press("Dark");
 
+  // What is rarely changed stays folded until it is asked for
+  expect(app.texts()).not.toContain("Interrupt");
+  await app.press("Rarely changed");
+
   // What to do with a message sent during a reply, how steps show, and when to alert
   for (const option of ["Add", "Queue", "Interrupt", "Folded", "In background"]) {
     expect(app.texts()).toContain(option);
@@ -547,7 +552,7 @@ test("a request with a time in it becomes a scheduled task", async () => {
   await app.press("label:Settings");
   if (app.texts().includes("通用")) await app.press("English");
   await app.press("Back to chat");
-  expect(app.texts()).toContain(tr("en", "task.newTitle"));
+  expect(app.texts()).toContain(tr("en", greetingKey(new Date().getHours())));
 
   await app.type(tr("en", "task.newPlaceholder"), "every day at 9am summarize yesterday's changes");
   await app.waitFor(tr("en", "task.scheduleHint"));

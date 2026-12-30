@@ -169,13 +169,17 @@ function setDesktopState(snapshot) {
 var mayControlScreen = () => latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 var latestState = () => latestFull;
 function stateFor(known) {
-  if (!latestFull || !known)
-    return latestFull;
+  if (!latestFull)
+    return null;
+  const sentAt = Date.now();
+  if (!known)
+    return { ...latestFull, sentAt };
   const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
   const { sessions, ...rest } = latestFull;
   const text = latestFull.streamingOverlay;
   return {
     ...rest,
+    sentAt,
     ...sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions },
     streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) })
   };
@@ -2462,19 +2466,22 @@ function sendState(full) {
     return;
   const isDelta = !full && !snap.sessions;
   stateSends = stateSends.then(async () => {
-    const enc = await seal(withoutSent(snap, isDelta), "state", isDelta);
+    const enc = await seal({ ...withoutSent(snap, isDelta), sentAt: Date.now() }, "state", isDelta);
     openSocket()?.send(JSON.stringify(enc));
   }).catch(() => {});
 }
 var notifiedAskId = "";
-var runningSessionId = "";
+var toldAskIds = [];
+var runningBefore = [];
 function notifyRelay() {
   const snap = latestWireState();
   const askId = snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "";
-  const running = snap?.isGenerating ? snap.generatingSessionId || snap.activeSessionId || "" : "";
+  const shownId = snap?.isGenerating ? snap.generatingSessionId || snap.activeSessionId || "" : "";
+  const running = snap?.runningIds ?? (shownId ? [shownId] : []);
+  const isNewAsk = askId !== "" && !toldAskIds.includes(askId);
   const socket = openSocket();
-  const event = askId && askId !== notifiedAskId ? "approval" : runningSessionId && running !== runningSessionId ? "reply" : "";
-  if (notifiedAskId && askId !== notifiedAskId)
+  const event = isNewAsk ? "approval" : runningBefore.some((id) => !running.includes(id)) ? "reply" : "";
+  if (notifiedAskId && (isNewAsk || !askId))
     socket?.send(JSON.stringify({ type: "notify_cancel" }));
   if (event) {
     if (!socket)
@@ -2482,7 +2489,9 @@ function notifyRelay() {
     socket.send(JSON.stringify({ type: "notify", event }));
   }
   notifiedAskId = askId;
-  runningSessionId = running;
+  if (isNewAsk)
+    toldAskIds = [...toldAskIds, askId].slice(-20);
+  runningBefore = running;
 }
 async function runCommand(cmd) {
   const { type, action } = cmd;
@@ -3148,6 +3157,27 @@ function parseAnthropicMaxTokensCeiling(errorBody) {
   const limit = Number.parseInt(m[1], 10);
   return Number.isFinite(limit) && limit >= 256 ? limit : null;
 }
+var MAX_ERROR_BODY_BYTES = 64 * 1024;
+async function readErrorBody(response) {
+  if (!response.body)
+    return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder;
+  let text = "";
+  try {
+    while (text.length < MAX_ERROR_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done)
+        break;
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {}
+  reader.cancel().catch(() => {
+    return;
+  });
+  return text.slice(0, MAX_ERROR_BODY_BYTES);
+}
+var PLAIN_CODES = new Set(["error", "invalid_request_error"]);
 async function sendAccepted(source, payload, send, mayDrop = () => true) {
   hydrateDeclinedParams();
   const declined = new Set(declinedParams.get(source));
@@ -3162,7 +3192,7 @@ async function sendAccepted(source, payload, send, mayDrop = () => true) {
       }
       return { response, errorBody: "" };
     }
-    const errorBody = await response.text().catch(() => "");
+    const errorBody = await readErrorBody(response);
     if (response.status === 400 && !clampedMaxTokens && typeof currentPayload.max_tokens === "number") {
       const ceiling = parseAnthropicMaxTokensCeiling(errorBody);
       if (ceiling !== null && currentPayload.max_tokens > ceiling) {

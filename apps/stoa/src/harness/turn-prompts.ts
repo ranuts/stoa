@@ -32,6 +32,8 @@ export function buildDynamicTurnReminder(opts: {
   now?: Date;
   memories: MemoryItem[];
   workspaceDir?: string;
+  /** Set when the workspace is a copy of this folder. */
+  copyOf?: string;
   workspaceFiles?: string[];
   lang?: "zh" | "en";
   /** The language the system prompt asks for, which stays the same in a thread. */
@@ -65,6 +67,13 @@ export function buildDynamicTurnReminder(opts: {
       isZh
         ? `已绑定工作区：${opts.workspaceDir}（共 ${files.length} 个顶层条目：${files.slice(0, 20).join(", ")}）。请使用 glob_files、search_workspace、list_directory、read_text_file 查看。`
         : `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
+    );
+  }
+  if (opts.copyOf) {
+    parts.push(
+      isZh
+        ? `这个工作区是 ${opts.copyOf} 的一份单独副本，因为另一个对话正在改原来的文件夹。只在这份副本里改文件，不要改原来的文件夹；用户之后会把改动合并回去。git 忽略的内容（例如 node_modules、.env）不在副本里。`
+        : `This workspace is a separate copy of ${opts.copyOf}, because another conversation is changing that folder. Change files only in this copy, never in the original folder; the user merges the changes back later. What git ignores (such as node_modules and .env) is not in the copy.`,
     );
   }
   return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;

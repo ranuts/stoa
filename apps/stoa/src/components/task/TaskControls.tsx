@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
 import type { ReasoningEffort } from "../../types";
@@ -28,7 +29,7 @@ const EFFORT_LABEL_KEY: Record<Exclude<ReasoningEffort, "none">, I18nKey> = {
 };
 
 /**
- * Custom pill trigger for where an item runs, thinking effort, permission mode, and web search.
+ * Shows the model that answers; thinking, permissions and web search are in its tooltip and its popover.
  * Opens Stoa's custom popover (never a native OS dropdown menu).
  */
 export function TaskControls(props: TaskControlsProps) {
@@ -58,11 +59,18 @@ export function TaskControls(props: TaskControlsProps) {
       thinkingSummary(),
       permissionTag(),
     ].filter(Boolean);
+  const summary = () => [where(), ...extras()].join(" · ");
+  /** Only a choice made here that changes what it may do; the rest is one press or a pointer away. */
+  const chosenPermission = () => {
+    const cli = props.cliPermission?.();
+    return cli && !cli.picked ? "" : permissionTag();
+  };
 
   return (
     <View
       role="button"
       accessibilityLabel={`${L("task.whereLabel")}: ${[where(), ...extras()].join(", ")}`}
+      tooltip={<Tooltip>{summary()}</Tooltip>}
       accessibilityState={{ expanded: Boolean(props.menuOpen?.()) }}
       class={`h-8 min-w-0 shrink px-2.5 rounded-lg active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
         props.menuOpen?.()
@@ -74,9 +82,9 @@ export function TaskControls(props: TaskControlsProps) {
       <Text class="shrink-0 text-xs font-medium leading-4 text-foreground max-w-44" style={{ numberOfLines: 1 }}>
         {where()}
       </Text>
-      <If when={extras().length > 0}>
+      <If when={Boolean(chosenPermission())}>
         <Text class="min-w-0 shrink text-xs leading-4 text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {`· ${extras().join(" · ")}`}
+          {`· ${chosenPermission()}`}
         </Text>
       </If>
       <Icon name="chevron-down" size={12} tone={props.menuOpen?.() ? "foreground" : "muted"} />

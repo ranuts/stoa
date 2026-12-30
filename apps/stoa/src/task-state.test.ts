@@ -20,9 +20,10 @@ const session = (id: string, extra: Partial<Session> = {}): Session => ({
 
 describe("Items and their states", () => {
   test("puts an item where the user has to look for it", () => {
-    const activity = { generatingSessionId: "a", needsUser: true, queuedSessionIds: ["b"] };
+    const activity = { runningIds: ["a", "d"], needsUserIds: ["a"], queuedIds: ["b"] };
     expect(taskStateOf("a", activity)).toBe("waiting");
-    expect(taskStateOf("a", { ...activity, needsUser: false })).toBe("running");
+    expect(taskStateOf("a", { ...activity, needsUserIds: [] })).toBe("running");
+    expect(taskStateOf("d", activity)).toBe("running");
     expect(taskStateOf("b", activity)).toBe("queued");
     expect(taskStateOf("c", activity)).toBe("done");
 
@@ -35,7 +36,7 @@ describe("Items and their states", () => {
         session("new", { updatedAt: 9 }),
         session("a"),
       ],
-      { ...activity, needsUser: false },
+      { ...activity, needsUserIds: [] },
     );
     expect(groups.waiting).toEqual([]);
     expect(groups.active.map((s) => s.id)).toEqual(["a", "b"]);
@@ -43,7 +44,7 @@ describe("Items and their states", () => {
   });
 
   test("keeps an item that stopped on an error apart from the finished ones", () => {
-    const activity = { generatingSessionId: null, needsUser: false, queuedSessionIds: [] };
+    const activity = { runningIds: [], needsUserIds: [], queuedIds: [] };
     const groups = groupTasks(
       [
         session("ok"),

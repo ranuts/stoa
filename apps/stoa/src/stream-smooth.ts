@@ -1,4 +1,4 @@
-import { parseContentBlocks, type ContentBlock } from "./markdown";
+import { parseContentPart, type ContentBlock, type OpenLists } from "./markdown";
 
 /**
  * Auto-heals incomplete trailing Markdown syntax during active token streaming
@@ -58,7 +58,11 @@ export function remendStreamingMarkdown(raw: string): string {
  * above the last `\n\n` boundary (outside code fences) so each streaming commit
  * only re-parses the single open tail block instead of the entire message.
  */
-const prefixBlockCache = new Map<string, ContentBlock[]>();
+interface ParsedPart {
+  blocks: ContentBlock[];
+  lists?: OpenLists;
+}
+const prefixBlockCache = new Map<string, ParsedPart>();
 let lastSplitPrefix = "";
 
 /** Releases cached streaming prefixes once a turn finishes or resets. */
@@ -67,26 +71,43 @@ export function clearStreamingBlockCache(): void {
   lastSplitPrefix = "";
 }
 
+const FENCE_LINE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/;
 /**
- * Where the last block above `text`'s open one ends (after a blank line outside a code fence),
+ * A line that needs what is above it: it lies within an item, or its number may count up from there
+ * (1. 1. 1.). Also one of which only a number is written yet. Other items can be read on their own.
+ */
+const NEEDS_LIST_ABOVE = /^(?:[ \t]|[01][.)][ \t]|\d{1,9}[.)]?$)/;
+
+/**
+ * Where the last block above `text`'s open one ends (after a blank line, outside code and what belongs to an item),
  * or -1. `from` is 0 or such a place that is already known.
  */
 function lastBlockEnd(text: string, from: number): number {
-  let inFence = false;
+  let fence = "";
+  let isAfterBlank = false;
   let end = -1;
-  let i = from;
-  while (i < text.length) {
-    if (text.startsWith("```", i) && (i === 0 || text[i - 1] === "\n")) {
-      inFence = !inFence;
-      i += 3;
-      continue;
+  for (let at = from; at < text.length; ) {
+    const newline = text.indexOf("\n", at);
+    const next = newline < 0 ? text.length : newline + 1;
+    const line = text.slice(at, newline < 0 ? next : newline);
+    if (fence) {
+      const marks = line.trim();
+      const isClosing =
+        fence === "$$"
+          ? marks.endsWith("$$")
+          : marks.length >= fence.length && marks === fence[0].repeat(marks.length);
+      if (isClosing) fence = "";
+      isAfterBlank = false;
+    } else if (!line) {
+      isAfterBlank = true;
+    } else {
+      if (isAfterBlank && !NEEDS_LIST_ABOVE.test(line)) end = at;
+      isAfterBlank = false;
+      const opening = line.trimStart();
+      const isFormula = opening.startsWith("$$") && !opening.includes("$$", 2);
+      fence = isFormula ? "$$" : (FENCE_LINE.exec(line)?.[1] ?? "");
     }
-    if (!inFence && text[i] === "\n" && text[i + 1] === "\n") {
-      end = i + 2;
-      i += 2;
-      continue;
-    }
-    i++;
+    at = next;
   }
   return end;
 }
@@ -101,7 +122,7 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
   const splitIdx = Math.max(known, lastBlockEnd(healed, known));
 
   if (splitIdx <= 0) {
-    return parseContentBlocks(healed);
+    return parseContentPart(healed).blocks;
   }
 
   const completedPrefix = healed.slice(0, splitIdx);
@@ -109,27 +130,27 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
   const prevPrefix = lastSplitPrefix;
   lastSplitPrefix = completedPrefix;
 
-  let prefixBlocks = prefixBlockCache.get(completedPrefix);
-  if (!prefixBlocks) {
-    const prevBlocks =
+  let prefix = prefixBlockCache.get(completedPrefix);
+  if (!prefix) {
+    const before =
       prevPrefix && completedPrefix.startsWith(prevPrefix)
         ? prefixBlockCache.get(prevPrefix)
         : undefined;
-    if (prevBlocks) {
-      const delta = completedPrefix.slice(prevPrefix.length);
-      prefixBlocks = delta.trim() ? [...prevBlocks, ...parseContentBlocks(delta)] : prevBlocks;
+    if (before) {
+      const added = parseContentPart(completedPrefix.slice(prevPrefix.length), before.lists);
+      prefix = { blocks: [...before.blocks, ...added.blocks], lists: added.lists };
     } else {
-      prefixBlocks = parseContentBlocks(completedPrefix);
+      prefix = parseContentPart(completedPrefix);
     }
     if (prefixBlockCache.size >= 6) {
       const firstKey = prefixBlockCache.keys().next().value;
       if (firstKey !== undefined) prefixBlockCache.delete(firstKey);
     }
-    prefixBlockCache.set(completedPrefix, prefixBlocks);
+    prefixBlockCache.set(completedPrefix, prefix);
   }
 
-  if (!openTail.trim()) return prefixBlocks;
-  return [...prefixBlocks, ...parseContentBlocks(openTail)];
+  if (!openTail.trim()) return prefix.blocks;
+  return [...prefix.blocks, ...parseContentPart(openTail, prefix.lists).blocks];
 }
 
 export interface StreamPacer {

@@ -104,6 +104,7 @@ export async function executeSingleToolCall(
   // Providers reuse ids such as `call_0` across turns, and undo looks a write up by this one
   const tcId = nextId("tc");
   let output: string;
+  let isRefused = false;
 
   if (check.repeated && check.advisory) {
     output = check.advisory;
@@ -326,6 +327,7 @@ export async function executeSingleToolCall(
     }
 
     if (!approved) {
+      isRefused = true;
       output = blockedSensitive
         ? `Blocked: sensitive path access denied ("${tc.name}").`
         : ctx.permissionMode === "readonly"
@@ -338,17 +340,21 @@ export async function executeSingleToolCall(
         tc.name === "write_text_file" || tc.name === "edit_file"
           ? await captureWriteBackup(tc.name, tc.args, ctx.workspaceDir || undefined)
           : null;
-      let liveIndex = -1;
-      if (tc.name === "run_shell") {
-        liveIndex = executedTools.length;
-        executedTools.push({ id: tcId, name: tc.name, args: tc.args, result: "Running…" });
-        ctx.updateSession(sessionId, (s) => ({
+      const liveIndex = executedTools.length;
+      const isShell = tc.name === "run_shell";
+      executedTools.push({
+        id: tcId,
+        name: tc.name,
+        args: tc.args,
+        status: "running",
+        ...(isShell ? { result: "Running…" } : {}),
+      });
+      ctx.updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
             m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
           ),
         }));
-      }
       const EXTERNAL_TOOL_TIMEOUT_MS = 60_000;
       const stoppable = <T>(call: Promise<T>) =>
         withToolTimeout(tc.name, EXTERNAL_TOOL_TIMEOUT_MS, () => call, undefined, ctx.abortSignal);
@@ -370,13 +376,14 @@ export async function executeSingleToolCall(
                     tc.name,
                     tc.args,
                     ctx.workspaceDir || undefined,
-                    liveIndex >= 0
+                    isShell
                       ? (partial) => {
                           executedTools[liveIndex] = {
                             id: tcId,
                             name: tc.name,
                             args: tc.args,
                             result: partial,
+                            status: "running",
                           };
                           const now = Date.now();
                           if (now - lastPartialSyncAt < 120) return;
@@ -412,14 +419,13 @@ export async function executeSingleToolCall(
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
         if (backup) await saveWriteBackup(sessionId, tcId, backup);
       }
-      if (liveIndex >= 0) {
-        executedTools[liveIndex] = {
-          id: tcId,
-          name: tc.name,
-          args: tc.args,
-          result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
-        };
-      }
+      executedTools[liveIndex] = {
+        id: tcId,
+        name: tc.name,
+        args: tc.args,
+        result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
+        status: rawOut.startsWith("Error") ? "error" : "done",
+      };
     }
   }
 
@@ -429,6 +435,7 @@ export async function executeSingleToolCall(
       name: tc.name,
       args: tc.args,
       result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
+      status: isRefused || output.startsWith("Error") ? "error" : "done",
     });
   }
   ctx.updateSession(sessionId, (s) => ({

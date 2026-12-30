@@ -367,6 +367,20 @@ test("a session opened while the question is typed is used once, by the turn it 
   a.client.close();
 });
 
+test("a client is reserved for one conversation until its turn ends, also when that fails", async () => {
+  const a = agent({
+    "session/prompt": () => {
+      throw new Error("overloaded");
+    },
+  });
+  expect([a.client.claim(), a.client.claim()]).toEqual([true, false]);
+  await expect(a.turn(undefined)).rejects.toThrow("overloaded");
+  await Promise.resolve();
+  expect(a.client.claim()).toBe(true);
+  a.client.close();
+  expect(a.client.claim()).toBe(false);
+});
+
 test("a session that could not be opened ahead is opened by the turn", async () => {
   let tries = 0;
   const a = agent({

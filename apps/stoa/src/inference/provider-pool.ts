@@ -1,4 +1,5 @@
 import { signal, Storage } from "nsh";
+import { isContextOverflowError, OUT_OF_CREDIT } from "../secret-mask";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "./cloud-presets";
 
 export interface ProviderHealthStats {
@@ -206,16 +207,16 @@ export function isUnreachableError(message: string): boolean {
 const LIMIT_RE =
   /rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|credit balance|overloaded|temporarily unavailable/i;
 
-/** Some providers answer an account that has run out as a bad or forbidden request. */
-const BILLING_RE = /credit balance|insufficient_quota|usage[\s_-]?limit/i;
-
 /** Whether another provider may take over. A wrong key or a bad request is for the user to see. */
 export function isFailoverEligibleError(errMsg: string): boolean {
+  // The provider is fine, whatever status or numbers this comes with: the conversation has to become shorter
+  if (isContextOverflowError(errMsg)) return false;
   const status = errMsg.match(/\bHTTP (\d{3})\b/)?.[1];
   // The rest of the message quotes the provider and may hold any number or word
-  if (status === "400" || status === "403") return BILLING_RE.test(errMsg);
+  // Some answer an account that has run out as a bad or forbidden request
+  if (status === "400" || status === "403") return OUT_OF_CREDIT.test(errMsg) || /usage[\s_-]?limit/i.test(errMsg);
   if (status) return /^(402|429|500|502|503|504|529)$/.test(status);
-  if (LIMIT_RE.test(errMsg)) return true;
+  if (LIMIT_RE.test(errMsg) || OUT_OF_CREDIT.test(errMsg)) return true;
   return /\b(402|429|500|502|503|504|529)\b|fetch failed|econnrefused|network|timed out/i.test(errMsg);
 }
 
@@ -228,9 +229,9 @@ export function recordProviderFailure(
   const st = getOrCreateStats(providerId, now);
   st.consecutiveFailures += 1;
   st.lastError = errMsg.slice(0, 140);
-  const isQuota = /quota|insufficient_quota|billing|credit|usage[\s_-]?limit|limit reached|hit your limit/i.test(
-    errMsg,
-  );
+  const isQuota =
+    OUT_OF_CREDIT.test(errMsg) ||
+    /quota|billing|credit|usage[\s_-]?limit|limit reached|hit your limit/i.test(errMsg);
   const isRateLimit = /\b429\b|rate[\s_-]?limit|overloaded/i.test(errMsg);
   const cooldownMs = isQuota ? 5 * 60_000 : isRateLimit ? 60_000 : 30_000;
   st.cooldownUntil = now + cooldownMs;

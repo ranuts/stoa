@@ -1,4 +1,4 @@
-import { maskSecretsForCloud } from "@stoa/core/secret-mask";
+import { isContextOverflowError, maskSecretsForCloud, OUT_OF_CREDIT } from "@stoa/core/secret-mask";
 import type {
   ChatMessage,
   OpenAIToolDef,
@@ -731,7 +731,7 @@ async function streamAnthropicChat(
   );
 
   if (!response.ok) {
-    throw new Error(`Anthropic API HTTP ${response.status}${errorBody ? `: ${errorBody.slice(0, 120)}` : ""}`);
+    throw new Error(describeHttpError(`Anthropic API HTTP ${response.status}`, errorBody));
   }
 
   const blocks = new Map<number, Record<string, unknown>>();
@@ -755,7 +755,6 @@ async function streamAnthropicChat(
     let ev: {
       type?: string;
       index?: number;
-      error?: { type?: string; message?: string };
       message?: { usage?: AnthropicUsage };
       content_block?: Record<string, unknown>;
       delta?: {
@@ -774,7 +773,7 @@ async function streamAnthropicChat(
       return;
     }
     if (ev.type === "error") {
-      throw new Error(ev.error?.message || ev.error?.type || "Anthropic stream error");
+      throw new Error(describeError(data) || "Anthropic stream error");
     }
     const index = ev.index ?? 0;
     if (ev.type === "message_stop" || ev.delta?.stop_reason) sawEnd = true;
@@ -1015,6 +1014,93 @@ function parseAnthropicMaxTokensCeiling(errorBody: string): number | null {
   return Number.isFinite(limit) && limit >= 256 ? limit : null;
 }
 
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const MAX_SHOWN_ERROR_CHARS = 160;
+
+/** The body of a failed response, or as much of it as anybody could need. */
+async function readErrorBody(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < MAX_ERROR_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    // What arrived before the connection broke still says something
+  }
+  void reader.cancel().catch(() => undefined);
+  return text.slice(0, MAX_ERROR_BODY_BYTES);
+}
+
+interface ErrorWords {
+  messages: string[];
+  codes: string[];
+}
+
+/** Innermost first: OpenRouter puts the error of the provider, itself JSON, into `metadata.raw`. */
+const ERROR_PARTS = ["metadata", "raw", "error", "errors", "detail", "message", "msg"];
+const ERROR_CODES = ["code", "type", "status", "reason"];
+const PLAIN_CODES = new Set(["error", "invalid_request_error"]);
+
+/** What a provider says about an error. The other fields of its answer may quote the request. */
+function errorWords(value: unknown, depth = 0): ErrorWords {
+  if (depth > 8) return { messages: [], codes: [] };
+  if (typeof value === "string") {
+    if (/^\s*[[{]/.test(value)) {
+      try {
+        const inner = errorWords(JSON.parse(value), depth + 1);
+        if (inner.messages.length + inner.codes.length > 0) return inner;
+      } catch {
+        // Not JSON after all, or cut off
+      }
+    }
+    return { messages: value.trim() ? [value.trim()] : [], codes: [] };
+  }
+  if (!value || typeof value !== "object") return { messages: [], codes: [] };
+  const fields = value as Record<string, unknown>;
+  const parts = (Array.isArray(value) ? value : ERROR_PARTS.map((key) => fields[key])).map((part) =>
+    errorWords(part, depth + 1),
+  );
+  const own = Array.isArray(value) ? [] : ERROR_CODES.map((key) => fields[key]);
+  return {
+    messages: parts.flatMap((p) => p.messages),
+    codes: [
+      ...parts.flatMap((p) => p.codes),
+      ...own.filter((code): code is string => typeof code === "string" && !PLAIN_CODES.has(code)),
+    ],
+  };
+}
+
+/**
+ * The message for an error of a provider: short, but what is known by its words, such as a conversation
+ * that is too long, stays recognizable when those words are cut off.
+ */
+function describeError(body: string, head = ""): string {
+  const { messages, codes } = errorWords(body);
+  const mask = (text: string) => maskSecretsForCloud(text).text.replace(/\s+/g, " ");
+  const message = mask(messages.join(" – "));
+  const code = mask(codes[0] ?? "").slice(0, MAX_SHOWN_ERROR_CHARS);
+  const codeWords = code.replace(/_error$/, "").replaceAll("_", " ").toLowerCase();
+  const isCodeSaid = message.includes(code) || message.toLowerCase().includes(codeWords);
+  const shown = [
+    head,
+    message.length > MAX_SHOWN_ERROR_CHARS ? `${message.slice(0, MAX_SHOWN_ERROR_CHARS)}…` : message,
+    isCodeSaid ? "" : `(${code})`,
+  ];
+  const said = shown.filter(Boolean).join(" ");
+  const all = [head, ...messages, ...codes].join("\n");
+  if (isContextOverflowError(all) && !isContextOverflowError(said)) return `${said} (context_length_exceeded)`;
+  if (OUT_OF_CREDIT.test(all) && !OUT_OF_CREDIT.test(said)) return `${said} (insufficient_quota)`;
+  return said;
+}
+
+const describeHttpError = (status: string, body: string): string =>
+  body.trim() ? describeError(body, `${status}:`) : status;
+
 /**
  * Sends a request, again without each setting the model turns down, and remembers those for the next one.
  * The body of a failed response is already read: it is `errorBody`.
@@ -1038,7 +1124,7 @@ export async function sendAccepted(
       }
       return { response, errorBody: "" };
     }
-    const errorBody = await response.text().catch(() => "");
+    const errorBody = await readErrorBody(response);
     if (response.status === 400 && !clampedMaxTokens && typeof currentPayload.max_tokens === "number") {
       const ceiling = parseAnthropicMaxTokensCeiling(errorBody);
       if (ceiling !== null && currentPayload.max_tokens > ceiling) {
@@ -1161,7 +1247,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
   if (!response.ok) {
     const prefix = params.route === "cloud" ? "Cloud API" : "llama-server";
-    throw new Error(`${prefix} HTTP ${response.status}${errorBody ? `: ${errorBody.slice(0, 120)}` : ""}`);
+    throw new Error(describeHttpError(`${prefix} HTTP ${response.status}`, errorBody));
   }
 
   let timings: LlamaTimings | undefined;
@@ -1198,7 +1284,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
     try {
       const chunk = JSON.parse(data) as {
-        error?: { message?: string } | string;
+        error?: unknown;
         choices?: Array<{
           finish_reason?: string | null;
           delta?: OpenAIReplyPart;
@@ -1206,10 +1292,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         timings?: LlamaTimings;
       };
       if (chunk.error) {
-        streamChunkError =
-          typeof chunk.error === "string"
-            ? chunk.error
-            : chunk.error.message || "Upstream stream error";
+        streamChunkError = describeError(data) || "Upstream stream error";
         return false;
       }
       if (chunk.choices?.[0]?.finish_reason) {

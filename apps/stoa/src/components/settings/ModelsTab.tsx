@@ -537,7 +537,6 @@ export function ModelsTab(props: SettingsModalProps) {
                 const keyState = () =>
                   keyCheckState({ providerId: prov().id, url: effectiveBaseUrl(prov()), key: savedKey() });
                 const statusText = () => {
-                  if (!isConfigured()) return L("models.providerSetup");
                   if (keyState() === "accepted") return L("models.keyAcceptedBadge");
                   if (keyState() === "refused") return L("models.keyRefusedBadge");
                   return L("models.keySavedBadge");
@@ -573,7 +572,7 @@ export function ModelsTab(props: SettingsModalProps) {
                     {/* Compact Provider Summary Row */}
                     <View
                       role="button"
-                      class={`px-4 py-3 flex-row items-center justify-between gap-3 transition-colors ${
+                      class={`px-4 py-3 min-h-12 flex-row items-center justify-between gap-3 transition-colors ${
                         isExpanded() ? "bg-secondary/60" : "hover:bg-muted/50"
                       }`}
                       onPress={() => {
@@ -587,12 +586,14 @@ export function ModelsTab(props: SettingsModalProps) {
                           <Text class="text-sm font-medium text-foreground">
                             {displayName()}
                           </Text>
-                          <Text
-                            class="text-xs text-muted-foreground mt-0.5"
-                            style={{ numberOfLines: 1 }}
-                          >
-                            {subtitle()}
-                          </Text>
+                          <If when={props.desktop || isConfigured() || Boolean(prov().isCustom)}>
+                            <Text
+                              class="text-xs text-muted-foreground mt-0.5"
+                              style={{ numberOfLines: 1 }}
+                            >
+                              {subtitle()}
+                            </Text>
+                          </If>
                         </View>
                       </View>
                       <View class="flex-row items-center gap-2">
@@ -608,23 +609,17 @@ export function ModelsTab(props: SettingsModalProps) {
                             {L("models.requestsToday", { count: health().requestsToday })}
                           </Text>
                         </If>
-                        <View
-                          class={`px-2 py-0.5 rounded-md ${
-                            isConfigured() ? "bg-primary/10" : "bg-muted"
-                          }`}
-                        >
-                          <Text
-                            class={`text-xs font-medium ${
-                              keyState() === "refused" && isConfigured()
-                                ? "text-destructive"
-                                : isConfigured()
-                                  ? "text-accent"
-                                  : "text-muted-foreground"
-                            }`}
-                          >
-                            {statusText()}
-                          </Text>
-                        </View>
+                        <If when={isConfigured()}>
+                          <View class="px-2 py-0.5 rounded-md bg-primary/10">
+                            <Text
+                              class={`text-xs font-medium ${
+                                keyState() === "refused" ? "text-destructive" : "text-accent"
+                              }`}
+                            >
+                              {statusText()}
+                            </Text>
+                          </View>
+                        </If>
                         <Icon
                           name={isExpanded() ? "chevron-down" : "chevron-right"}
                           size={13}

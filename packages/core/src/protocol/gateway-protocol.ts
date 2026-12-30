@@ -133,6 +133,8 @@ export interface RemoteDailyUsage {
 export interface RemoteDesktopSnapshot {
   /** Names one version of `sessions` across restarts of the desktop. */
   sessionsRev: string;
+  /** The computer's clock when this was sent, which may differ from the phone's. */
+  sentAt?: number;
   modelName: string;
   autoRoute?: boolean;
   routeTarget?: "local" | "cloud";
@@ -155,10 +157,15 @@ export interface RemoteDesktopSnapshot {
   /** The thread that is running, which need not be the one open on the desktop. */
   generatingSessionId?: string | null;
   activeSessionId: string;
+  /** Every thread that is running; `generatingSessionId` is the one `streamingOverlay` belongs to. */
+  runningIds?: string[];
+  /** Threads that wait for the user. Of their requests only one is sent. */
+  waitingIds?: string[];
   streamingOverlay: StreamedText | null;
   pendingApproval: {
     /** Names one request: a decision that arrives late must never answer the next one. */
     id: string;
+    sessionId?: string;
     toolName: string;
     summary: string;
     detail: string;
@@ -167,7 +174,7 @@ export interface RemoteDesktopSnapshot {
     /** `detail` was cut to fit. */
     shortened?: boolean;
   } | null;
-  pendingQuestion?: { id: string; question: string; options: string[] } | null;
+  pendingQuestion?: { id: string; sessionId?: string; question: string; options: string[] } | null;
   queued?: Array<{ id: string; sessionId: string; text: string; supplement: boolean }>;
   sessions?: Array<{
     id: string;
@@ -189,9 +196,10 @@ export interface RemoteDesktopSnapshot {
       images?: ImageAttachment[];
       reasoning?: string;
       modelName?: string;
-      metrics?: { predTps?: number; wallMs?: number };
+      metrics?: { predTps?: number; wallMs?: number; turnMs?: number };
+      startedAt?: number;
       sources?: Array<{ title: string; url: string; snippet?: string }>;
-      toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
+      toolCalls?: Array<{ id: string; name: string; args: string; result?: string; status?: "running" | "done" | "error" }>;
       supplements?: Array<{ id: string; text: string }>;
       deliverables?: DeliverableFile[];
       artifacts?: Array<Omit<ArtifactItem, "content" | "versions">>;
@@ -199,6 +207,7 @@ export interface RemoteDesktopSnapshot {
       work?: MessageWork;
       error?: string;
       interrupted?: boolean;
+      truncated?: boolean;
       /** Too long to send whole: part of the text or of the steps is missing. */
       shortened?: boolean;
     }>;

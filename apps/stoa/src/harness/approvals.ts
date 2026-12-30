@@ -3,12 +3,15 @@ import { capApprovalText } from "./hitl";
 
 export interface PendingApprovalState {
   id: string;
+  /** The thread that asks. */
+  sessionId: string;
   req: ApprovalRequest;
   resolve: (outcome: ApprovalOutcome) => void;
 }
 
 export interface PendingAskUserState {
   id: string;
+  sessionId: string;
   question: string;
   options: string[];
   resolve: (answer: string) => void;

@@ -93,12 +93,25 @@ export function maskSecretsInPayload(val: unknown): unknown {
   return val;
 }
 
+/** Codes that mean nothing else, whatever stands around them. */
+const OVERFLOW_CODE = /context_length_exceeded|exceed_context_size/i;
+
+/** The words of OpenAI, Anthropic, Gemini, Groq, xAI, Moonshot, GLM, Qwen, vLLM and llama-server. */
+const OVERFLOW_WORDS =
+  /exceeds the available context size|max(?:imum)? (?:context|prompt) length|exceeds? (?:the |this |your )?(?:model(?:'s)? )?(?:maximum )?context (?:window|limit|length)|context window exceeds|too many tokens|prompt (?:is )?too long|prompt exceeds max length|reduce the length of the (?:messages|prompt|input)|input token count.{0,60}exceeds the maximum|exceeded model token limit|range of input length|input is too long|prompt_tokens.{0,40}must be less than max_seq_len|n_ctx/i;
+
+/** Limits that a shorter conversation does not lift: those over time, and those of the answer. */
+const OTHER_LIMIT =
+  /HTTP 429|please wait|rate[\s_-]?limit|tokens[\s_-]per[\s_-]|per[\s_-]minute|max_(?:completion_|output_|new_)?tokens\W{0,3}(?:is )?too (?:large|high|big)/i;
+
 /**
- * Detects canonical context-window overflow errors returned by llama-server
- * or OpenAI-compatible Cloud endpoints so Stoa can compact and retry in-place.
+ * Whether an error says that the conversation does not fit into the model's context window,
+ * so that Stoa can compact it and try again.
  */
 export function isContextOverflowError(errMsg: string): boolean {
-  return /exceeds the available context size|context_length_exceeded|maximum context length|too many tokens|prompt is too long|n_ctx/i.test(
-    errMsg,
-  );
+  return OVERFLOW_CODE.test(errMsg) || (OVERFLOW_WORDS.test(errMsg) && !OTHER_LIMIT.test(errMsg));
 }
+
+/** The account has nothing left to pay with. Gemini's "exceeded your current quota" also means a limit per minute. */
+export const OUT_OF_CREDIT =
+  /insufficient[\s_-]?(?:quota|balance|funds|credits?)|credit balance|exceeded_current_quota_error|billing[\s_]hard[\s_]limit|balance is (?:insufficient|not enough|too low)|used all available credits|(?:doesn't|does not) have any credits|余额不足|arrearage|AccountOverdue/i;

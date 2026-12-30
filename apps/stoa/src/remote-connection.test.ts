@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import en from "../locales/en.json";
+import zh from "../locales/zh-CN.json";
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import {
   connectRemoteDesktopWs,
@@ -10,6 +11,7 @@ import {
   confirmShownPrompts,
   sendRemotePrompt,
   sendRemoteScreenInput,
+  setRemoteLocale,
 } from "./remote-client";
 
 const e2eeKey = generateE2eeKey();
@@ -72,6 +74,7 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 afterEach(() => {
+  setRemoteLocale("en");
   connection?.close();
   connection = null;
   globalThis.setTimeout = realTimeout;
@@ -395,4 +398,60 @@ test("through the relay the phone says once that it can put parts together, and 
   const commands = sock.sent.filter((m) => m !== "ping").map((m) => JSON.parse(m) as { iv: string; ct: string });
   const types = await Promise.all(commands.map((c) => decryptE2eeJson<{ type: string }>(c, e2eeKey, "command")));
   expect(types.map((c) => c?.type)).toEqual(["reads_parts"]);
+});
+
+test("what goes wrong on the way to the computer is said in the user's language", async () => {
+  const words = zh.remoteProblem;
+  setRemoteLocale("zh");
+  const send = (cfg = viaRelay) => failure(sendRemotePrompt(cfg, "hi"));
+  expect(await send()).toBe(words.notConnected);
+  expect(await send({ ...viaRelay, e2eeKey: undefined })).toBe(words.noKey);
+
+  const first = connect().connection;
+  await wait(50);
+  FakeSocket.answers = (sock, message) => {
+    if (message !== "ping") sock.say(JSON.stringify({ type: "undelivered", id: (JSON.parse(message) as { iv: string }).iv }));
+  };
+  expect(await send()).toBe(words.desktopOffline);
+  answerCommands({ ok: false });
+  expect(await send()).toBe(words.refused);
+  answerCommands({ ok: false, error: "Unsupported key: F13" });
+  expect(await send()).toBe(words.refusedBecause.replace("{{error}}", "Unsupported key: F13"));
+  FakeSocket.answers = () => {};
+  const unanswered = send();
+  await wait(20);
+  first.close();
+  expect(await unanswered).toBe(words.connectionLost);
+
+  connect();
+  await wait(50);
+  FakeSocket.answers = (sock, message) => {
+    if (message !== "ping") sock.dispatchEvent(Object.assign(new Event("close"), { code: 4003 }));
+  };
+  expect(await send()).toBe(words.pairingEnded);
+});
+
+test("without an answer from the computer the phone says so in the user's language", async () => {
+  setRemoteLocale("zh");
+  speedUp(100);
+  connect();
+  await wait(500);
+  FakeSocket.answers = (sock, message) => {
+    if (message === "ping") sock.say("pong");
+  };
+  expect(await failure(sendRemotePrompt(viaRelay, "hi"))).toBe(zh.remoteProblem.notConfirmed);
+});
+
+test("on Wi-Fi a computer that is away or no longer knows the phone is reported in the user's language", async () => {
+  setRemoteLocale("zh");
+  const answer = async (reply: () => Response) => {
+    globalThis.fetch = (async () => reply()) as typeof fetch;
+    return failure(sendRemotePrompt(onWifi, "hi"));
+  };
+  expect(await answer(() => { throw new TypeError("Network request failed"); })).toBe(zh.remoteProblem.lanUnreachable);
+  expect(await answer(() => Response.json({ error: { message: "Unauthorized" } }, { status: 401 }))).toBe(zh.remoteProblem.pairingEnded);
+  expect(await answer(() => Response.json({}, { status: 500 }))).toBe(zh.remoteProblem.requestFailed.replace("{{status}}", "500"));
+  const strangers = await encryptE2eeJson({ dataUrl: "" }, generateE2eeKey(), "screen_frame");
+  globalThis.fetch = (async () => Response.json(strangers)) as typeof fetch;
+  expect(await failure(fetchRemoteScreenFrame(onWifi))).toBe(zh.remoteProblem.screenUnreadable);
 });

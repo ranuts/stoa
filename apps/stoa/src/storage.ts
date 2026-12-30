@@ -1,15 +1,21 @@
+import { workCopies } from "./harness/work-copy";
 import * as fs from "fs/promises";
 import {
   atomicWriteText,
   attachmentFileOf,
   attachmentNamesIn,
   belongsInFile,
+  deleteStoredThread,
   deleteUnusedAttachments,
   externalizeImages,
   externalizeMessageImages,
   hydrateImages,
   hydrateMessageImages,
   isLeftInFile,
+  readStoredThread,
+  type StoredLines,
+  type ThreadPart,
+  writeStoredThread,
 } from "./attachment-files";
 import { Storage } from "nsh";
 import process from "process";
@@ -18,7 +24,7 @@ import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./inference/engine";
 import type { ContextMode } from "./inference/fit";
 import { deleteThreadBackups } from "./harness/hitl";
-import type { Locale } from "./i18n";
+import { type Locale, tr } from "./i18n";
 import type { ModelSpec } from "./inference/models";
 import type { AttachedDocument } from "./harness/rag";
 import type { TaskRecord } from "./schedule";
@@ -34,6 +40,7 @@ import type {
   ReasoningEffort,
   RouteTarget,
   Session,
+  WorkCopy,
 } from "./types";
 
 /** What a message sent during a reply does: join the work, wait for its end, or stop it. */
@@ -119,6 +126,7 @@ interface ThreadMeta {
   updatedAt?: number;
   pinned?: boolean;
   workspaceDir?: string;
+  workCopy?: WorkCopy;
   forkOriginCount?: number;
   compactedThroughId?: string;
   cliSessionIds?: Session["cliSessionIds"];
@@ -164,6 +172,8 @@ type StorageProblemListener = (problem: StorageProblem, titles?: string) => void
 let storageProblemListener: StorageProblemListener | null = null;
 // Set when existing data could not be read, or not fully understood: saving would lose it.
 let writesBlocked = false;
+/** What is saved could not be read, so nothing is written over it. */
+export const isStorageBlocked = () => writesBlocked;
 /** Settings of a later version, kept so that going back to it finds them again. */
 let unknownSettings: Record<string, unknown> = {};
 
@@ -362,6 +372,17 @@ interface LoadedThread {
   messages: ChatMessage[];
   /** The file already holds what saving these messages would write. */
   isIntact: boolean;
+  /** Only for a thread in parts, to tell which of them a change leaves as they are. */
+  stored?: Required<StoredLines>;
+}
+
+/** The lines of a thread in parts; undefined when they are not the ones its parts count. */
+function linesInParts(text: string, messages: ChatMessage[], parts: ThreadPart[]): string[] | undefined {
+  const lines = text.split("\n");
+  // Nothing after the last part
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length !== messages.length || parts.reduce((sum, p) => sum + p.lines, 0) > lines.length) return undefined;
+  return lines;
 }
 
 /** Reads one thread. A missing file is an empty thread; an unreadable one throws. */
@@ -372,16 +393,32 @@ async function loadThreadMessages(
 ): Promise<LoadedThread> {
   const file = `${dir}/${safeThreadFile(id)}`;
   if (!(await fs.exists(file))) return { messages: [], isIntact: false };
-  const raw = await fs.readFile(file, "utf8");
-  const { messages, corrupted } = parseThreadLines(raw);
+  const { text, parts } = await readStoredThread(file);
+  const { messages, corrupted } = parseThreadLines(text);
   // The next save drops unparsable lines, so keep the original next to it.
-  if (corrupted) await fs.writeFile(`${file}.corrupt-${Date.now().toString(36)}`, raw);
-  const isIntact = !corrupted && !messages.some((m) => m.images?.some(belongsInFile));
-  return { messages: await hydrateMessageImages(messages, dataDir), isIntact };
+  if (corrupted) await keepCorruptThread(dir, safeThreadFile(id), parts);
+  const lines = parts.length > 0 ? linesInParts(text, messages, parts) : undefined;
+  const isIntact =
+    !corrupted && (parts.length === 0 || lines !== undefined) && !messages.some((m) => m.images?.some(belongsInFile));
+  if (isIntact && lines) for (const [i, m] of messages.entries()) savedLines.set(m, lines[i]);
+  return {
+    messages: await hydrateMessageImages(messages, dataDir),
+    isIntact,
+    ...(lines ? { stored: { lines, parts } } : {}),
+  };
 }
 
-/** What each thread file holds. The lines are missing for a thread that was only read so far. */
-const savedThreads = new Map<string, { messages: ChatMessage[]; lines?: string[] }>();
+async function keepCorruptThread(dir: string, name: string, parts: ThreadPart[]): Promise<void> {
+  await fs.writeFile(`${dir}/${name}.corrupt-${Date.now().toString(36)}`, await fs.readFile(`${dir}/${name}`, "utf8"));
+  for (const { file } of parts) {
+    // Parts never change, so one copy is enough
+    const copy = `${dir}/${file}.corrupt`;
+    if (!(await fs.exists(copy))) await atomicWriteText(copy, await fs.readFile(`${dir}/${file}`, "utf8"), true);
+  }
+}
+
+/** What each thread file holds. The lines are missing for a thread in one file that was only read so far. */
+const savedThreads = new Map<string, StoredLines & { messages: ChatMessage[]; isWritten?: boolean }>();
 // Counts what makes a read that is still under way say nothing about the files any more
 let filesChanged = 0;
 
@@ -413,22 +450,23 @@ export async function hydrateSessionMessages(
   const tDir = threadsDirPath(dataDir);
   if (!tDir) return [];
   const before = filesChanged;
-  const { messages, isIntact } = await loadThreadMessages(tDir, id, dataDir);
-  const isCurrent = before === filesChanged && !savedThreads.get(id)?.lines;
-  if (isIntact && isCurrent) savedThreads.set(id, { messages });
+  const { messages, isIntact, stored } = await loadThreadMessages(tDir, id, dataDir);
+  const isCurrent = before === filesChanged && !savedThreads.get(id)?.isWritten;
+  if (isIntact && isCurrent) savedThreads.set(id, { messages, ...stored });
   return messages;
 }
 
-/** Returns `sessions` with every lazily loaded thread read from disk. Rejects if one is unreadable. */
-export async function withLoadedMessages(sessions: Session[]): Promise<Session[]> {
-  const tDir = threadsDirPath();
+/** Returns `sessions` with every lazily loaded thread read from disk. Rejects if one is unreadable or gone. */
+export async function withLoadedMessages(sessions: Session[], dataDir = process.dataDir): Promise<Session[]> {
+  const tDir = threadsDirPath(dataDir);
   const out: Session[] = [];
   for (const s of sessions) {
     if (s.messagesLoaded !== false) {
       out.push(s);
       continue;
     }
-    const messages = tDir ? (await loadThreadMessages(tDir, s.id)).messages : [];
+    if (tDir && !(await fs.exists(`${tDir}/${safeThreadFile(s.id)}`))) throw new Error(`No file for thread ${s.id}`);
+    const messages = tDir ? (await loadThreadMessages(tDir, s.id, dataDir)).messages : [];
     out.push({ ...s, messages, messagesLoaded: true });
   }
   return out;
@@ -437,7 +475,7 @@ export async function withLoadedMessages(sessions: Session[]): Promise<Session[]
 const WEB_STATE_STORAGE_KEY = "stoa.web.state.v2";
 
 async function readThreadFile(file: string): Promise<{ messages: ChatMessage[]; updatedAt: number }> {
-  const { messages } = parseThreadLines(await fs.readFile(file, "utf8"));
+  const { messages } = parseThreadLines((await readStoredThread(file)).text);
   const stat = await fs.stat(file);
   return { messages, updatedAt: Number(stat.mtimeMs) || Date.now() };
 }
@@ -601,7 +639,10 @@ export async function loadPersistedState(
       new Set([...listed, ...deleted].map(safeThreadFile)),
     );
     markThreadsDeleted(deleted, true);
-    if (dataDir === process.dataDir) for (const id of deleted) void deletePersistedThread(id);
+    if (dataDir === process.dataDir) {
+      for (const id of deleted) void deletePersistedThread(id);
+      void workCopies.removeCopiesOf(deleted).catch(() => undefined);
+    }
     if (threads.length === 0 && recovered.length === 0) {
       if (hasIndexFile && parsed.settings) {
         return {
@@ -730,13 +771,15 @@ async function saveAttachments(dataDir: string, id: string, input: Attachments):
 let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
 
+const threadText = (path: string): Promise<string> => readStoredThread(path).then((t) => t.text, () => "");
+
 /** For each tool call that a saved thread still contains, the name of that thread. */
 async function threadsShowing(tDir: string, toolCallIds: string[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   for (const name of await fs.readdir(tDir).catch(() => [] as string[])) {
     if (found.size === toolCallIds.length) break;
     if (!name.endsWith(".jsonl")) continue;
-    const raw = await fs.readFile(`${tDir}/${name}`, "utf8").catch(() => "");
+    const raw = await threadText(`${tDir}/${name}`);
     for (const id of toolCallIds) if (raw.includes(`"${id}"`)) found.set(id, name.slice(0, -".jsonl".length));
   }
   return found;
@@ -760,11 +803,9 @@ export function deletePersistedThread(id: string): Promise<void> {
       threadDeletedListener?.(id);
       const file = `${tDir}/${safeThreadFile(id)}`;
       const composer = composerFile(process.dataDir, id);
-      const pictures: string[] = [];
-      for (const path of [file, composer]) {
-        pictures.push(...attachmentNamesIn(await fs.readFile(path, "utf8").catch(() => "")));
-        await fs.unlink(path).catch(() => undefined);
-      }
+      const pictures = attachmentNamesIn(await fs.readFile(composer, "utf8").catch(() => ""));
+      await fs.unlink(composer).catch(() => undefined);
+      pictures.push(...(await deleteStoredThread(tDir, safeThreadName(id))));
       if (!(await fs.exists(file).catch(() => true))) deletedThreads.delete(id);
       await deleteUnusedAttachments(process.dataDir, pictures);
       await deleteThreadBackups(id, (toolCallIds) => threadsShowing(tDir, toolCallIds));
@@ -848,6 +889,7 @@ export function savePersistedState(
             updatedAt: s.updatedAt,
             pinned: s.pinned,
             workspaceDir: s.workspaceDir,
+            workCopy: s.workCopy,
             forkOriginCount: s.forkOriginCount,
             compactedThroughId: s.compactedThroughId,
             cliSessionIds: s.cliSessionIds,
@@ -878,8 +920,9 @@ export function savePersistedState(
             const lines = (await externalizeMessageImages(messages, dataDir)).map(lineOf);
             const isSame =
               saved?.lines?.length === lines.length && lines.every((line, i) => line === saved.lines?.[i]);
-            if (!isSame) await atomicWriteText(`${tDir}/${safeThreadFile(id)}`, lines.join("\n"));
-            savedThreads.set(id, { messages, lines });
+            const note = tr(state.settings.locale ?? "en", "storage.earlierPartNote");
+            const parts = isSame ? saved.parts : await writeStoredThread(tDir, safeThreadName(id), lines, saved, note);
+            savedThreads.set(id, { messages, lines, parts, isWritten: true });
           });
         }
         // Most pictures leave the composer because they were sent; only look for the others on disk
@@ -934,7 +977,7 @@ export async function searchThreadFiles(
   const escaped = JSON.stringify(q).slice(1, -1);
   for (const s of sessions) {
     if (s.messagesLoaded !== false) continue;
-    const raw = await fs.readFile(`${tDir}/${safeThreadFile(s.id)}`, "utf8").catch(() => "");
+    const raw = await threadText(`${tDir}/${safeThreadFile(s.id)}`);
     if (isStale()) return;
     if (!raw.toLowerCase().includes(escaped)) continue;
     const match = matchMessage(parseThreadLines(raw).messages, q);

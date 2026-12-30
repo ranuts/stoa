@@ -1,13 +1,22 @@
 import * as fs from "fs/promises";
 import process from "process";
-import { attachmentOfFile, referencedAttachments } from "./attachment-files";
+import {
+  attachmentOfFile,
+  isThreadPart,
+  isThreadPartOrLeftover,
+  namedThreadParts,
+  referencedAttachments,
+  withoutStoredParts,
+  WRITE_LIMIT,
+  writablePiece,
+} from "./attachment-files";
 import { sha256Hex } from "./gateway-credentials";
 import { CLOUD_PROVIDERS } from "./inference/cloud-presets";
 import type { DiscoveredGguf } from "./inference/engine";
 import { SESSION_SLOT_PREFIX } from "./inference/kv-cache";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isDesktopPlatform } from "./platform";
-import { betweenSaves, isSavedByNewerVersion } from "./storage";
+import { betweenSaves, isSavedByNewerVersion, withLoadedMessages } from "./storage";
 import type { Session } from "./types";
 
 export interface LocalModelFileEntry {
@@ -198,7 +207,7 @@ export async function inspectStorageUsage(
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
     scanFlatDir(`${dataDir}/models`),
     scanDirRecursive(`${dataDir}/runtime`, 4),
-    scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl")),
+    scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl") || isThreadPart(name)),
     scanFlatDir(`${dataDir}/attachments`),
     fs.stat(`${dataDir}/index.json`).catch(() => null),
     fs.stat(`${dataDir}/index.json.bak`).catch(() => null),
@@ -262,7 +271,7 @@ export async function inspectStorageUsage(
     modelsCount,
     modelFiles,
     threadsBytes,
-    threadsCount: threads.count,
+    threadsCount: threads.files.filter((f) => f.name.endsWith(".jsonl")).length,
     reclaimableBytes,
     totalBytes,
   };
@@ -401,48 +410,221 @@ export function parseThreadsBackupJson(raw: string): Session[] {
   if (!list) {
     throw new Error("Invalid Stoa thread backup format");
   }
-  const out: Session[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Partial<Session>;
-    if (typeof rec.id !== "string" || !rec.id.trim() || !Array.isArray(rec.messages)) continue;
-    const validMsgs = rec.messages.filter(
-      (m): m is Session["messages"][number] =>
-        Boolean(
-          m &&
-            typeof m === "object" &&
-            typeof m.id === "string" &&
-            (m.role === "user" || m.role === "assistant") &&
-            typeof m.content === "string",
-        ),
-    );
-    out.push({
-      ...rec,
-      id: rec.id.trim(),
-      title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Imported Thread",
-      messages: validMsgs,
-      messagesLoaded: true,
-      updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
-    });
-  }
-  return out;
+  return list.map(sessionFromBackup).filter((s): s is Session => s !== null);
 }
 
-/**
- * Writes a dated JSON backup of all threads into `${dataDir}/backups/`.
- */
-export async function saveThreadsBackupFile(
+/** Null for what is not a thread. */
+function sessionFromBackup(item: unknown): Session | null {
+  if (!item || typeof item !== "object") return null;
+  const { loadError: _error, ...rec } = item as Partial<Session>;
+  if (typeof rec.id !== "string" || !rec.id.trim() || !Array.isArray(rec.messages)) return null;
+  const validMsgs = rec.messages.filter(
+    (m): m is Session["messages"][number] =>
+      Boolean(
+        m &&
+          typeof m === "object" &&
+          typeof m.id === "string" &&
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string",
+      ),
+  );
+  return {
+    ...rec,
+    id: rec.id.trim(),
+    title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Imported Thread",
+    messages: validMsgs.map(withoutStoredParts),
+    messagesLoaded: true,
+    updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
+  };
+}
+
+/** The thread with its messages, or null when they cannot be read. */
+async function readableThread(session: Session, dataDir?: string): Promise<Session | null> {
+  try {
+    const [{ loadError: _error, ...loaded }] = await withLoadedMessages([session], dataDir);
+    return loaded;
+  } catch {
+    return null;
+  }
+}
+
+/** Splits `sessions` into those that can be read, with their messages, and the titles of the others. */
+export async function collectReadableThreads(
   sessions: Session[],
-  customDataDir?: string,
-): Promise<string> {
+): Promise<{ threads: Session[]; unreadable: string[] }> {
+  const threads: Session[] = [];
+  const unreadable: string[] = [];
+  for (const session of sessions) {
+    const loaded = await readableThread(session);
+    if (loaded) threads.push(loaded);
+    else unreadable.push(session.title);
+  }
+  return { threads, unreadable };
+}
+
+const BACKUP_LIST = "backup.json";
+/** Ending of the folder of a backup that is still being written. */
+const UNFINISHED = ".incomplete";
+const BACKUP_FILE_RE = /^(\d+\.part|backup\.json)$/;
+
+/** Describes a backup that is too large for one file. Its parts put together are a backup in one file. */
+interface BackupList {
+  app: "Stoa";
+  formatVersion: 2;
+  exportedAt: string;
+  threadCount: number;
+  unreadable: string[];
+  parts: Array<{ file: string; chars: number }>;
+}
+
+export interface ThreadsBackup {
+  /** A `.json` file, or a folder when the threads do not fit into one file. */
+  path: string;
+  count: number;
+  /** Titles of the threads that are not in it. */
+  unreadable: string[];
+}
+
+function backupStamp(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  return `${day}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+/** What an earlier backup left that never got finished. */
+async function removeUnfinishedBackups(backupDir: string): Promise<void> {
+  for (const name of await fs.readdir(backupDir)) {
+    if (!name.startsWith("stoa-threads-") || !name.endsWith(UNFINISHED)) continue;
+    for (const file of await fs.readdir(`${backupDir}/${name}`).catch(() => [] as string[])) {
+      if (BACKUP_FILE_RE.test(file)) await fs.unlink(`${backupDir}/${name}/${file}`).catch(() => undefined);
+    }
+    await fs.rmdir(`${backupDir}/${name}`).catch(() => undefined);
+  }
+}
+
+async function freeBackupPath(backupDir: string): Promise<string> {
+  const base = `${backupDir}/stoa-threads-${backupStamp(new Date())}`;
+  for (let n = 1; ; n++) {
+    const path = n === 1 ? base : `${base}-${n}`;
+    if (!(await fs.exists(path)) && !(await fs.exists(`${path}.json`))) return path;
+  }
+}
+
+let backupQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Writes a backup of all threads into `${dataDir}/backups/`, reading one at a time those that are
+ * not in memory. It gets its final name once it is complete, and never replaces another backup.
+ */
+export function saveThreadsBackupFile(sessions: Session[], customDataDir?: string): Promise<ThreadsBackup> {
+  const run = backupQueue.then(() => writeThreadsBackup(sessions, customDataDir));
+  backupQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function writeThreadsBackup(sessions: Session[], customDataDir?: string): Promise<ThreadsBackup> {
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) throw new Error("Data directory unavailable");
   const backupDir = `${dataDir}/backups`;
   await fs.mkdir(backupDir, { recursive: true });
-  const stamp = new Date().toISOString().slice(0, 10);
-  const target = `${backupDir}/stoa-threads-${stamp}.json`;
-  await fs.writeFile(target, exportAllThreadsBackup(sessions));
-  return target;
+  await removeUnfinishedBackups(backupDir);
+  const path = await freeBackupPath(backupDir);
+  const unfinished = `${path}${UNFINISHED}`;
+  await fs.mkdir(unfinished);
+  try {
+    const exportedAt = new Date().toISOString();
+    const parts: BackupList["parts"] = [];
+    let waiting = "";
+    const flush = async (upTo: number) => {
+      let at = 0;
+      while (waiting.length - at > upTo) {
+        const piece = writablePiece(waiting, at);
+        const file = `${String(parts.length + 1).padStart(4, "0")}.part`;
+        await fs.writeFile(`${unfinished}/${file}`, piece);
+        parts.push({ file, chars: piece.length });
+        at += piece.length;
+      }
+      waiting = waiting.slice(at);
+    };
+
+    waiting = `${JSON.stringify({ app: "Stoa", formatVersion: 1, exportedAt }).slice(0, -1)},"sessions":[`;
+    const unreadable: string[] = [];
+    let count = 0;
+    for (const session of sessions) {
+      const loaded = await readableThread(session, dataDir);
+      if (!loaded) {
+        unreadable.push(session.title);
+        continue;
+      }
+      // A thread per line, so that a large backup can be read piece by piece
+      waiting += `${count === 0 ? "" : ","}\n${JSON.stringify(loaded)}`;
+      count++;
+      await flush(WRITE_LIMIT);
+    }
+    waiting += `\n],${JSON.stringify({ threadCount: count, unreadable }).slice(1)}`;
+    await flush(0);
+
+    if (parts.length === 1) {
+      await fs.rename(`${unfinished}/${parts[0].file}`, `${path}.json`);
+      await fs.rmdir(unfinished).catch(() => undefined);
+      return { path: `${path}.json`, count, unreadable };
+    }
+    const list: BackupList = { app: "Stoa", formatVersion: 2, exportedAt, threadCount: count, unreadable, parts };
+    await fs.writeFile(`${unfinished}/${BACKUP_LIST}`, JSON.stringify(list, null, 2));
+    await fs.rename(unfinished, path);
+    return { path, count, unreadable };
+  } catch (err) {
+    await removeUnfinishedBackups(backupDir).catch(() => undefined);
+    throw err;
+  }
+}
+
+/** A file of the backup is missing, cut off or may not be read. */
+export class IncompleteBackupError extends Error {}
+
+/**
+ * Reads a backup in one file, or a larger one of which `path` is the folder or any file in it.
+ * Throws rather than return only some of its threads.
+ */
+export async function readThreadsBackup(path: string): Promise<Session[]> {
+  const isFolder = await fs.stat(path).then((s) => s.isDirectory());
+  const folder = isFolder ? path.replace(/[\\/]+$/, "") : path.replace(/[\\/][^\\/]*$/, "");
+  const name = isFolder ? "" : path.slice(folder.length + 1);
+  if (folder.endsWith(UNFINISHED)) throw new IncompleteBackupError("The backup was never finished");
+  if (!isFolder && !BACKUP_FILE_RE.test(name)) return parseThreadsBackupJson(await fs.readFile(path, "utf8"));
+
+  let rawList: string;
+  try {
+    rawList = await fs.readFile(`${folder}/${BACKUP_LIST}`, "utf8");
+  } catch {
+    throw new IncompleteBackupError(`No ${BACKUP_LIST}`);
+  }
+  const list = JSON.parse(rawList) as Partial<BackupList>;
+  // A backup in one file that was given this name
+  if (!Array.isArray(list.parts)) return parseThreadsBackupJson(rawList);
+  return readBackupParts(folder, list);
+}
+
+async function readBackupParts(folder: string, { parts = [], threadCount }: Partial<BackupList>): Promise<Session[]> {
+  const out: Session[] = [];
+  let threads = 0;
+  let rest = "";
+  for (const { file, chars } of parts) {
+    if (!BACKUP_FILE_RE.test(file)) throw new Error("Invalid Stoa thread backup format");
+    const text = await fs.readFile(`${folder}/${file}`, "utf8").catch(() => null);
+    if (text?.length !== chars) throw new IncompleteBackupError(`Missing or damaged: ${file}`);
+    const lines = (rest + text).split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      // The first line is what surrounds the list, and has no thread in it
+      if (line.endsWith('"sessions":[')) continue;
+      const session = sessionFromBackup(JSON.parse(line.endsWith(",") ? line.slice(0, -1) : line));
+      threads++;
+      if (session) out.push(session);
+    }
+  }
+  if (threads !== threadCount) throw new IncompleteBackupError("Not all threads are in it");
+  return out;
 }
 
 /**
@@ -459,7 +641,8 @@ export function pruneOldUnpinnedThreads(
   const kept: Session[] = [];
   const removedIds: string[] = [];
   for (const s of sessions) {
-    const isProtected = Boolean(s.pinned) || s.id === activeSessionId;
+    // What is in a copy is not merged yet
+    const isProtected = Boolean(s.pinned) || s.id === activeSessionId || s.workCopy !== undefined;
     const ts = s.updatedAt ?? now;
     if (!isProtected && ts < cutoff) {
       removedIds.push(s.id);
@@ -590,11 +773,31 @@ export async function cleanupOrphanAttachments(
   return unlinkScannedFiles(orphans);
 }
 
+/**
+ * Deletes parts in `${dataDir}/threads` that no thread names and that are older than `graceMs`: the
+ * app ended while it saved or deleted a large thread, or an earlier version deleted one.
+ */
+export async function cleanupUnusedThreadParts(
+  customDataDir?: string,
+  opts?: { graceMs?: number; now?: number },
+): Promise<CleanupOutcome> {
+  const nothing = { freedBytes: 0, removedFiles: 0 };
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return nothing;
+  const parts = await scanFlatDir(`${dataDir}/threads`, isThreadPartOrLeftover);
+  if (parts.files.length === 0) return nothing;
+  // Without knowing what is in use nothing may go
+  const named = await namedThreadParts(`${dataDir}/threads`).catch(() => null);
+  if (!named || (await isSavedByNewerVersion(dataDir).catch(() => true))) return nothing;
+  const cutoff = (opts?.now ?? Date.now()) - (opts?.graceMs ?? 24 * 60 * 60_000);
+  return unlinkScannedFiles(parts.files.filter((f) => !named.has(f.name) && f.mtimeMs < cutoff));
+}
+
 const KEPT_SESSION_SLOTS = 3;
 
 /**
  * Background startup maintenance: evicts stale KV cache snapshots (> 14 days) and all but the
- * newest `KEPT_SESSION_SLOTS` of those kept per conversation, leftover temp artifact HTML previews (> 7 days), and orphaned image attachments (> 24h)
+ * newest `KEPT_SESSION_SLOTS` of those kept per conversation, leftover temp artifact HTML previews (> 7 days), orphaned image attachments and unused parts of threads (> 24h)
  * so disk usage stays bounded.
  */
 export async function runStartupStorageMaintenance(
@@ -609,13 +812,14 @@ export async function runStartupStorageMaintenance(
   const kvCutoff = now - (opts?.kvMaxAgeMs ?? 14 * 24 * 60 * 60_000);
   const artifactCutoff = now - (opts?.artifactMaxAgeMs ?? 7 * 24 * 60 * 60_000);
 
-  const [kvSlots, tmpArtifacts, orphanResult] = await Promise.all([
+  const [kvSlots, tmpArtifacts, orphanResult, partsResult] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
     // A save in between could move a picture from the composer to its thread
     betweenSaves(() => cleanupOrphanAttachments(dataDir, { graceMs: opts?.attachmentGraceMs, now })),
+    betweenSaves(() => cleanupUnusedThreadParts(dataDir, { graceMs: opts?.attachmentGraceMs, now })),
   ]);
 
   const newestSessionSlots = new Set(
@@ -633,7 +837,7 @@ export async function runStartupStorageMaintenance(
   ];
   const staleResult = await unlinkScannedFiles(stale);
   return {
-    freedBytes: staleResult.freedBytes + orphanResult.freedBytes,
-    removedFiles: staleResult.removedFiles + orphanResult.removedFiles,
+    freedBytes: staleResult.freedBytes + orphanResult.freedBytes + partsResult.freedBytes,
+    removedFiles: staleResult.removedFiles + orphanResult.removedFiles + partsResult.removedFiles,
   };
 }

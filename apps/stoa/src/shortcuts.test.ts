@@ -13,6 +13,16 @@ test("a thread deleted with the shortcut can be brought back from the notice", a
   expect(app.count("text:Undo")).toBe(0);
 });
 
+for (const cover of ["Settings", "Scheduled tasks"]) {
+  test(`the shortcut deletes nothing behind ${cover}`, async () => {
+    const app = await open("../App.tsx", { platform: "macos" });
+    await app.press(`label:${cover}`);
+    await app.keyboard.press("mod+backspace");
+    await app.wait(100);
+    expect(app.count("text:Undo")).toBe(0);
+  });
+}
+
 test("⌘/ lists the shortcuts and Esc closes the list", async () => {
   const app = await open("../App.tsx", { platform: "macos" });
   await app.keyboard.press("mod+/");

@@ -1,5 +1,6 @@
-import { Image, keyboardFrame, Scroll, Text, View } from "nsh";
+import { Image, keyboardFrame, Scroll, Text, View, type JSX } from "nsh";
 import appIcon from "../../assets/logo-mark.png";
+import { greetingKey } from "./task/HomeIntro";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 
 export interface WelcomeStageProps {
@@ -8,6 +9,8 @@ export interface WelcomeStageProps {
   isReady?: () => boolean;
   onOpenModels?: () => void;
   onOpenNetwork?: () => void;
+  /** What to go on with, under the greeting. */
+  children?: JSX.Element;
 }
 
 export function WelcomeStage(props: WelcomeStageProps) {
@@ -21,7 +24,9 @@ export function WelcomeStage(props: WelcomeStageProps) {
       contentClass={
         mobileKeyboardOpen()
           ? "grow items-center justify-center px-5 py-4"
-          : "grow items-center justify-center px-5 py-6"
+          : showMobileOnboarding()
+            ? "grow items-center justify-center px-5 py-6"
+            : "grow items-center justify-end px-5 pt-6 pb-2"
       }
     >
       <View class="w-full max-w-2xl items-center">
@@ -31,17 +36,18 @@ export function WelcomeStage(props: WelcomeStageProps) {
         <If
           when={showMobileOnboarding()}
           else={
-            <>
+            <View class="w-full flex-col">
               <Text
                 class={
                   mobileKeyboardOpen()
                     ? "text-lg font-semibold text-foreground mb-1 tracking-tight text-center"
-                    : "text-2xl font-semibold text-foreground mb-2 tracking-tight text-center"
+                    : "px-1 text-2xl font-semibold text-foreground mb-2 tracking-tight"
                 }
               >
-                {props.t().welcomeTitle}
+                {L(greetingKey(new Date().getHours()))}
               </Text>
-            </>
+              <If when={!mobileKeyboardOpen()}>{props.children}</If>
+            </View>
           }
         >
           <Text class="text-xl font-semibold text-foreground mb-1.5 tracking-tight text-center">

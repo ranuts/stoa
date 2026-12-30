@@ -6,6 +6,7 @@ import { deleteSessionsWithUndo, finishPendingDeletes } from "./controllers/sess
 import { createTurnController } from "./controllers/turn-controller";
 import {
   createAppStore,
+  hydrateAppStore,
   makeSession,
   mirrorRemoteSessions,
   restoreLocalSessions,
@@ -81,8 +82,8 @@ type Reply = { text?: string; steps?: number };
 type Sent = Array<{ role: string; content: string }>;
 
 /** A desktop with two threads and a model that waits for `reply` before each answer. */
-function desk(startModel: () => Promise<string | null> = async () => null) {
-  const store = createAppStore(false);
+function desk(startModel: () => Promise<string | null> = async () => null, isPhone = false) {
+  const store = createAppStore(isPhone);
   const [a, b] = [makeSession("A"), makeSession("B")];
   store.sessions.set([a, b]);
   store.activeSessionId.set(a.id);
@@ -92,11 +93,11 @@ function desk(startModel: () => Promise<string | null> = async () => null) {
   const sent: Sent[] = [];
   const commands: string[] = [];
   const alerts: string[] = [];
-  let answer: (r: Reply) => void = () => undefined;
+  const answers: Array<(r: Reply) => void> = [];
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    sent.push((JSON.parse(String(init?.body)) as { messages: Sent }).messages);
+    const count = sent.push((JSON.parse(String(init?.body)) as { messages: Sent }).messages);
     const reply = await new Promise<Reply>((resolve, reject) => {
-      answer = resolve;
+      answers[count - 1] = resolve;
       init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
     });
     const delta = reply.steps
@@ -104,8 +105,8 @@ function desk(startModel: () => Promise<string | null> = async () => null) {
           content: reply.text,
           tool_calls: Array.from({ length: reply.steps }, (_, index) => ({
             index,
-            id: `call_${sent.length}_${index}`,
-            function: { name: "calculate", arguments: `{"expression":"${sent.length}+${index}"}` },
+            id: `call_${count}_${index}`,
+            function: { name: "calculate", arguments: `{"expression":"${count}+${index}"}` },
           })),
         }
       : { content: reply.text };
@@ -113,7 +114,7 @@ function desk(startModel: () => Promise<string | null> = async () => null) {
     return new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason }] })}\n\ndata: [DONE]\n\n`);
   }) as typeof fetch;
   const turns = createTurnController({
-    desktop: true,
+    desktop: !isPhone,
     store,
     updateSession: (id, fn) =>
       store.sessions.update((list) => list.map((s) => (s.id === id ? fn(s) : s))),
@@ -137,10 +138,10 @@ function desk(startModel: () => Promise<string | null> = async () => null) {
   };
   return {
     store, turns, sent, commands, alerts, a: a.id, b: b.id, until,
-    /** Answers the request being waited for once `count` of them have arrived. */
+    /** Answers one of the requests, counted from 1, once it has arrived. */
     reply: async (count: number, r: Reply) => {
-      await until(() => sent.length === count);
-      answer(r);
+      await until(() => sent.length >= count);
+      answers[count - 1](r);
     },
     texts: (id: string) =>
       store.sessions().find((s) => s.id === id)?.messages.map((m) => m.content) ?? [],
@@ -188,7 +189,7 @@ test("a message the reply ended without reading is sent next, also after a stop"
     await type(d.store, d.turns, "One more thing");
     const saved = snapshotAppStore(d.store, d.turns.waitingEntries()).sessions[0].messages;
     expect(saved.filter((m) => m.content === "One more thing").length).toBe(1);
-    if (isStopped) d.turns.abortActiveTurn();
+    if (isStopped) d.turns.abortTurn(d.a);
     else await d.reply(1, { text: "Hi" });
     await d.reply(2, { text: "Sure" });
     await d.until(() => !d.store.isGenerating());
@@ -197,22 +198,26 @@ test("a message the reply ended without reading is sent next, also after a stop"
   }
 });
 
-test("commands, pictures and messages for another thread wait for the reply to end", async () => {
+test("commands and pictures wait for the reply of their thread, and another thread does not", async () => {
   const d = desk();
   void type(d.store, d.turns, "Work");
   await d.until(() => d.sent.length === 1);
-  await d.turns.sendPrompt("For the other", d.b, []);
+  void d.turns.sendPrompt("For the other", d.b, []);
+  await d.until(() => d.sent.length === 2);
+  expect([...d.store.runningIds()]).toEqual([d.a, d.b]);
   await type(d.store, d.turns, "/clear");
   await type(d.store, d.turns, "After the command");
-  expect(d.store.queued().map((q) => q.supplement)).toEqual([false, false, false]);
+  expect(d.store.queued().map((q) => q.supplement)).toEqual([false, false]);
+  await d.reply(2, { text: "Other done" });
+  await d.until(() => d.store.runningIds().length === 1);
+  expect(d.texts(d.b)).toEqual(["For the other", "Other done"]);
+  expect(d.commands).toEqual([]);
   await d.reply(1, { steps: 1 });
-  await d.reply(2, { text: "Done" });
-  await d.reply(3, { text: "Other done" });
+  await d.reply(3, { text: "Done" });
   await d.reply(4, { text: "Last" });
   await d.until(() => !d.store.isGenerating());
   expect(d.commands).toEqual(["/clear"]);
-  expect(d.sent[1].some((m) => m.content === "/clear")).toBe(false);
-  expect(d.texts(d.b)).toEqual(["For the other", "Other done"]);
+  expect(d.sent[2].some((m) => m.content === "/clear")).toBe(false);
 
   void type(d.store, d.turns, "Again");
   await d.until(() => d.sent.length === 5);
@@ -256,16 +261,17 @@ test("what is typed and attached stays with its thread", async () => {
 test("a request that cannot start returns to the thread it was typed in", async () => {
   const d = desk();
   d.store.routeTarget.set("local");
-  let fail: () => void = () => undefined;
+  let fail: (() => void) | undefined;
   globalThis.fetch = (() =>
     new Promise((_resolve, reject) => {
       fail = () => reject(new Error("offline"));
     })) as typeof fetch;
   const turn = type(d.store, d.turns, "from A");
-  await d.until(() => d.store.startingSessionId() === d.a);
+  await d.until(() => fail !== undefined);
+  expect([...d.store.startingIds()]).toEqual([d.a]);
   d.store.draft.set("typed while waiting");
   d.store.activeSessionId.set(d.b);
-  fail();
+  fail?.();
   await turn;
   expect(d.store.draft()).toBe("");
   expect(d.store.draft.of(d.a)).toBe("from A\ntyped while waiting");
@@ -332,7 +338,7 @@ test("a reply the user stopped is not announced as finished", async () => {
   const stopped = type(d.store, d.turns, "One");
   await d.reply(1, { steps: 1, text: "Looking" });
   await d.until(() => d.sent.length === 2);
-  d.turns.abortActiveTurn();
+  d.turns.abortTurn(d.a);
   await stopped;
   expect(d.alerts).toEqual([]);
   const finished = type(d.store, d.turns, "Two");
@@ -371,4 +377,165 @@ test("editing a request brings along what was added to it", () => {
     ],
   };
   expect(forkSessionAtMessage(session, "u", "new")?.draftText).toBe("Plan a trip\n\nOnly by train");
+});
+
+/** What happens once the first news of a computer arrives. */
+function pair(store: AppStore, theirs: Session) {
+  store.remoteDevices.set([{ id: "d", name: "Mac", url: "http://127.0.0.1:9", token: "t", e2eeKey: "A".repeat(43) }]);
+  store.activeRemoteDeviceId.set("d");
+  store.runningIds.set([theirs.id]);
+  store.queued.set([{ id: "theirs", sessionId: theirs.id, text: "their next", supplement: false }]);
+  mirrorRemoteSessions(store, [theirs], theirs.id);
+}
+
+function unpair(store: AppStore) {
+  store.remoteDevices.set([]);
+  restoreLocalSessions(store);
+}
+
+test("a reply of the phone's own, and what waits behind it, survive pairing with a computer", async () => {
+  const d = desk(undefined, true);
+  void type(d.store, d.turns, "Hello");
+  await d.until(() => d.sent.length === 1);
+  void d.turns.sendPrompt("And then", d.b, []);
+  await d.until(() => d.sent.length === 2);
+  await d.turns.sendPrompt("And last", d.a, []);
+  const theirs = withMessage("theirs");
+  pair(d.store, theirs);
+  await d.reply(1, { text: "Hi" });
+  await d.until(() => d.sent.length === 3);
+  // The phone answers what was sent to it, and shows only the computer's work meanwhile
+  expect(d.sent[1].at(-1)?.content.startsWith("And then")).toBe(true);
+  expect([...d.store.runningIds()]).toEqual([theirs.id]);
+  expect(d.store.queued().map((q) => q.id)).toEqual(["theirs"]);
+  expect(d.texts(theirs.id)).toEqual(["theirs"]);
+  // Closing the app now keeps both
+  const saved = snapshotAppStore(d.store, d.turns.waitingEntries()).sessions;
+  expect(saved.find((s) => s.id === d.a)?.messages.map((m) => m.content)).toEqual(["Hello", "Hi", "And last", ""]);
+  expect(saved.find((s) => s.id === d.b)?.messages[1].interrupted).toBe(true);
+
+  unpair(d.store);
+  expect([...d.store.runningIds()]).toEqual([d.b, d.a]);
+  await d.reply(2, { text: "Then this" });
+  await d.reply(3, { text: "Bye" });
+  await d.until(() => !d.store.isGenerating());
+  expect(d.texts(d.a)).toEqual(["Hello", "Hi", "And last", "Bye"]);
+  expect(d.texts(d.b)).toEqual(["And then", "Then this"]);
+  expect(d.store.queued()).toEqual([]);
+});
+
+test("a thread both have is only changed on the phone by the phone's own reply", async () => {
+  const d = desk(undefined, true);
+  void type(d.store, d.turns, "Hello");
+  await d.until(() => d.sent.length === 1);
+  pair(d.store, { ...withMessage("theirs"), id: d.a });
+  await d.reply(1, { text: "Hi" });
+  await d.until(() => d.store.ownWork().runningIds.length === 0);
+  expect(d.texts(d.a)).toEqual(["theirs"]);
+  unpair(d.store);
+  expect(d.texts(d.a)).toEqual(["Hello", "Hi"]);
+});
+
+test("what is sent while the app starts is shown as waiting and answered with the saved settings", async () => {
+  const d = desk();
+  d.store.isLaunching.set(true);
+  d.store.cloudConfig.set({ baseUrl: "https://default.test/v1", apiKey: "", model: "default" });
+  await type(d.store, d.turns, "Early");
+  await type(d.store, d.turns, "Early too");
+  expect(d.store.queued().map((q) => q.text)).toEqual(["Early", "Early too"]);
+  expect([d.sent.length, d.store.draft()]).toEqual([0, ""]);
+
+  const saved = createAppStore(false);
+  const old = withMessage("old");
+  saved.sessions.set([old]);
+  saved.activeSessionId.set(old.id);
+  saved.routeTarget.set("cloud");
+  saved.webSearchEnabled.set(false);
+  saved.cloudConfig.set({ baseUrl: "https://fake.test/v1", apiKey: "", model: "saved" });
+  hydrateAppStore(d.store, snapshotAppStore(saved), () => undefined);
+  expect(d.store.sessions().map((s) => s.id)).toEqual([d.a, old.id]);
+  expect(d.store.activeSessionId()).toBe(d.a);
+  d.store.cloudConfig.update((c) => ({ ...c, apiKey: "k" }));
+  d.store.isLaunching.set(false);
+  void d.turns.startWaiting();
+  await d.reply(1, { text: "One" });
+  await d.reply(2, { text: "Two" });
+  await d.until(() => !d.store.isGenerating());
+  expect(d.texts(d.a)).toEqual(["Early", "One", "Early too", "Two"]);
+  expect(d.store.activeSession().messages[1].modelName).toContain("saved");
+});
+
+test("what is sent while a paired phone starts goes to the computer, and stays in view until it is listed", async () => {
+  const d = desk(undefined, true);
+  d.store.isLaunching.set(true);
+  await type(d.store, d.turns, "Early");
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify({ ok: true }), { status: 202 });
+  }) as typeof fetch;
+  d.store.remoteDevices.set([
+    { id: "d", name: "Mac", url: "http://127.0.0.1:9", token: "t", e2eeKey: "A".repeat(43) },
+  ]);
+  d.store.activeRemoteDeviceId.set("d");
+  d.store.isLaunching.set(false);
+  const sending = d.turns.startWaiting();
+  await new Promise((r) => setTimeout(r, 150));
+  // Until the computer answers it waits in view; the threads of the computer may come first
+  expect(asked.length).toBe(0);
+  expect(d.store.queued().map((q) => q.text)).toEqual(["Early"]);
+  mirrorRemoteSessions(d.store, [withMessage("theirs")], "");
+  d.store.remoteConnected.set(true);
+  await sending;
+  expect(asked.length).toBe(1);
+  expect(asked[0].startsWith("http://127.0.0.1:9/")).toBe(true);
+  expect(d.store.queued()).toEqual([]);
+  mirrorRemoteSessions(d.store, [withMessage("theirs")], "");
+  expect(d.texts(d.a)).toEqual(["Early"]);
+});
+
+test("what is sent while a paired phone starts returns to the composer when the computer does not take it", async () => {
+  const d = desk(undefined, true);
+  d.store.isLaunching.set(true);
+  await type(d.store, d.turns, "Early");
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  d.store.remoteDevices.set([
+    { id: "d", name: "Mac", url: "http://127.0.0.1:9", token: "t", e2eeKey: "A".repeat(43) },
+  ]);
+  d.store.activeRemoteDeviceId.set("d");
+  d.store.remoteConnected.set(true);
+  d.store.isLaunching.set(false);
+  await d.turns.startWaiting();
+  expect(d.texts(d.a)).toEqual([]);
+  expect(d.store.draft.of(d.a)).toBe("Early");
+  expect(d.store.queued()).toEqual([]);
+});
+
+test("messages held for a computer keep their threads and their order", async () => {
+  const d = desk(undefined, true);
+  d.store.isLaunching.set(true);
+  await type(d.store, d.turns, "First");
+  await type(d.store, d.turns, "Second");
+  d.store.activeSessionId.set(d.b);
+  await type(d.store, d.turns, "Other");
+  // The computer's list can come before the keys are read
+  mirrorRemoteSessions(d.store, [withMessage("theirs")], "");
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  d.store.remoteDevices.set([
+    { id: "d", name: "Mac", url: "http://127.0.0.1:9", token: "t", e2eeKey: "A".repeat(43) },
+  ]);
+  d.store.activeRemoteDeviceId.set("d");
+  d.store.isLaunching.set(false);
+  const waiting = d.turns.startWaiting();
+  d.store.activeSessionId.set(d.a);
+  await type(d.store, d.turns, "Third");
+  d.store.remoteConnected.set(true);
+  await waiting;
+  expect(d.store.draft.of(d.a)).toBe("First\nSecond\nThird");
+  expect(d.store.draft.of(d.b)).toBe("Other");
+  expect(d.store.sessions().find((s) => s.title === "theirs")?.messages.length).toBe(1);
 });

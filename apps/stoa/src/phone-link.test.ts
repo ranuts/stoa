@@ -12,7 +12,7 @@ const json = (body: object, status = 200) => ({
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function openPhone() {
-  const phone = { asked: 0, threadsAsked: 0, run: "run-1", text: "first" };
+  const phone = { asked: 0, threadsAsked: 0, run: "run-1", text: "first", work: {} };
   const status = async () => {
     phone.asked += 1;
     const reply = { id: "a1", role: "assistant", content: phone.text, shortened: true };
@@ -29,6 +29,7 @@ async function openPhone() {
           { ...makeSession("t"), id: "t", loaded: true, messages: [reply], omitted: 7, partial: true },
           { ...makeSession("u"), id: "u", loaded: true, messages: [reply] },
         ],
+        ...phone.work,
       },
       "A".repeat(43),
       "state",
@@ -98,4 +99,20 @@ test("showing the screen to phones is off until it is turned on", async () => {
   expect(app.texts()).toContain("screen access: false");
   await app.press(en.settings.phoneScreenTitle);
   expect(app.texts()).toContain("screen access: true");
+});
+
+test("a phone shows every running conversation, also of a computer that tells only one", async () => {
+  const { app, phone } = await openPhone();
+  const shows = (text: string) => app.waitUntil(() => app.texts().includes(text));
+  const streamingOverlay = { msgId: "a2", content: "so far", reasoning: "" };
+  phone.work = {
+    isGenerating: true, generatingSessionId: "t", runningIds: ["t", "u"], waitingIds: ["u"], streamingOverlay,
+  };
+  await shows("running: t,u waiting: u");
+  await shows("written: so far");
+  phone.work = { isGenerating: true, generatingSessionId: "u", streamingOverlay };
+  await shows("running: u waiting: ");
+  await shows("written: ");
+  phone.work = {};
+  await shows("running:  waiting: ");
 });

@@ -8,10 +8,25 @@ export interface TaskRecord extends ScheduledTask {
   /** The request of the last run, which tells its replies from what the user asks in that thread. */
   runMessageId?: string;
   /** Belongs to the run that started at `runAt`; any later run makes it void. */
-  retry?: { runAt: number; count: number; at?: number };
+  retry?: {
+    runAt: number;
+    count: number;
+    at?: number;
+    /** The app closed during this run, which is made up for once. */
+    cutOff?: boolean;
+  };
+  /** The launch of the app in which a run began that has not ended yet. */
+  openRun?: string;
 }
 
 export type ScheduleTiming = Pick<ScheduledTask, "intervalMins" | "dailyAtMin" | "weekday">;
+
+/** What the person decides about a task. */
+export interface TaskDraft extends ScheduleTiming {
+  title: string;
+  prompt: string;
+  workspaceDir?: string;
+}
 
 export interface ParsedSchedule extends ScheduleTiming {
   /** The request without the words that describe when to run it. */
@@ -126,19 +141,51 @@ export function parseSchedule(input: string): ParsedSchedule | null {
   return intervalMins === null ? null : { prompt: every.prompt, intervalMins };
 }
 
+/** Every task is made here, so that none runs before its time comes. */
+export function newTask(draft: TaskDraft, id: string, now: number): TaskRecord {
+  return { ...draft, id, enabled: true, createdAt: now };
+}
+
+/** A new rhythm counts from now on; the time that has just been left behind is not a missed run. */
+export function changedTask(task: TaskRecord, draft: TaskDraft, now: number): TaskRecord {
+  const isSameTiming =
+    task.intervalMins === draft.intervalMins &&
+    task.dailyAtMin === draft.dailyAtMin &&
+    task.weekday === draft.weekday;
+  // Named one by one: a time or folder that was removed has to go from the task too
+  const { title, prompt, intervalMins, dailyAtMin, weekday, workspaceDir } = draft;
+  const next = { ...task, title, prompt, intervalMins, dailyAtMin, weekday, workspaceDir };
+  return isSameTiming ? next : { ...next, createdAt: now, retry: undefined };
+}
+
+/** The last time of day at or before `now` at which the task was to run. */
+function lastSlot({ dailyAtMin = 0, weekday }: ScheduleTiming, now: number): Date {
+  const slot = new Date(now);
+  slot.setHours(Math.floor(dailyAtMin / 60), dailyAtMin % 60, 0, 0);
+  if (slot.getTime() > now) slot.setDate(slot.getDate() - 1);
+  if (weekday !== undefined) {
+    slot.setDate(slot.getDate() - ((slot.getDay() - weekday + 7) % 7));
+  }
+  return slot;
+}
+
+/** Tasks saved by older versions may have neither time. */
+const countsFrom = (task: ScheduledTask) => Math.max(task.lastRunAt ?? 0, task.createdAt ?? 0);
+
 /** Whether a task should run now. A time missed while the computer was off runs once afterwards. */
 export function isTaskDue(task: ScheduledTask, now: number): boolean {
   if (!task.enabled) return false;
-  if (task.dailyAtMin === undefined) {
-    return now - (task.lastRunAt ?? 0) >= task.intervalMins * 60_000;
-  }
-  const slot = new Date(now);
-  slot.setHours(Math.floor(task.dailyAtMin / 60), task.dailyAtMin % 60, 0, 0);
-  if (slot.getTime() > now) slot.setDate(slot.getDate() - 1);
-  if (task.weekday !== undefined) {
-    slot.setDate(slot.getDate() - ((slot.getDay() - task.weekday + 7) % 7));
-  }
-  return Math.max(task.lastRunAt ?? 0, task.createdAt ?? 0) < slot.getTime();
+  if (task.dailyAtMin === undefined) return now - countsFrom(task) >= task.intervalMins * 60_000;
+  return countsFrom(task) < lastSlot(task, now).getTime();
+}
+
+/** When a task runs next. */
+export function nextRunAt(task: ScheduledTask, now: number): number {
+  if (isTaskDue(task, now)) return now;
+  if (task.dailyAtMin === undefined) return countsFrom(task) + task.intervalMins * 60_000;
+  const slot = lastSlot(task, now);
+  slot.setDate(slot.getDate() + (task.weekday === undefined ? 1 : 7));
+  return slot.getTime();
 }
 
 const RETRY_DELAYS_MS = [2, 10, 30].map((mins) => mins * 60_000);
@@ -153,15 +200,26 @@ export function nextRetryAt(task: TaskRecord): number | null {
 
 /** Plans another try after a failure, unless all of them are used up. */
 export function planRetry(task: TaskRecord, now: number): TaskRecord {
-  const { runAt, count } = retryOf(task);
+  const { runAt, count, cutOff } = retryOf(task);
   const delay = RETRY_DELAYS_MS[count];
-  return delay === undefined ? task : { ...task, retry: { runAt, count, at: now + delay } };
+  return delay === undefined ? task : { ...task, retry: { runAt, count, cutOff, at: now + delay } };
 }
 
 /** The planned try has begun, or is not wanted any more. */
 export function withoutPlannedRetry(task: TaskRecord): TaskRecord {
-  const { runAt, count } = retryOf(task);
-  return { ...task, retry: { runAt, count: count + 1 } };
+  const { runAt, count, cutOff } = retryOf(task);
+  return { ...task, retry: { runAt, count: count + 1, cutOff } };
+}
+
+/** The planned try makes up for a run that the app was closed during. */
+export const makesUpForCutOff = (task: TaskRecord): boolean =>
+  nextRetryAt(task) !== null && Boolean(retryOf(task).cutOff);
+
+/** Plans to make up for a run the app was closed during. Only once, or a run that crashes the app would do so for ever. */
+export function planAfterCutOff(task: TaskRecord, now: number): TaskRecord {
+  const { runAt, count, cutOff } = retryOf(task);
+  if (cutOff) return task;
+  return planRetry({ ...task, retry: { runAt, count, cutOff: true } }, now);
 }
 
 function formatInterval(mins: number, locale: Locale): string {
@@ -175,9 +233,33 @@ function formatInterval(mins: number, locale: Locale): string {
   return tr(locale, "scheduled.intervalMins", { n: mins });
 }
 
+/** A minute of the day as `9:05`. */
+export const clockOf = (minute: number): string =>
+  `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}`;
+
+/** Reads `9:05`, `21：30` or just `9`; null when it is no time of day. */
+export function parseClock(text: string): number | null {
+  const m = /^(\d{1,2})(?:[:：.](\d{2}))?$/.exec(text.trim());
+  return m ? minuteOfDay(Number(m[1]), Number(m[2] ?? 0)) : null;
+}
+
+/** When something happens, in words where these are shorter: "today 18:00", "Friday 9:00", "01-24 9:00". */
+export function formatMoment(at: number, now: number, locale: Locale): string {
+  const day = new Date(at);
+  const time = clockOf(day.getHours() * 60 + day.getMinutes());
+  const midnight = (ts: number) => new Date(ts).setHours(0, 0, 0, 0);
+  // Rounded, as a day with a clock change is an hour longer or shorter
+  const days = Math.round((midnight(at) - midnight(now)) / (DAY_MINS * 60_000));
+  if (days === 0) return tr(locale, "scheduled.todayAt", { time });
+  if (days === 1) return tr(locale, "scheduled.tomorrowAt", { time });
+  if (days > 1 && days < 7) return `${tr(locale, WEEKDAY_KEYS[day.getDay()])} ${time}`;
+  const twoDigits = (n: number) => String(n).padStart(2, "0");
+  return `${twoDigits(day.getMonth() + 1)}-${twoDigits(day.getDate())} ${time}`;
+}
+
 export function formatSchedule(timing: ScheduleTiming, locale: Locale): string {
   if (timing.dailyAtMin === undefined) return formatInterval(timing.intervalMins, locale);
-  const time = `${Math.floor(timing.dailyAtMin / 60)}:${String(timing.dailyAtMin % 60).padStart(2, "0")}`;
+  const time = clockOf(timing.dailyAtMin);
   return timing.weekday === undefined
     ? tr(locale, "scheduled.dailyAt", { time })
     : tr(locale, "scheduled.weeklyAt", { day: tr(locale, WEEKDAY_KEYS[timing.weekday]), time });

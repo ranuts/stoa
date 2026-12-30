@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { checkTasks, noteRunRequest, SCHEDULED_PROMPT_TIMEOUT_MS } from "./controllers/scheduler";
+import { addTask, checkTasks, closeRun, editTask, noteRunRequest, SCHEDULED_PROMPT_TIMEOUT_MS } from "./controllers/scheduler";
 import type { ApprovalOutcome } from "./harness";
 import { nextRetryAt, type TaskRecord } from "./schedule";
 import { createAppStore } from "./store/useAppStore";
@@ -7,6 +7,9 @@ import type { ChatMessage } from "./types";
 
 const MIN = 60_000;
 const T0 = new Date(2027, 0, 4, 9, 0).getTime();
+
+// Ids stay unique when a test starts the app again
+let seq = 0;
 
 /** A desktop whose runs end at once in the way the test says. */
 function desk(over: Partial<TaskRecord> = {}) {
@@ -16,7 +19,6 @@ function desk(over: Partial<TaskRecord> = {}) {
   ]);
   const runs: string[] = [];
   const next: { reply: Partial<ChatMessage> } = { reply: { content: "Done" } };
-  let seq = 0;
   const say = (threadId: string, content: string, reply: Partial<ChatMessage>) =>
     store.sessions.update((list) =>
       list.map((s) =>
@@ -112,24 +114,30 @@ test("a frequent task keeps one thread, and gets a new one when that was deleted
   expect(d.store.sessions().some((s) => s.id === d.runs[5])).toBe(true);
 });
 
-test("nothing starts while a reply is being written", () => {
-  const d = desk();
-  d.store.isGenerating.set(true);
+test("a task starts beside other conversations, but never beside its own last run", () => {
+  const d = desk({ intervalMins: 5 });
+  d.store.runningIds.set(["user-chat"]);
   d.tick(0);
-  expect(d.runs).toEqual([]);
+  expect(d.runs.length).toBe(1);
+  d.store.runningIds.set(["user-chat", d.runs[0]]);
+  expect(d.startsUntil(1, 20)).toEqual([]);
+  d.store.runningIds.set([]);
+  d.tick(21);
+  expect(d.runs.length).toBe(2);
 });
 
-test("a scheduled task waiting on approval yields after timeout once another scheduled task is due", () => {
+test("a scheduled task waiting on approval yields after timeout once another scheduled task waits for it", () => {
   const d = desk({ id: "t1", threadId: "s-t1", lastRunAt: T0 });
   d.store.scheduledTasks.update((list) => [
     ...list,
     { id: "t2", title: "Digest", prompt: "Summarize PRs", intervalMins: 60, enabled: true },
   ]);
   const outcomes: ApprovalOutcome[] = [];
-  d.store.isGenerating.set(true);
-  d.store.generatingSessionId.set("s-t1");
-  d.store.pendingApproval.set({
+  d.store.runningIds.set(["s-t1"]);
+  d.store.scheduledTasks.update((list) => list.map((t) => (t.id === "t2" ? { ...t, threadId: "s-t2" } : t)));
+  d.store.approvals.set([{
     id: "appr-1",
+    sessionId: "s-t1",
     req: {
       toolName: "run_shell",
       summary: "Run shell command",
@@ -138,33 +146,30 @@ test("a scheduled task waiting on approval yields after timeout once another sch
     },
     resolve: (o) => {
       outcomes.push(o);
-      d.store.pendingApproval.set(null);
-      d.store.isGenerating.set(false);
-      d.store.generatingSessionId.set(null);
+      d.store.approvals.set([]);
     },
-  });
+  }]);
 
   // Before timeout elapses, the approval stays open for the user
+  d.store.queued.set([{ id: "q", sessionId: "s-t2", text: "Summarize PRs", supplement: false }]);
   d.tick(0);
   d.tick(Math.floor(SCHEDULED_PROMPT_TIMEOUT_MS / MIN) - 1);
   expect(outcomes.length).toBe(0);
 
-  // Once timeout is reached and t2 is due, t1's approval is safely denied so t2 can run next
+  // Once timeout is reached and t2 waits, t1's approval is safely denied so t2 can run next
   d.tick(Math.ceil(SCHEDULED_PROMPT_TIMEOUT_MS / MIN));
   expect(outcomes.length).toBe(1);
   expect(outcomes[0]?.decision).toBe("deny");
-
-  d.tick(Math.ceil(SCHEDULED_PROMPT_TIMEOUT_MS / MIN) + 1);
-  expect(d.runs.length).toBe(1);
 });
 
 test("an interactive user chat waiting on approval is never auto-denied by scheduled tasks", () => {
   const d = desk({ id: "t1", threadId: "s-t1", lastRunAt: T0 - 2000 * MIN });
   const outcomes: ApprovalOutcome[] = [];
-  d.store.isGenerating.set(true);
-  d.store.generatingSessionId.set("user-chat-1");
-  d.store.pendingApproval.set({
+  d.store.runningIds.set(["user-chat-1"]);
+  d.store.queued.set([{ id: "q", sessionId: "s-t1", text: "waits", supplement: false }]);
+  d.store.approvals.set([{
     id: "appr-user",
+    sessionId: "user-chat-1",
     req: {
       toolName: "run_shell",
       summary: "Run shell command",
@@ -172,9 +177,77 @@ test("an interactive user chat waiting on approval is never auto-denied by sched
       riskLevel: "normal",
     },
     resolve: (o) => outcomes.push(o),
-  });
+  }]);
 
   d.tick(0);
   d.tick(30);
   expect(outcomes.length).toBe(0);
+});
+
+/** The same threads and tasks in an app that was started again. */
+function relaunch(before: ReturnType<typeof desk>, unloaded = false) {
+  const after = desk();
+  after.store.scheduledTasks.set(before.store.scheduledTasks());
+  after.store.sessions.set(
+    before.store.sessions().map((s) => (unloaded ? { ...s, messages: [], messagesLoaded: false } : s)),
+  );
+  return after;
+}
+
+test("a run the app was closed during is made up for once after the next start", () => {
+  for (const unloaded of [false, true]) {
+    const d = desk();
+    // How a reply looks that was being written when the app closed
+    d.next.reply = { content: "Half", interrupted: true };
+    d.tick(0);
+    const next = relaunch(d, unloaded);
+    expect(next.startsUntil(20, 600)).toEqual([22]);
+    expect(next.runs).toEqual(d.runs);
+  }
+});
+
+test("a run the app was closed during while it was starting is made up for too", () => {
+  const d = desk();
+  d.tick(0);
+  const [thread] = d.store.sessions();
+  // Saved as not started, under an id of its own
+  d.store.sessions.set([{ ...thread, messages: [] }]);
+  d.say(thread.id, "Read the news", { error: "Not started" });
+  expect(relaunch(d).startsUntil(20, 600)).toEqual([22]);
+});
+
+test("a run that closes the app every time is not started for ever", () => {
+  const d = desk();
+  d.next.reply = { interrupted: true };
+  d.tick(0);
+  const second = relaunch(d);
+  second.next.reply = { interrupted: true };
+  second.tick(20);
+  second.tick(22);
+  expect(second.runs.length).toBe(1);
+  expect(relaunch(second).startsUntil(40, 1400)).toEqual([]);
+});
+
+test("a run that ended, or that the user stopped or went on from, is not made up for", () => {
+  const ended = desk();
+  ended.next.reply = { interrupted: true };
+  ended.tick(0);
+  closeRun(ended.store, ended.runs[0]);
+  expect(relaunch(ended).startsUntil(20, 600)).toEqual([]);
+
+  const wentOn = desk();
+  wentOn.next.reply = { interrupted: true };
+  wentOn.tick(0);
+  const next = relaunch(wentOn);
+  next.say(wentOn.runs[0], "Never mind, do this", { content: "Sure" });
+  expect(next.startsUntil(20, 600)).toEqual([]);
+});
+
+test("a new task waits for its time, and a changed one takes its folder along", () => {
+  const d = desk({ enabled: false });
+  const task = addTask(d.store, { title: "Check", prompt: "Look", intervalMins: 60, workspaceDir: "/a" }, T0);
+  expect(d.startsUntil(1, 61)).toEqual([60]);
+  editTask(d.store, task.id, { title: "Check", prompt: "Look", intervalMins: 15, workspaceDir: "/b" }, T0 + 100 * MIN);
+  expect(d.store.sessions().find((s) => s.id === d.runs[0])?.workspaceDir).toBe("/b");
+  expect(d.startsUntil(101, 116)).toEqual([115]);
 });

@@ -1,3 +1,4 @@
+import { CLOUD_CONTEXT_TOKENS } from "./context-window";
 import { CliFolderError, CliModeError } from "../acp-client";
 import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
@@ -89,9 +90,6 @@ import type {
 import { buildUnifiedWebGroundingContext, hasAnySearchProvider } from "../search-registry";
 import { rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
-/** Cloud models differ and rarely report their size; 128K is the smallest common one. */
-const CLOUD_CONTEXT_TOKENS = 128_000;
-
 const providerLabel = (id: string) => CLOUD_PROVIDERS.find((p) => p.id === id)?.label ?? id;
 
 const ROUTE_REASONS: Record<RouteKind, I18nKey> = {
@@ -148,6 +146,8 @@ export interface AgentTurnContext {
   /** The mode picked for a CLI; undefined leaves it to the program's own setting. */
   cliMode: (agent: CliAgentId) => string | undefined;
   workspaceDir: string;
+  /** Set when `workspaceDir` is a copy of this folder. */
+  copyOf?: string;
   workspaceFiles: string[];
   memories: MemoryItem[];
   systemPrompt: string;
@@ -216,6 +216,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     id: assistantId,
     role: "assistant",
     content: "",
+    startedAt: turnStartedAt,
     modelName: ctx.modelName,
     supplements: ctx.supplements,
   };
@@ -232,6 +233,8 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
 
   const executedTools: ToolCallRecord[] = [];
   const deliverables: DeliverableFile[] = [];
+  /** What each step of a program writes, told when it starts and counted once it is done. */
+  const editedPaths = new Map<string, string[]>();
   const publishedArtifacts: ArtifactItem[] = [];
   let ragExcerpts: Array<{ source: string; snippet: string }> = [];
   /** Shown as they come, so that a reply that is stopped or fails still lists what it changed. */
@@ -487,7 +490,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   // the provider and the local engine would have to read everything again
   const requests = session.messages.filter((m) => m.role === "user").map((m) => m.content);
   const threadLang = detectPreferredResponseLang(requests[0] ?? userText, ctx.locale);
-  const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
+  const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.copyOf ?? ctx.workspaceDir, 8);
   const recalledMemories = activeMemories.map((m) => m.content);
   if (recalledMemories.length > 0 || ragExcerpts.length > 0) {
     ctx.updateSession(sessionId, (s) => ({
@@ -507,6 +510,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     now,
     memories: activeMemories,
     workspaceDir: ctx.workspaceDir || undefined,
+    copyOf: ctx.copyOf,
     workspaceFiles: ctx.workspaceFiles,
     lang: responseLang,
     threadLang,
@@ -745,6 +749,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
                     args: ev.args && ev.args !== "{}" ? ev.args : prev.args,
                     result: fallbackResult ?? prev.result,
                     status,
+                    edits: ev.edits ?? prev.edits,
                   };
                 } else {
                   executedTools.push({
@@ -753,19 +758,22 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
                     args: ev.args || "{}",
                     result: fallbackResult,
                     status,
+                    edits: ev.edits,
                   });
                 }
-                if (ev.isEdit && ev.filePath) {
-                  const idx = deliverables.findIndex((d) => d.path === ev.filePath);
-                  const item: DeliverableFile = {
-                    path: ev.filePath,
-                    action: "edited",
-                    toolCallId: ev.id,
-                    timestamp: Date.now(),
-                  };
-                  if (idx >= 0) deliverables[idx] = item;
-                  else deliverables.push(item);
-                  syncDeliverables();
+                if (ev.isEdit) {
+                  const paths = ev.edits?.map((e) => e.path) ?? (ev.filePath ? [ev.filePath] : []);
+                  if (paths.length > 0) editedPaths.set(ev.id, paths);
+                }
+                // A step that failed or was refused has changed nothing
+                if (status === "done") {
+                  for (const path of new Set(editedPaths.get(ev.id))) {
+                    const idx = deliverables.findIndex((d) => d.path === path);
+                    const item: DeliverableFile = { path, action: "edited", toolCallId: ev.id, timestamp: Date.now() };
+                    if (idx >= 0) deliverables[idx] = item;
+                    else deliverables.push(item);
+                  }
+                  if (editedPaths.has(ev.id)) syncDeliverables();
                 }
                 syncTools();
               },
@@ -931,7 +939,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     } catch (firstErr) {
       if (hasCliActed) throw firstErr;
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-      const isVisionRejected = /image|vision|multimodal|media/i.test(firstMsg);
+      const isVisionRejected = !isContextOverflowError(firstMsg) && /image|vision|multimodal|media/i.test(firstMsg);
       if (isVisionRejected && messagesForApi.some((m) => m.images && m.images.length > 0)) {
         const offloaded = offloadHistoryImages(messagesForApi, 0);
         if (offloaded.offloadedCount > 0) {
@@ -1095,6 +1103,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     }
 
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);
+    const metrics = currentRes.metrics && { ...currentRes.metrics, turnMs: Date.now() - turnStartedAt };
     if (cleanFinalContent && ctx.onAutoExtractMemories) {
       ctx.onAutoExtractMemories(wholeRequest(userText, addedTexts));
     }
@@ -1119,7 +1128,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
           deliverables: finalDeliverables,
           artifacts: finalArtifacts,
           sources: m.sources,
-          metrics: currentRes.metrics,
+          metrics,
           plan: finalPlan,
           modelName: actualModelName,
           routeReason,
@@ -1143,7 +1152,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
           suggestWebSearchRetry: shouldSuggestWebRetry
             ? wholeRequest(userText, addedTexts)
             : undefined,
-          metrics: currentRes.metrics,
+          metrics,
           plan: finalPlan,
           modelName: actualModelName,
           routeReason,

@@ -1,3 +1,7 @@
+import en from "../../locales/en.json";
+import { explainError } from "../harness/error-help";
+import { isContextOverflowError } from "../secret-mask";
+import { isFailoverEligibleError } from "./provider-pool";
 import { describe, expect, test } from "nsh/test";
 import { dropSignedThinking, streamChat, type StreamChatParams } from "./client";
 import { fetchProviderModels } from "./cloud-presets";
@@ -313,6 +317,69 @@ test("any other bad request is reported at once", async () => {
   );
   expect(sent.length).toBe(1);
   expect(message).toContain("HTTP 400");
+});
+
+/** What the user reads when a service answers a request with this. */
+const refusal = async (body: unknown, status = 400, over: Partial<StreamChatParams> = {}) => {
+  let message = "";
+  const reply = () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  await withReplies([reply], () =>
+    ask({ baseUrl: "https://fake.test/v1", ...over }).catch((err: Error) => void (message = err.message)),
+  );
+  return message;
+};
+const preamble = "Something about this request was not right. ".repeat(6);
+
+test("a conversation that is too long is known by any part of the provider's answer", async () => {
+  const openAi = { error: { message: preamble, type: "invalid_request_error", param: "input", code: "context_length_exceeded" } };
+  const wrapped = { error: { message: "Provider returned error", code: 400, metadata: { raw: JSON.stringify(openAi), provider_name: "OpenAI" } } };
+  const groq = { error: { message: `${preamble}Please reduce the length of the messages or completion.`, code: "x" } };
+  const gemini = [{ error: { code: 400, message: `${preamble}The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).`, status: "INVALID_ARGUMENT" } }];
+  for (const body of [openAi, wrapped, groq, gemini]) {
+    const message = await refusal(body);
+    expect(isContextOverflowError(message)).toBe(true);
+    expect(message.startsWith("Cloud API HTTP 400: Something")).toBe(true);
+    expect(message.length < 260).toBe(true);
+  }
+  const claude = { type: "error", error: { type: "invalid_request_error", message: `${preamble}prompt is too long: 9 tokens > 8 maximum` } };
+  expect(isContextOverflowError(await refusal(claude, 400, { baseUrl: "https://api.anthropic.com/v1" }))).toBe(true);
+});
+
+test("what the provider quotes of the request is not taken for its own words", async () => {
+  const quoted = { detail: [{ loc: ["body", "x"], msg: "Field required", input: "why context_length_exceeded or insufficient_quota?" }] };
+  expect(await refusal(quoted, 422)).toBe("Cloud API HTTP 422: Field required");
+  const perMinute = { error: { message: `Request too large on tokens per minute (TPM): Limit 6000. ${preamble}`, code: "rate_limit_exceeded" } };
+  expect(isContextOverflowError(await refusal(perMinute, 413))).toBe(false);
+});
+
+test("a spent balance is known although it is said late, and lets another provider take over", async () => {
+  const message = await refusal({ error: { message: `${preamble}Your credit balance is too low.` } });
+  expect(isFailoverEligibleError(message)).toBe(true);
+  expect(explainError(message, { locale: "en", cloud: true, model: "M" })?.text.split("\n")[0]).toBe(
+    en.errors.noCredit.replace("{{model}}", "M"),
+  );
+});
+
+test("a secret in an error is masked, also where the text is cut", async () => {
+  const secret = `sk-proj-${"a1B2".repeat(20)}`;
+  const message = await refusal({ error: { message: `${"x ".repeat(65)}${secret}` } });
+  expect(message).toContain("[REDACTED_OPENAI_KEY]");
+  expect(message.includes("sk-proj")).toBe(false);
+});
+
+test("an answer that is not JSON or never ends is still reported", async () => {
+  expect(await refusal("<html>Bad gateway</html>", 500)).toBe("Cloud API HTTP 500: <html>Bad gateway</html>");
+  expect(await refusal("", 500)).toBe("Cloud API HTTP 500");
+  let isEnded = false;
+  const endless = new ReadableStream<Uint8Array>({
+    pull: (c) => c.enqueue(new Uint8Array(16_384).fill(120)),
+    cancel: () => void (isEnded = true),
+  });
+  const { result: message } = await withReplies([() => new Response(endless, { status: 500 })], () =>
+    ask({ baseUrl: "https://fake.test/v1" }).then(() => "", (err: Error) => err.message),
+  );
+  expect(message.startsWith("Cloud API HTTP 500: xxx")).toBe(true);
+  expect(isEnded).toBe(true);
 });
 
 test("reasoning and signatures of other providers go back with the tool result", async () => {

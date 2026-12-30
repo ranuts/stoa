@@ -225,7 +225,7 @@ function sendState(full: boolean): void {
   // One after another, so a small update cannot overtake the larger one before it
   stateSends = stateSends
     .then(async () => {
-      const enc = await seal(withoutSent(snap, isDelta), "state", isDelta);
+      const enc = await seal({ ...withoutSent(snap, isDelta), sentAt: Date.now() }, "state", isDelta);
       openSocket()?.send(JSON.stringify(enc));
     })
     .catch(() => {
@@ -234,27 +234,32 @@ function sendState(full: boolean): void {
 }
 
 let notifiedAskId = "";
-let runningSessionId = "";
+/** With several open, the one that is sent changes with what the phone looks at. */
+let toldAskIds: string[] = [];
+let runningBefore: string[] = [];
 /** The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app. */
 function notifyRelay(): void {
   const snap = latestWireState();
   const askId = snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "";
-  const running = snap?.isGenerating ? snap.generatingSessionId || snap.activeSessionId || "" : "";
+  const shownId = snap?.isGenerating ? snap.generatingSessionId || snap.activeSessionId || "" : "";
+  const running = snap?.runningIds ?? (shownId ? [shownId] : []);
+  const isNewAsk = askId !== "" && !toldAskIds.includes(askId);
   const socket = openSocket();
   const event =
-    askId && askId !== notifiedAskId
+    isNewAsk
       ? "approval"
-      : runningSessionId && running !== runningSessionId
+      : runningBefore.some((id) => !running.includes(id))
         ? "reply"
         : "";
-  if (notifiedAskId && askId !== notifiedAskId) socket?.send(JSON.stringify({ type: "notify_cancel" }));
+  if (notifiedAskId && (isNewAsk || !askId)) socket?.send(JSON.stringify({ type: "notify_cancel" }));
   if (event) {
     // Kept for the next connection: marking it as told now would lose it
     if (!socket) return;
     socket.send(JSON.stringify({ type: "notify", event }));
   }
   notifiedAskId = askId;
-  runningSessionId = running;
+  if (isNewAsk) toldAskIds = [...toldAskIds, askId].slice(-20);
+  runningBefore = running;
 }
 
 async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {

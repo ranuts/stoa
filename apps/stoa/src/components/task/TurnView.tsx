@@ -36,9 +36,11 @@ export interface TurnViewProps {
   t: () => UiStrings;
   locale: () => Locale;
   turn: () => TaskTurn;
-  /** The item's heading already shows this request. */
-  requestInHeading: () => boolean;
   running: () => boolean;
+  /** It is stopped at a question or an approval. */
+  waiting?: () => boolean;
+  /** The folder the conversation works in. */
+  folder?: () => string;
   /** Going on is only possible from the newest reply. */
   isLast: () => boolean;
   /** Something else is generating, so nothing here can start a new reply. */
@@ -115,6 +117,11 @@ export function TurnView(props: TurnViewProps) {
     live() ? parseStreamingBlocksCached(content()) : parseCompletedBlocksCached(reply()?.id ?? "", content()),
   );
   const settled = () => !props.running() && Boolean(reply());
+  /** Whether the reply was written while it was on screen. */
+  let wasRunning = props.running();
+  effect(() => {
+    if (props.running()) wasRunning = true;
+  });
   const processToggled = signal<boolean | null>(null);
   const reasoningToggled = signal<boolean | null>(null);
   const reasoningOpen = () => reasoningToggled() ?? props.processView() === "open";
@@ -181,10 +188,35 @@ export function TurnView(props: TurnViewProps) {
     openActionMenu({ items, anchor: at });
   };
 
+  const versionSwitcher = () => (
+    <If when={versionCount() > 1}>
+      <QuietButton
+        icon="chevron-left"
+        label={L("a11y.previousVersion")}
+        onPress={() =>
+          props.actions.onSwitchVersion(
+            reply()?.id ?? "",
+            (versionIndex() - 1 + versionCount()) % versionCount(),
+          )
+        }
+      />
+      <Text class="text-xs text-muted-foreground">
+        {L("task.versionOf", { n: versionIndex() + 1, total: versionCount() })}
+      </Text>
+      <QuietButton
+        icon="chevron-right"
+        label={L("a11y.nextVersion")}
+        onPress={() =>
+          props.actions.onSwitchVersion(reply()?.id ?? "", (versionIndex() + 1) % versionCount())
+        }
+      />
+    </If>
+  );
+
   return (
     <View class="flex-col">
       <If when={Boolean(user()?.images?.length)}>
-        <View class="mb-3 flex-row flex-wrap gap-2">
+        <View class="mb-3 flex-row flex-wrap justify-end gap-2">
           <Each of={user()?.images ?? []} key={(img) => img.id}>
             {(img) => <Image src={img().dataUrl} class="w-32 h-24 rounded-xl border border-border" />}
           </Each>
@@ -215,8 +247,8 @@ export function TurnView(props: TurnViewProps) {
           </View>
         </View>
       </If>
-      <If when={!props.requestInHeading() && Boolean(user()?.content) && editDraft() === null}>
-        <View selectable class="mb-4 self-start max-w-full px-4 py-2.5 rounded-2xl bg-secondary">
+      <If when={Boolean(user()?.content) && editDraft() === null}>
+        <View selectable class="mb-5 self-end max-w-lg px-4 py-2.5 rounded-2xl bg-accent/10">
           <Text class="text-sm leading-6 text-foreground">{user()?.content ?? ""}</Text>
         </View>
       </If>
@@ -227,6 +259,8 @@ export function TurnView(props: TurnViewProps) {
             locale={props.locale}
             reply={() => reply() ?? { id: "", role: "assistant", content: "" }}
             reasoning={reasoning}
+            written={() => content().length}
+            waiting={props.waiting}
             processView={props.processView}
             toggled={processToggled}
             onToggle={(open) => processToggled.set(open)}
@@ -254,11 +288,19 @@ export function TurnView(props: TurnViewProps) {
           onOpenArtifact={props.actions.onOpenArtifact}
           onCopied={props.actions.onNotice}
         />
+        <ChangedFiles
+          locale={props.locale}
+          reply={reply}
+          folder={props.folder}
+          isNew={wasRunning}
+          onOpenFile={props.actions.onOpenFile}
+          onNotice={props.actions.onNotice}
+        />
       </If>
 
       <Each of={reply()?.supplements ?? []} key={(s) => s.id}>
         {(added) => (
-          <View selectable class="mb-4 self-start max-w-full px-4 py-2.5 rounded-2xl bg-secondary">
+          <View selectable class="mb-5 self-end max-w-lg px-4 py-2.5 rounded-2xl bg-accent/10">
             <Text class="text-sm leading-6 text-foreground">{added().text}</Text>
           </View>
         )}
@@ -290,15 +332,6 @@ export function TurnView(props: TurnViewProps) {
           </View>
         )}
       </Each>
-
-      <If when={settled()}>
-        <ChangedFiles
-          locale={props.locale}
-          reply={reply}
-          onOpenFile={props.actions.onOpenFile}
-          onNotice={props.actions.onNotice}
-        />
-      </If>
 
       <If when={Boolean(error())}>
         <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
@@ -389,30 +422,13 @@ export function TurnView(props: TurnViewProps) {
               onPress={() => props.actions.onToggleSources(reply()?.id ?? "", reply()?.sources ?? [])}
             />
           </If>
-          <If when={versionCount() > 1}>
-            <QuietButton
-              icon="chevron-left"
-              label={L("a11y.previousVersion")}
-              onPress={() =>
-                props.actions.onSwitchVersion(
-                  reply()?.id ?? "",
-                  (versionIndex() - 1 + versionCount()) % versionCount(),
-                )
-              }
-            />
-            <Text class="text-xs text-muted-foreground">
-              {L("task.versionOf", { n: versionIndex() + 1, total: versionCount() })}
-            </Text>
-            <QuietButton
-              icon="chevron-right"
-              label={L("a11y.nextVersion")}
-              onPress={() =>
-                props.actions.onSwitchVersion(reply()?.id ?? "", (versionIndex() + 1) % versionCount())
-              }
-            />
-          </If>
+          {versionSwitcher()}
           <QuietButton label={L("task.more")} onPress={openMore} />
         </View>
+      </If>
+      {/* A redo that failed or was stopped at once has no text, but the answer before it is still there */}
+      <If when={settled() && !content() && versionCount() > 1}>
+        <View class="mt-3 -ml-1.5 flex-row items-center gap-0.5">{versionSwitcher()}</View>
       </If>
     </View>
   );

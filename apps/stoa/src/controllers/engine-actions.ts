@@ -128,6 +128,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function handleChooseWorkspaceDir() {
     if (!desktop) return;
+    if (store.activeSession().workCopy) {
+      showNotice(tr(store.locale(), "workCopy.folderFixed"));
+      return;
+    }
     try {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;

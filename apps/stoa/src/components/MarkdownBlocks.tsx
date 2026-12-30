@@ -13,6 +13,9 @@ const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
 const FOLD_LINE_THRESHOLD = 32;
 const FOLD_PREVIEW_LINES = 14;
 const EDGE_FADE = 28;
+/** What each list level moves its blocks to the right; past the last one a phone has no room left. */
+const LEVEL_INDENT = 24;
+const MAX_LEVELS = 5;
 
 /** Languages the artifact panel draws as a page or picture; other code it only repeats. */
 export function isPreviewableLang(lang: string): boolean {
@@ -61,6 +64,12 @@ export function computeTableColumnWidths(headers: string[], rows: string[][]): n
     widths.push(px);
   }
   return widths;
+}
+
+function listMarker(list: Extract<ContentBlock, { type: "list" }>, index: number): string {
+  const check = list.checks?.[index];
+  if (typeof check === "boolean") return check ? "☑" : "☐";
+  return list.ordered ? `${(list.start ?? 1) + index}.` : "•";
 }
 
 function renderFadedText(text: string, fadeTail: boolean) {
@@ -303,6 +312,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             () => props.isStreaming() && blockIdx() === props.blocks().length - 1,
           );
           const isCodeBlock = computed(() => block().type === "code");
+          /** Sub-lists are blocks of their own, but belong to the list they are in. */
+          const continuesList = computed(
+            () => block().type === "list" && props.blocks()[blockIdx() - 1]?.type === "list",
+          );
           const codeBlock = computed(() => {
             const b = block();
             return b.type === "code" ? b : { type: "code" as const, lang: "", content: "" };
@@ -333,7 +346,11 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
               const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
               const colCount = colWidths.length;
               return (
-                <View class="relative rounded-2xl bg-secondary/65 overflow-hidden">
+                // As wide as its columns: any wider, it would end in an empty tinted area
+                <View
+                  class="relative self-start max-w-full rounded-2xl bg-secondary/65 overflow-hidden"
+                  style={{ width: totalWidth }}
+                >
                   <View
                     role="button"
                     accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
@@ -438,7 +455,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     {(item, idx) => (
                       <View class="flex-row items-start gap-2.5">
                         <Text class="text-base leading-6 text-muted-foreground min-w-5">
-                          {b.ordered ? `${idx() + 1}.` : "•"}
+                          {listMarker(b, idx())}
                         </Text>
                         <View class="flex-1">
                           {renderInlineRuns(
@@ -464,6 +481,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             );
           };
           return (
+            <View
+              class={continuesList() ? "-mt-1.5" : ""}
+              style={{ marginLeft: Math.min(block().depth ?? 0, MAX_LEVELS) * LEVEL_INDENT }}
+            >
             <If when={isCodeBlock()} else={<View>{renderNonCode()}</View>}>
               <View class="group rounded-2xl bg-secondary/80 border border-border/70 overflow-hidden">
                 <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between">
@@ -665,6 +686,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   </If>
                 </View>
               </If>
+            </View>
             );
           }}
         </Each>

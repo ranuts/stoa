@@ -7,6 +7,7 @@ const note = (text: string) => answers.update((list) => [...list, text]);
 
 const question = signal<PendingAskUserState | null>({
   id: "q",
+  sessionId: "s",
   question: "Which folder?",
   options: ["Docs"],
   resolve: (answer) => {
@@ -16,6 +17,7 @@ const question = signal<PendingAskUserState | null>({
 });
 const approval = signal<PendingApprovalState | null>({
   id: "a",
+  sessionId: "s",
   req: {
     toolName: "run_shell",
     summary: "Run shell command",

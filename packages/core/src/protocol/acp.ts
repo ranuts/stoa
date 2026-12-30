@@ -3,6 +3,7 @@
  * Runtime-agnostic (zero `nsh`, `node:*`, or `process` imports) so desktop,
  * gateway, and pure-Bun tests share one exact ACP schema.
  */
+import type { FileEdit } from "../types";
 
 export interface AcpJsonRpcRequest {
   jsonrpc: "2.0";
@@ -141,6 +142,7 @@ export interface AcpNormalizedToolEvent {
   result?: string;
   filePath?: string;
   isEdit?: boolean;
+  edits?: FileEdit[];
 }
 
 export type AcpNormalizedEvent =
@@ -261,6 +263,37 @@ function extractTextFromContentField(raw: unknown): string {
   return "";
 }
 
+/** The changes among a step's content (`{ type: "diff", path, oldText, newText }`). */
+function editsOf(content: unknown): FileEdit[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((item) => {
+    const diff = (item ?? {}) as { type?: unknown; path?: unknown; oldText?: unknown; newText?: unknown };
+    if (diff.type !== "diff" || typeof diff.path !== "string" || !diff.path.trim()) return [];
+    const text = (value: unknown) => (typeof value === "string" ? value : "");
+    return [{ path: diff.path.trim(), ...changedPart(text(diff.oldText), text(diff.newText)) }];
+  });
+}
+
+/** Lines kept around a change. */
+const CONTEXT_LINES = 3;
+/** A larger change keeps only its path: conversations are saved with what is recorded here. */
+const MAX_EDIT_CHARS = 20_000;
+
+/** Programs may send whole files; only what differs is worth keeping. */
+function changedPart(oldText: string, newText: string): { before: string; after: string } {
+  const before = oldText.split("\n");
+  const after = newText.split("\n");
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shorter - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const from = Math.max(0, start - CONTEXT_LINES);
+  const cut = (lines: string[]) => lines.slice(from, lines.length - Math.max(0, end - CONTEXT_LINES)).join("\n");
+  const part = { before: cut(before), after: cut(after) };
+  return part.before.length + part.after.length > MAX_EDIT_CHARS ? { before: "", after: "" } : part;
+}
+
 function stringifyCompact(val: unknown): string {
   if (val === undefined || val === null) return "";
   if (typeof val === "string") return val;
@@ -316,6 +349,7 @@ export function normalizeAcpSessionUpdate(
       extractTextFromContentField(update.content) ||
       stringifyCompact(update.rawOutput ?? update.output);
     const toolKind = String(update.kind ?? "").toLowerCase();
+    const edits = editsOf(update.content);
     const isEdit =
       toolKind === "edit" ||
       toolKind === "write" ||
@@ -328,8 +362,9 @@ export function normalizeAcpSessionUpdate(
         name,
         args,
         result: rawOutText ? rawOutText.slice(0, 2000) : undefined,
-        filePath,
-        isEdit,
+        filePath: filePath ?? edits[0]?.path,
+        isEdit: isEdit || edits.length > 0,
+        ...(edits.length > 0 ? { edits } : {}),
       },
     };
   }

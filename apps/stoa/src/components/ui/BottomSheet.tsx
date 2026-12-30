@@ -1,4 +1,4 @@
-import { safeArea, View, type JSX } from "nsh";
+import { createMotion, safeArea, View, type JSX } from "nsh";
 import { hapticSelection } from "../../mobile-haptics";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
 
@@ -23,50 +23,60 @@ export interface BottomSheetProps {
  * so nested `<Scroll>` views never contend with dismissal.
  */
 export function BottomSheet(props: BottomSheetProps) {
+  return (
+    <If when={props.open()}>
+      <SheetContent {...props} />
+    </If>
+  );
+}
+
+/** Mounted for each opening, so that each one is animated. */
+function SheetContent(props: BottomSheetProps) {
+  const dim = createMotion({ enter: "fadeIn", duration: 160 });
+  const rise = createMotion({ enter: "fadeInUp", duration: 220 });
   const zIndex = props.zIndex ?? Z_LAYER.SHEET;
   const backdropClass =
     props.backdropOpacity === "medium" ? "bg-black/45" : "bg-black/35";
   const minBottom = props.minBottomPad ?? 16;
 
   return (
-    <If when={props.open()}>
-      <View class="absolute inset-0 justify-end" style={{ zIndex }}>
-        <View
-          role="button"
-          focusable={false}
-          accessibilityLabel={props.closeLabel}
-          class={`absolute inset-0 ${backdropClass}`}
-          onPress={props.onClose}
-        />
-        <View
-          role="dialog"
-          focusable={false}
-          accessibilityLabel={props.titleLabel?.()}
-          class={
-            props.sheetClass ??
-            "w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
-          }
-          style={{ paddingBottom: Math.max(safeArea().bottom, minBottom) }}
-          onPress={() => {}}
-        >
-          <If when={props.showHandle !== false || Boolean(props.header)}>
-            <View
-              class="flex-col gap-1.5 pb-0.5"
-              onPanEnd={(e) => {
-                if (!isSwipeDownDismiss(e)) return;
-                hapticSelection();
-                props.onClose();
-              }}
-            >
-              <If when={props.showHandle !== false}>
-                <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
-              </If>
-              {props.header}
-            </View>
-          </If>
-          {props.children}
-        </View>
+    <View class="absolute inset-0 justify-end" style={{ zIndex }}>
+      <View
+        role="button"
+        focusable={false}
+        accessibilityLabel={props.closeLabel}
+        class={`absolute inset-0 ${backdropClass}`}
+        style={dim.style}
+        onPress={props.onClose}
+      />
+      <View
+        role="dialog"
+        focusable={false}
+        accessibilityLabel={props.titleLabel?.()}
+        class={
+          props.sheetClass ??
+          "w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
+        }
+        style={{ ...rise.style, paddingBottom: Math.max(safeArea().bottom, minBottom) }}
+        onPress={() => {}}
+      >
+        <If when={props.showHandle !== false || Boolean(props.header)}>
+          <View
+            class="flex-col gap-1.5 pb-0.5"
+            onPanEnd={(e) => {
+              if (!isSwipeDownDismiss(e)) return;
+              hapticSelection();
+              props.onClose();
+            }}
+          >
+            <If when={props.showHandle !== false}>
+              <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+            </If>
+            {props.header}
+          </View>
+        </If>
+        {props.children}
       </View>
-    </If>
+    </View>
   );
 }

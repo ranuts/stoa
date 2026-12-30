@@ -1,4 +1,3 @@
-import * as fs from "fs/promises";
 import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
@@ -14,14 +13,18 @@ import { pushRfbCredentials } from "../gateway";
 import { tr, type I18nKey } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
 import { clearWorkspace } from "../controllers/session-actions";
-import { deletePersistedThread, withLoadedMessages, type MidStreamBehavior } from "../storage";
+import { deletePersistedThread, type MidStreamBehavior } from "../storage";
 import {
+  collectReadableThreads,
   exportAllThreadsBackup,
+  IncompleteBackupError,
   parseThreadsBackupJson,
   pruneOldUnpinnedThreads,
+  readThreadsBackup,
   saveThreadsBackupFile,
 } from "../storage-maintenance";
 import { nextId, type AppStore } from "../store/useAppStore";
+import type { Session } from "../types";
 import { applyThemePreference } from "../theme";
 import { EngineDrawer } from "./EngineDrawer";
 
@@ -35,6 +38,18 @@ const MID_STREAM_NOTICES: Record<MidStreamBehavior, I18nKey> = {
   queue: "notices.midStreamQueue",
   steer: "notices.midStreamSteer",
 };
+
+const MAX_NAMED_THREADS = 5;
+
+/** Says how many threads a backup has, and names those that are not in it. */
+function backupNotice(store: AppStore, doneKey: I18nKey, count: number, unreadable: string[]): string {
+  const done = tr(store.locale(), doneKey, { count });
+  if (unreadable.length === 0) return done;
+  const untitled = store.t().newThread;
+  const names = unreadable.slice(0, MAX_NAMED_THREADS).map((title) => title || untitled);
+  const titles = `${names.join(", ")}${unreadable.length > names.length ? ", …" : ""}`;
+  return tr(store.locale(), "storage.backupMissingThreads", { done, count: unreadable.length, titles });
+}
 
 function hasUsableModel(store: AppStore): boolean {
   if (store.routeTarget() === "cloud") {
@@ -367,59 +382,53 @@ export function SettingsHost(props: SettingsHostProps) {
         onExportThreadsBackup={() => {
           void (async () => {
             try {
-              const all = await withLoadedMessages(store.sessions());
               if (desktop) {
-                const savedPath = await saveThreadsBackupFile(all);
-                showNotice(tr(store.locale(), "storage.backupSavedNotice", { count: all.length }));
-                void revealPath(savedPath).catch(() => undefined);
+                const { path, count, unreadable } = await saveThreadsBackupFile(store.sessions());
+                showNotice(backupNotice(store, "storage.backupSavedNotice", count, unreadable));
+                void revealPath(path).catch(() => undefined);
               } else {
-                await Clipboard.writeText(exportAllThreadsBackup(all));
-                showNotice(tr(store.locale(), "storage.backupCopiedNotice", { count: all.length }));
+                const { threads, unreadable } = await collectReadableThreads(store.sessions());
+                await Clipboard.writeText(exportAllThreadsBackup(threads));
+                showNotice(backupNotice(store, "storage.backupCopiedNotice", threads.length, unreadable));
               }
-            } catch (err) {
-              showNotice(err instanceof Error ? err.message : String(err));
+            } catch {
+              showNotice(tr(store.locale(), desktop ? "storage.backupFailedNotice" : "storage.backupCopyFailedNotice"));
             }
           })();
         }}
         onImportThreadsBackup={() => {
-          const mergeImported = (rawText: string) => {
-            try {
-              const incoming = parseThreadsBackupJson(rawText);
-              if (incoming.length === 0) {
-                showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
-                return;
-              }
-              const existingIds = new Set(store.sessions().map((s) => s.id));
-              const fresh = incoming.filter((s) => !existingIds.has(s.id));
-              if (fresh.length > 0) {
-                store.sessions.update((prev) => [...fresh, ...prev]);
-              }
-              showNotice(tr(store.locale(), "storage.importedThreadsNotice", { count: fresh.length }));
-            } catch {
+          const mergeImported = (incoming: Session[]) => {
+            if (incoming.length === 0) {
               showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
+              return;
             }
+            const existingIds = new Set(store.sessions().map((s) => s.id));
+            const fresh = incoming.filter((s) => !existingIds.has(s.id));
+            if (fresh.length > 0) {
+              store.sessions.update((prev) => [...fresh, ...prev]);
+            }
+            showNotice(tr(store.locale(), "storage.importedThreadsNotice", { count: fresh.length }));
           };
-          if (desktop) {
-            void FileDialog.openFiles({ title: tr(store.locale(), "storage.importThreadsBtn") })
-              .then(async (paths) => {
-                const first = paths?.[0];
+          void (async () => {
+            try {
+              if (desktop) {
+                // Any file of a backup leads to the others; choosing them all lets them be read outside the home folder
+                const [first] = await FileDialog.openFiles({ title: tr(store.locale(), "storage.importThreadsBtn") });
                 if (!first) return;
                 const clean = first.startsWith("file://")
                   ? decodeURIComponent(first.replace(/^file:\/\//, ""))
                   : first;
-                const text = await fs.readFile(clean, "utf8");
-                mergeImported(text);
-              })
-              .catch(() => undefined);
-          } else {
-            void Clipboard.readText().then((raw) => {
-              if (!raw?.trim()) {
-                showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
-                return;
+                mergeImported(await readThreadsBackup(clean));
+              } else {
+                mergeImported(parseThreadsBackupJson((await Clipboard.readText()) ?? ""));
               }
-              mergeImported(raw);
-            });
-          }
+            } catch (err) {
+              const isIncomplete = err instanceof IncompleteBackupError;
+              showNotice(
+                tr(store.locale(), isIncomplete ? "storage.incompleteBackupNotice" : "storage.invalidBackupNotice"),
+              );
+            }
+          })();
         }}
         onPruneOldThreads={() => {
           const res = pruneOldUnpinnedThreads(store.sessions(), 30, store.activeSessionId());

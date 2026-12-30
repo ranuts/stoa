@@ -1,9 +1,10 @@
+import { shortTime } from "../short-time";
 import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { otaReadyInfo, otaState } from "../ota-updater";
-import { hasFailed } from "../task-state";
+import { hasFailed, taskStateOf, type TaskActivity } from "../task-state";
 import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
@@ -14,8 +15,7 @@ export interface SidebarProps {
   locale?: () => Locale;
   sessions: () => Session[];
   activeSessionId: () => string;
-  generatingSessionId?: () => string | null;
-  pendingApproval?: () => boolean;
+  activity: () => TaskActivity;
   remoteDeviceName?: () => string | null;
   remoteConnected?: () => boolean;
   onOpenComputer?: () => void;
@@ -42,7 +42,7 @@ interface SessionGroup {
 function groupSessionsByDate(
   sessions: Session[],
   t: UiStrings,
-  opts?: { generatingId?: string | null; pendingApproval?: boolean; activeId?: string; attentionLabel?: string },
+  opts: { activity: TaskActivity; activeId: string; attentionLabel: string },
 ): SessionGroup[] {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -57,8 +57,9 @@ function groupSessionsByDate(
   const earlier: Session[] = [];
 
   for (const s of sessions) {
-    const isRunningBg = Boolean(opts?.generatingId && s.id === opts.generatingId && s.id !== opts.activeId);
-    const needsApproval = Boolean(opts?.generatingId && s.id === opts.generatingId && opts.pendingApproval);
+    const state = taskStateOf(s.id, opts.activity);
+    const isRunningBg = state === "running" && s.id !== opts.activeId;
+    const needsApproval = state === "waiting";
     if (needsApproval || isRunningBg || s.unread) {
       attention.push(s);
       continue;
@@ -76,7 +77,7 @@ function groupSessionsByDate(
 
   const groups: SessionGroup[] = [];
   if (attention.length > 0) {
-    groups.push({ label: opts?.attentionLabel ?? "Needs Attention", items: attention });
+    groups.push({ label: opts.attentionLabel ?? "Needs Attention", items: attention });
   }
   if (pinned.length > 0) groups.push({ label: t.groupPinned, items: pinned });
   if (today.length > 0) groups.push({ label: t.groupToday, items: today });
@@ -108,35 +109,26 @@ export function Sidebar(props: SidebarProps) {
 
   const groups = computed(() =>
     groupSessionsByDate(props.sessions(), props.t(), {
-      generatingId: props.generatingSessionId?.(),
-      pendingApproval: props.pendingApproval?.(),
+      activity: props.activity(),
       activeId: props.activeSessionId(),
       attentionLabel: L("sidebar.groupAttention"),
     }),
   );
 
+  /** Null when it is not being answered. */
+  const runState = (id: string) => {
+    const state = taskStateOf(id, props.activity());
+    return state === "waiting" || state === "running" ? state : null;
+  };
+
   const formatSessionMeta = (s: Session): string => {
     const parts: string[] = [];
-    if (props.generatingSessionId?.() === s.id) {
+    if (runState(s.id) !== null) {
       parts.push(
-        props.pendingApproval?.()
+        runState(s.id) === "waiting"
           ? L("mobileHub.sidebarNeedsApproval")
           : L("mobileHub.sidebarGenerating"),
       );
-    } else if (typeof s.updatedAt === "number" && s.updatedAt > 0) {
-      const diffMs = Math.max(0, Date.now() - s.updatedAt);
-      const mins = Math.floor(diffMs / 60000);
-      if (mins < 1) parts.push(L("mobileHub.timeJustNow"));
-      else if (mins < 60) parts.push(L("mobileHub.timeMinsAgo", { count: mins }));
-      else if (mins < 1440) parts.push(L("mobileHub.timeHoursAgo", { count: Math.floor(mins / 60) }));
-      else {
-        const d = new Date(s.updatedAt);
-        parts.push(`${d.getMonth() + 1}/${d.getDate()}`);
-      }
-    }
-    const msgCount = s.messages.length;
-    if (msgCount > 0) {
-      parts.push(L("mobileHub.msgCount", { count: msgCount }));
     }
     return parts.join(" · ");
   };
@@ -262,11 +254,12 @@ export function Sidebar(props: SidebarProps) {
                             lastClick = { id: s().id, ts: now };
                             props.onSelectSession(s().id);
                           }}
+                          onLongPress={() => openThreadMenu(s())}
                           onContextMenu={() => openThreadMenu(s())}
                         >
                           <If
                               when={
-                                props.generatingSessionId?.() === s().id ||
+                                runState(s().id) !== null ||
                                 Boolean(s().unread) ||
                                 hasFailed(s())
                               }
@@ -275,18 +268,15 @@ export function Sidebar(props: SidebarProps) {
                                 class="w-1.5 h-1.5 rounded-full"
                                 style={{
                                   backgroundColor:
-                                    props.generatingSessionId?.() === s().id
-                                      ? props.pendingApproval?.()
+                                    runState(s().id) !== null
+                                      ? runState(s().id) === "waiting"
                                         ? "#d97706"
-                                        : "#28a948"
+                                        : "#3b82f6"
                                       : hasFailed(s())
                                         ? "#dc2626"
                                         : "#3b82f6",
                                 }}
                               />
-                            </If>
-                            <If when={Boolean(s().workspaceDir)}>
-                              <Icon name="folder" size={11} tone="muted" />
                             </If>
                           <View class="flex-1 min-w-0 flex-col">
                             <Text
@@ -302,10 +292,10 @@ export function Sidebar(props: SidebarProps) {
                             <If when={Boolean(formatSessionMeta(s()))}>
                               <Text
                                 class={`text-xs mt-0.5 ${
-                                  props.generatingSessionId?.() === s().id
-                                    ? props.pendingApproval?.()
+                                  runState(s().id) !== null
+                                    ? runState(s().id) === "waiting"
                                       ? "text-amber-500"
-                                      : "text-emerald-500"
+                                      : "text-accent"
                                     : "text-muted-foreground/70"
                                 }`}
                                 style={{ numberOfLines: 1 }}
@@ -314,7 +304,13 @@ export function Sidebar(props: SidebarProps) {
                               </Text>
                             </If>
                           </View>
-                          <If when={!props.readOnly?.()}>
+                          <If when={!(active() && !props.readOnly?.()) && runState(s().id) === null && Boolean(s().updatedAt)}>
+                            <Text class="shrink-0 text-xs text-muted-foreground/70">
+                              {shortTime(s().updatedAt ?? 0, props.locale?.() ?? "en")}
+                            </Text>
+                          </If>
+                          {/* A long press opens the same menu on every row */}
+                          <If when={active() && !props.readOnly?.()}>
                             <View
                               role="button"
                               accessibilityLabel={L("a11y.threadActions")}

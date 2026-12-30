@@ -4,15 +4,21 @@ import { isCloudConfigReady } from "../../inference/cloud-presets";
 import { tr, type I18nKey } from "../../i18n";
 import { applyDownloadedOta, otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";
-import { formatSchedule, parseSchedule } from "../../schedule";
-import { nextId, titleOf as threadTitle, type AppStore } from "../../store/useAppStore";
-import { taskStateOf, type TaskActivity } from "../../task-state";
+import { addTask } from "../../controllers/scheduler";
+import { formatMoment, formatSchedule, nextRunAt, parseSchedule } from "../../schedule";
+import { titleOf as threadTitle, type AppStore } from "../../store/useAppStore";
+import { taskHeading, taskStateOf, type TaskActivity } from "../../task-state";
+import { friendlyModelName } from "../../inference/model-names";
 import type { Session } from "../../types";
 import { Icon } from "../Icon";
 import { openActionMenu } from "../ui/ActionMenu";
+import { Enter, LiveDot } from "../ui/Enter";
+import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
 import { TaskSidebar } from "./TaskSidebar";
+import { TaskTitle } from "./TaskTitle";
+import { WorkCopyBar } from "./WorkCopyBar";
 import type { TurnActions } from "./TurnView";
 
 /** Below this width the list and the files panel leave too little room for the conversation together. */
@@ -45,8 +51,14 @@ export interface TaskWorkbenchProps {
   onOpenModels: () => void;
   /** A subscription found on this computer that can answer right away. */
   subscription?: () => { name: string; use: () => void } | null;
+  /** It is still being checked which subscriptions this computer is signed in to. */
+  lookingForModel?: () => boolean;
   onFocusComposer?: () => void;
   onOpenSettings: () => void;
+  /** What a conversation changed in its own copy of the folder. */
+  onMergeCopy: (id: string) => void;
+  onDiscardCopy: (id: string) => void;
+  onResolveConflicts: (s: Session) => void;
   onToggleFiles: () => void;
   onNotice: (msg: string) => void;
 }
@@ -68,10 +80,31 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     s.title || (queuedTextsOf(s.id)[0] ?? threadTitle(s, store.t()));
 
   const session = store.activeSession;
+  const lastPart = (path: string | undefined) => path?.split(/[/\\]/).filter(Boolean).pop() ?? "";
+  const heading = () =>
+    session().messages.length > 0 ? taskHeading(session()).replace(/\s+/g, " ") : titleOf(session());
+  const meta = () => {
+    const model = session().messages.findLast((m) => m.role === "assistant")?.modelName ?? "";
+    return [lastPart(session().workspaceDir), friendlyModelName(model)].filter(Boolean).join(" · ");
+  };
+  const rename = (title: string | null) => {
+    if (renamingId() !== session().id) return;
+    renamingId.set(null);
+    const next = title?.trim();
+    if (next) props.onUpdateSession(session().id, (s) => ({ ...s, title: next }));
+  };
+  const greeting = greetingKey(new Date().getHours());
+  /** Where a request goes and who answers it. */
+  const homeLine = () => {
+    const project = lastPart(store.workspaceDir());
+    const model = store.autoRoute() ? "" : friendlyModelName(store.currentModelDisplay());
+    if (project) return model ? L("home.projectModel", { project, model }) : L("home.project", { project });
+    return model ? L("home.model", { model }) : L("home.plain");
+  };
   const state = () => taskStateOf(session().id, activity());
   const isScheduledPage = () => store.mainView() === "scheduled";
   const isBlank = () => store.isEmptyThread() && state() === "done";
-  const waitingId = () => (activity().needsUser ? activity().generatingSessionId : null);
+  const ofThis = <T extends { sessionId: string }>(ask: T | null) => (ask?.sessionId === session().id ? ask : null);
   const isCovered = () =>
     store.drawerOpen() ||
     store.searchOpen() ||
@@ -80,13 +113,13 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     store.compareModalPrompt() !== null ||
     props.notificationsOpen();
   const waitingElsewhere = () => {
-    const id = waitingId();
-    if (!id || (id === session().id && !isScheduledPage())) return null;
+    const id = activity().needsUserIds.find((other) => other !== session().id || isScheduledPage());
     return store.sessions().find((s) => s.id === id) ?? null;
   };
 
   const schedule = computed(() => {
-    if (!isBlank() || store.pendingImages().length > 0) return null;
+    // A task keeps only its words, so what is attached would be lost
+    if (!isBlank() || store.pendingImages().length > 0 || store.attachedDocs().length > 0) return null;
     const text = store.draft().trim();
     return text && !scheduleOff() ? parseSchedule(text) : null;
   });
@@ -122,24 +155,24 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
       return;
     }
     const { prompt, ...timing } = plan;
-    batch(() => {
-      store.scheduledTasks.update((list) => [
-        {
-          ...timing,
-          id: nextId("task"),
-          title: prompt.length > 40 ? `${prompt.slice(0, 40)}…` : prompt,
-          prompt,
-          enabled: true,
-          createdAt: Date.now(),
-          // An interval counts from now; a time of day waits for its first occurrence anyway
-          lastRunAt: timing.dailyAtMin === undefined ? Date.now() : undefined,
-          workspaceDir: store.workspaceDir() || undefined,
-        },
-        ...list,
-      ]);
-      store.draft.set("");
-    });
-    props.onNotice(L("task.scheduled", { when: formatSchedule(timing, store.locale()) }));
+    const now = Date.now();
+    const task = addTask(
+      store,
+      {
+        ...timing,
+        title: prompt.length > 40 ? `${prompt.slice(0, 40)}…` : prompt,
+        prompt,
+        workspaceDir: store.workspaceDir() || undefined,
+      },
+      now,
+    );
+    store.draft.set("");
+    props.onNotice(
+      L("task.scheduled", {
+        when: formatSchedule(timing, store.locale()),
+        first: formatMoment(nextRunAt(task, now), now, store.locale()),
+      }),
+    );
   };
 
   const openItemMenu = (s: Session, at?: { x: number; y: number }) => {
@@ -277,6 +310,16 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               </View>
             </If>
           </View>
+          <If when={!isBlank() && !isScheduledPage()}>
+            <TaskTitle
+              locale={store.locale}
+              title={heading}
+              meta={meta}
+              renaming={() => renamingId() === session().id}
+              onStartRename={() => renamingId.set(session().id)}
+              onRename={rename}
+            />
+          </If>
           <View class="flex-row items-center gap-1">
             <If when={!store.sidebarOpen() && otaState() === "ready" && Boolean(otaReadyInfo())}>
               <View
@@ -357,9 +400,6 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                     else={
                       <View class="flex-1 px-8 pt-2">
                         <View class="w-full max-w-2xl mx-auto flex-col gap-3">
-                          <Text class="text-2xl leading-8 font-semibold text-foreground">
-                            {session().title}
-                          </Text>
                           <If when={Boolean(session().loadError)}>
                             <Text class="text-sm text-muted-foreground">{L("task.noLoad")}</Text>
                           </If>
@@ -376,41 +416,47 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           state={state}
                           queuedTexts={() => queuedTextsOf(session().id)}
                           overlay={store.streamingOverlay}
-                          busy={store.isGenerating}
+                          busy={store.isOpenRunning}
                           pendingApproval={() =>
-                            waitingId() === session().id ? store.pendingApproval() : null
+                            ofThis(store.pendingApproval())
                           }
                           pendingQuestion={() =>
-                            waitingId() === session().id ? store.pendingAskUser() : null
+                            ofThis(store.pendingAskUser())
                           }
                           // With a draft in the box, the same keys are about the draft
                           covered={() => isCovered() || Boolean(store.draft().trim())}
                           speakingMsgId={props.speakingMsgId}
                           processView={store.processView}
-                          renaming={() => renamingId() === session().id}
                           jumpTo={() => store.jumpTargetIn(session().id)}
                           onJumped={() => store.jumpToMessage.set(null)}
-                          onRename={(title) => {
-                            if (renamingId() !== session().id) return;
-                            renamingId.set(null);
-                            const next = title?.trim();
-                            if (next) props.onUpdateSession(session().id, (s) => ({ ...s, title: next }));
-                          }}
                           actions={props.turnActions}
                         />
                       )}
                     </Each>
                   </If>
-                  <View class="px-8 pb-5 pt-2">{props.renderComposer("up", composerOptions)}</View>
+                  <View class="px-8 pb-5 pt-2">
+                    <WorkCopyBar
+                      locale={store.locale}
+                      copy={() => session().workCopy ?? null}
+                      busy={() => state() !== "done"}
+                      onMerge={() => props.onMergeCopy(session().id)}
+                      onResolve={() => props.onResolveConflicts(session())}
+                      onDiscard={() => props.onDiscardCopy(session().id)}
+                    />
+                    {props.renderComposer("up", composerOptions)}
+                  </View>
                 </View>
               }
             >
               <View class="flex-1 px-8 flex-col">
-                <View class="h-1/4 max-h-52" />
+                <View class="h-1/6 max-h-36" />
                 <View class="w-full max-w-2xl mx-auto flex-col gap-4">
-                  <Text class="px-1 text-2xl leading-8 font-semibold text-foreground">
-                    {L("task.newTitle")}
-                  </Text>
+                  <Enter class="px-1 pb-1 flex-col gap-1">
+                    <Text class="text-3xl leading-10 font-semibold tracking-tight text-foreground">{L(greeting)}</Text>
+                    <Text class="text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {homeLine()}
+                    </Text>
+                  </Enter>
                   {props.renderComposer("down", composerOptions)}
                   <If when={schedule() !== null}>
                     <View class="px-1 flex-row items-center gap-3">
@@ -432,8 +478,14 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                       <Text class="flex-1 text-xs text-muted-foreground">{L("task.scheduleHint")}</Text>
                     </View>
                   </If>
-                  <If when={!isModelReady()}>
+                  <If when={!isModelReady() && !store.isLaunching()}>
                     <View class="px-1 flex-row items-center gap-1.5">
+                      <If when={!props.lookingForModel?.()} else={
+                        <>
+                          <LiveDot small />
+                          <Text class="text-sm text-muted-foreground">{L("home.looking")}</Text>
+                        </>
+                      }>
                       <Text class="text-sm text-muted-foreground">{L("task.needsModel")}</Text>
                       <View
                         role="button"
@@ -446,26 +498,23 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           )}
                         </Text>
                       </View>
+                      </If>
                     </View>
                   </If>
                   <If when={showsExamples()}>
-                    <View class="flex-col">
-                      <Each of={store.t().starterChips} key={(c) => c.label}>
-                        {(chip) => (
-                          <View
-                            role="button"
-                            class="h-9 px-2 -mx-1 rounded-lg flex-row items-center gap-2.5 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
-                            onPress={() => {
-                              store.draft.set(chip().prompt);
-                              props.onFocusComposer?.();
-                            }}
-                          >
-                            <Icon name={chip().icon} size={14} tone="muted" />
-                            <Text class="text-sm text-muted-foreground">{chip().label}</Text>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
+                    <HomeIntro
+                      locale={store.locale}
+                      sessions={store.sessions}
+                      activity={activity}
+                      titleOf={titleOf}
+                      project={() => lastPart(store.workspaceDir())}
+                      starters={() => store.t().starterChips}
+                      onSelect={props.onSelect}
+                      onSuggest={(prompt) => {
+                        store.draft.set(prompt);
+                        props.onFocusComposer?.();
+                      }}
+                    />
                   </If>
                 </View>
               </View>

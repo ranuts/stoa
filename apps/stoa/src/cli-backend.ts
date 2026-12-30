@@ -3,7 +3,7 @@ import os from "os";
 import process, { spawn } from "process";
 import { computed, signal, untracked } from "nsh";
 import type { AcpContentBlock, AcpModeInfo, AcpNormalizedToolEvent } from "@stoa/core/protocol";
-import { CliFolderError, CliModeError, getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
+import { CliFolderError, CliModeError, claimAcpClient, getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
 import { friendlyModelName } from "./inference/model-names";
@@ -704,6 +704,10 @@ export function parseCodexStreamLine(line: string): ParsedCliDelta | null {
             result: item.aggregated_output ? item.aggregated_output.slice(0, 2000) : undefined,
             filePath,
             isEdit: item.type === "file_change",
+            // Codex names the files without what changed in them
+            ...(item.type === "file_change" && item.changes?.length
+              ? { edits: item.changes.flatMap((c) => (c.path ? [{ path: c.path, before: "", after: "" }] : [])) }
+              : {}),
           },
         ],
       };
@@ -1594,9 +1598,9 @@ export async function streamCliBackend(
     let acpHadSideEffect = false;
     let acpTempImageDir: string | null = null;
     let acpTempImagePaths: string[] = [];
-    let acpClient: Awaited<ReturnType<typeof getOrCreateAcpClient>> | null = null;
+    let acpClient: Awaited<ReturnType<typeof claimAcpClient>> | null = null;
     try {
-      acpClient = await getOrCreateAcpClient(launch);
+      acpClient = await claimAcpClient(launch, params.resumeSessionId);
       return await acpClient.runPromptTurn({
         launch,
         buildPromptBlocks: async (resumed, caps) => {

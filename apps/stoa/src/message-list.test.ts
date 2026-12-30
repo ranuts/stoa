@@ -61,3 +61,45 @@ test("on a phone a page in a code block can be previewed", async () => {
   await app.press(`label:${en.a11y.openInArtifacts}`);
   expect(app.texts()).toContain("log preview:html.html");
 });
+
+test("on a phone a failed reply says why once and offers to try again", async () => {
+  const app = await openPhone();
+  await app.press("fail");
+  expect(app.texts().filter((text) => text.includes("No answer"))).toEqual(["No answer"]);
+  await app.press(en.task.retry);
+  await app.press(en.palette.actionModels);
+  expect(app.texts()).toContain("log regenerate:a1,models");
+});
+
+test("a reply that failed midway keeps its text, and only what the models page fixes leads there", async () => {
+  const app = await openPhone();
+  await app.press("fail midway");
+  expect(app.texts()).toContain("Half");
+  expect(app.texts()).toContain("No answer");
+  expect(app.texts()).toContain(en.task.retry);
+  expect(app.texts()).not.toContain(en.palette.actionModels);
+});
+
+test("a failed reply of another device shows no button that does nothing here", async () => {
+  const app = await openPhone();
+  await app.press("read only");
+  await app.press("fail");
+  expect(app.texts()).toContain("No answer");
+  expect(app.texts()).not.toContain(en.task.retry);
+  expect(app.texts()).not.toContain(en.palette.actionModels);
+});
+
+test("on a phone the answer before a redo that was stopped at once can be brought back", async () => {
+  const app = await openPhone();
+  await app.press("redo stopped");
+  await app.press(`label:${en.a11y.previousVersion}`);
+  expect(app.texts()).toContain("log version:a1:0");
+});
+
+test("on a phone a reply that was cut short says so and can go on", async () => {
+  const app = await openPhone();
+  await app.press("cut short");
+  expect(app.texts()).toContain(en.process.truncatedHint);
+  await app.press(en.process.continueReply);
+  expect(app.texts()).toContain("log continue");
+});

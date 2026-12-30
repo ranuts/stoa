@@ -94,5 +94,5 @@ test("notices stay as long as it takes to read them", () => {
 test("one of something is not counted in the plural", () => {
   expect(tr("en", "tools.completedSteps", { count: 1 })).toBe("Completed 1 step");
   expect(tr("en", "tools.completedSteps", { count: 2 })).toBe("Completed 2 steps");
-  expect(tr("zh", "process.stepsSuffix", { count: 1 })).toBe("1 项操作");
+  expect(tr("zh", "process.stepsSuffix", { count: 1 })).toBe("共 1 步");
 });

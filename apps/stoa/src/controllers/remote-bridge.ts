@@ -67,12 +67,12 @@ export function leaveComputer(store: AppStore): void {
   store.remoteModelName.set("");
   store.remoteWorkspaceDir.set("");
   store.remoteRttMs.set(null);
-  store.isGenerating.set(false);
-  store.generatingSessionId.set(null);
+  store.runningIds.set([]);
   store.queued.set([]);
-  store.streamingOverlay.set(null);
-  store.pendingApproval.set(null);
-  store.pendingAskUser.set(null);
+  store.overlays.set({});
+  store.approvals.set([]);
+  store.questions.set([]);
+  store.remoteWaitingIds.set([]);
   // Privacy: the mirrored history leaves this device with its computer
   restoreLocalSessions(store);
 }

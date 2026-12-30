@@ -31,6 +31,7 @@ export interface OpenWork {
 }
 
 type WireSession = NonNullable<RemoteDesktopSnapshot["sessions"]>[number];
+/** `truncated`: the reply reached its length limit. A phone or computer from before it was sent ignores it or leaves it out. */
 type WireMessage = WireSession["messages"][number];
 
 const clip = (text: string, max = MAX_PART_CHARS) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -68,6 +69,12 @@ function clipArgs(call: ToolCallRecord, max: number): string {
 /** Puts a thread first among the ones sent in full. */
 export function withOpenThread(ids: string[], id: string): string[] {
   return ids[0] === id ? ids : [id, ...ids.filter((x) => x !== id)].slice(0, MAX_OPEN_THREADS);
+}
+
+/** Running threads are kept as well, behind the one a phone looks at. */
+export function withRunningThreads(ids: string[], running: readonly string[]): string[] {
+  const missing = running.filter((id) => !ids.includes(id));
+  return missing.length === 0 ? ids : [...ids.slice(0, MAX_OPEN_THREADS - missing.length), ...missing];
 }
 
 export function withOpenWork(open: OpenWork[], work: OpenWork): OpenWork[] {
@@ -115,19 +122,24 @@ function toWire(m: ChatMessage): WireMessage {
     ...(images ? { images } : {}),
     reasoning: m.reasoning ? clip(m.reasoning) : m.reasoning,
     modelName: m.modelName,
-    metrics: m.metrics ? { predTps: m.metrics.predTps, wallMs: m.metrics.wallMs } : undefined,
+    metrics: m.metrics
+      ? { predTps: m.metrics.predTps, wallMs: m.metrics.wallMs, turnMs: m.metrics.turnMs }
+      : undefined,
+    startedAt: m.startedAt,
     sources: m.sources?.slice(0, 6),
     toolCalls: m.toolCalls?.map((tc) => ({
       id: tc.id,
       name: tc.name,
       args: clipArgs(tc, MAX_PART_CHARS),
       result: tc.result?.slice(0, MAX_RESULT_CHARS),
+      status: tc.status,
     })),
     deliverables: m.deliverables,
     artifacts: m.artifacts?.map(({ id, title, lang, version }) => ({ id, title, lang, version })),
     supplements: m.supplements?.map((s) => ({ id: s.id, text: clip(s.text) })),
     error: m.error,
     interrupted: m.interrupted,
+    truncated: m.truncated,
   };
 }
 
@@ -152,6 +164,7 @@ function toShortWire(m: ChatMessage): WireMessage {
       name: tc.name,
       args: clipArgs(tc, 200),
       result: tc.result?.slice(0, 100),
+      status: tc.status,
     })),
     deliverables: m.deliverables?.slice(-MAX_SHORT_TOOLS),
     artifacts: m.artifacts
@@ -182,9 +195,9 @@ function sentMessage(m: ChatMessage): Sized<WireMessage> {
 
 /** The text alone, for a message that does not fit in any other way. */
 function onlyText(m: ChatMessage, room: number): Sized<WireMessage> {
-  const { id, role, interrupted } = m;
+  const { id, role, interrupted, truncated } = m;
   const content = clipToBytes(m.content, Math.max(0, room - 500));
-  return sized({ id, role, content, interrupted, shortened: true });
+  return sized({ id, role, content, interrupted, truncated, shortened: true });
 }
 
 interface FilledThread {
@@ -335,3 +348,9 @@ export function createSessionsGate(intervalMs: number) {
     return 0;
   };
 }
+
+/** Below this, the clocks count as equal: the rest is the way of the message. */
+const CLOCK_GAP_MIN_MS = 2_000;
+
+/** How far this device's clock is ahead of the computer's, from the time between sending and receiving. */
+export const clockGapOf = (ms: number) => (Math.abs(ms) < CLOCK_GAP_MIN_MS ? 0 : ms);

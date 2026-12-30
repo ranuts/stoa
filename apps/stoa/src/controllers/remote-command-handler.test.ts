@@ -18,16 +18,14 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   const startedCloud: Array<{ provider: string; model: string }> = [];
   const steered: string[] = [];
   const removedQueued: string[] = [];
-  let aborted = 0;
+  const aborted: string[] = [];
 
   const ctx = {
     store,
     keepDeletedSession: (id: string) => kept.push(id),
     sendPrompt: (text: string, sid?: string, images?: ImageAttachment[]) =>
       prompts.push({ text, sid, images }),
-    abortActiveTurn: () => {
-      aborted++;
-    },
+    abortTurn: (id: string) => void aborted.push(id),
     steerQueued: (sid: string) => steered.push(sid),
     removeQueued: (id: string) => removedQueued.push(id),
     ensureMessagesLoaded: async (sid: string) => {
@@ -68,8 +66,9 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
 
   // 2. Approval only resolves matching approvalId
   let resolvedApproval: ApprovalOutcome | null = null;
-  store.pendingApproval.set({
+  store.approvals.set([{
     id: "apr-1",
+    sessionId: "remote-s1",
     req: {
       toolName: "run_shell",
       summary: "Run command",
@@ -79,7 +78,7 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
     resolve: (out) => {
       resolvedApproval = out;
     },
-  });
+  }]);
   dispatchRemoteCommand({ type: "approval", approvalId: "wrong-id", decision: "allow-once" }, ctx);
   expect(resolvedApproval).toBeNull();
   dispatchRemoteCommand(
@@ -88,12 +87,11 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   );
   expect(resolvedApproval).toEqual({ decision: "deny", feedback: "not now" });
 
-  // 3. Abort respects generatingSessionId; steer & remove queued forward cleanly
-  store.generatingSessionId.set("remote-s1");
+  // 3. Abort names its thread; one from an older phone without a name means the running one
+  store.runningIds.set(["remote-s1", "other-session"]);
   dispatchRemoteCommand({ type: "abort", sessionId: "other-session" }, ctx);
-  expect(aborted).toBe(0);
-  dispatchRemoteCommand({ type: "abort", sessionId: "remote-s1" }, ctx);
-  expect(aborted).toBe(1);
+  dispatchRemoteCommand({ type: "abort", sessionId: "" }, ctx);
+  expect(aborted).toEqual(["other-session", "remote-s1"]);
   dispatchRemoteCommand({ type: "steer_queued", sessionId: "remote-s1" }, ctx);
   dispatchRemoteCommand({ type: "remove_queued", id: "q-42" }, ctx);
   expect(steered).toEqual(["remote-s1"]);
@@ -137,7 +135,7 @@ function desktop() {
     store,
     keepDeletedSession: () => undefined,
     sendPrompt: (text: string) => void prompts.push(text),
-    abortActiveTurn: () => undefined,
+    abortTurn: () => undefined,
     ensureMessagesLoaded: async () => true,
     setPermissionMode: () => undefined,
     startLocalModel: (spec: { id: string }) => void started.push(spec.id),

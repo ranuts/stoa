@@ -75,14 +75,13 @@ export function extractReasoningSummary(raw: string, running: boolean): string {
   return latest;
 }
 
-export function formatDurationCompact(ms: number): string {
-  const safeMs = Math.max(0, ms);
-  if (safeMs < 60_000) {
-    return `${(safeMs / 1000).toFixed(1)}s`;
+export function formatDurationCompact(ms: number, locale: Locale = "en"): string {
+  const seconds = Math.max(0, ms) / 1000;
+  const whole = Math.round(seconds);
+  if (whole < 60) {
+    return tr(locale, "process.durationSec", { sec: seconds < 10 ? seconds.toFixed(1) : whole });
   }
-  const mins = Math.floor(safeMs / 60_000);
-  const secs = Math.round((safeMs % 60_000) / 1000);
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  return tr(locale, "process.durationMin", { min: Math.floor(whole / 60), sec: whole % 60 });
 }
 
 /** Whether a reply's steps are open: what the user chose for this reply, else the setting. */
@@ -175,7 +174,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
     if (props.interrupted()) {
       parts.push(tr(loc, "process.stopped"));
     } else if (m && m.wallMs > 0) {
-      const dur = formatDurationCompact(m.wallMs);
+      const dur = formatDurationCompact(m.turnMs ?? m.wallMs, loc);
       parts.push(
         hasReasoning()
           ? tr(loc, "process.thoughtFor", { duration: dur })

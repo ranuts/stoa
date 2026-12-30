@@ -240,9 +240,26 @@ async function testRelay(): Promise<void> {
     assert(events().join() === "approval", `Unexpected notifications: ${events()}`);
     const desk = Buffer.from("stoa-e2e-desktop-secret-777777").toString("base64url");
     assert(protocols.includes(`desk.${desk}`), "The desktop did not prove itself to the relay");
+    // Encrypting takes the state longer than the notification
+    const states = () => received.filter((m) => m.kind === "state").length;
+    await until(() => states() > 0, "No state after the connection");
+    const before = states();
     socket?.close(1012);
-    await until(() => received.filter((m) => m.kind === "state").length > 1, "No reconnection");
+    await until(() => states() > before, "No reconnection");
     assert(events().length === 1, "The same approval was announced twice");
+
+    // Several conversations: which of their requests is sent depends on the one the phone looks at
+    const tell = async (snapshot: object, count: number, what: string) => {
+      gateway.send({ type: "state", snapshot: { sessions: [], ...snapshot } });
+      await Bun.sleep(300);
+      assert(events().length === count, `${what}: ${events()}`);
+    };
+    const running = { isGenerating: true, generatingSessionId: "a", runningIds: ["a", "b"] };
+    await tell({ ...running, pendingApproval: { id: "approval-10" } }, 2, "Another request is not announced");
+    await tell({ ...running, pendingApproval: { id: "approval-9" } }, 2, "A known request is announced again");
+    await tell({ ...running, generatingSessionId: "b" }, 2, "Looking at another conversation is taken for a reply");
+    await tell({ ...running, runningIds: ["b"], generatingSessionId: "b" }, 3, "A finished reply is not announced");
+    assert(events().at(-1) === "reply", `Unexpected notifications: ${events()}`);
 
     // A command the relay kept from before a restart
     const runOf = async () => {

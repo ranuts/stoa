@@ -12,13 +12,13 @@ import {
   clearComments,
   commentsMessage,
   fileComments,
-  pathInWorkspace,
   reviewLines,
   reviewOf,
   sessionWrites,
   setFileOpen,
   writesKey,
 } from "./review";
+import { pathInWorkspace } from "./path";
 
 export interface WorkspaceChangesTabProps {
   locale: () => Locale;

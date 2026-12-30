@@ -34,6 +34,9 @@ function App() {
     <View class="flex-1 bg-background">
       <TaskWorkbench
         store={store}
+        onMergeCopy={(id) => used.set(`merge ${id}`)}
+        onDiscardCopy={(id) => used.set(`discard ${id}`)}
+        onResolveConflicts={(s) => used.set(`resolve ${s.id}`)}
         turnActions={{
           onRegenerate: nothing,
           onEditAndBranch: nothing,
@@ -82,6 +85,9 @@ function App() {
           toggled={toggled}
           onToggle={(open) => toggled.set(open)}
         />
+        <Text onPress={() => store.draft.set("every day at 9am summarize this file")}>type schedule</Text>
+        <Text onPress={() => store.attachedDocs.set([{ id: "d", name: "a.txt", text: "a", chars: 1 }])}>attach file</Text>
+        <Text onPress={() => store.isLaunching.update((on) => !on)}>toggle launching</Text>
         <View role="button" onPress={() => view.set("closed")}>
           <Text>fold steps</Text>
         </View>

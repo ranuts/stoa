@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { formatSchedule, isTaskDue, parseSchedule } from "./schedule";
+import { formatMoment, formatSchedule, isTaskDue, newTask, nextRunAt, parseClock, parseSchedule } from "./schedule";
 import type { ScheduledTask } from "./types";
 
 const at = (y: number, mo: number, d: number, h: number, mi = 0) =>
@@ -100,5 +100,31 @@ describe("Schedules written in plain words", () => {
     expect(formatSchedule({ intervalMins: 10080, dailyAtMin: 900, weekday: 5 }, "zh")).toBe("每周五 15:00");
     expect(formatSchedule({ intervalMins: 10080 }, "zh")).toBe("每周");
     expect(formatSchedule({ intervalMins: 4320 }, "en")).toBe("Every 3 days");
+  });
+
+  test("says when a new task runs first, which is never at once", () => {
+    const now = at(2026, 12, 30, 10);
+    const first = (timing: Partial<ScheduledTask>) => {
+      const made = newTask({ title: "t", prompt: "p", intervalMins: 1440, ...timing }, "t", now);
+      expect(isTaskDue(made, now + 60_000)).toBe(false);
+      return formatMoment(nextRunAt(made, now), now, "zh");
+    };
+    expect(first({ dailyAtMin: 1080 })).toBe("今天 18:00");
+    expect(first({ dailyAtMin: 540 })).toBe("明天 9:00");
+    expect(first({ dailyAtMin: 540, weekday: 1, intervalMins: 10080 })).toBe("周一 9:00");
+    expect(first({ dailyAtMin: 540, weekday: 3, intervalMins: 10080 })).toBe("01-06 9:00");
+    expect(first({ intervalMins: 240 })).toBe("今天 14:00");
+  });
+
+  test("tasks saved without any time go on as before", () => {
+    const old = task({ lastRunAt: at(2026, 12, 29, 18) });
+    expect(isTaskDue(old, at(2026, 12, 30, 17))).toBe(false);
+    expect(isTaskDue(old, at(2026, 12, 30, 18))).toBe(true);
+    expect(isTaskDue(task({}), at(2026, 12, 30, 18))).toBe(true);
+  });
+
+  test("reads a time of day as people write it", () => {
+    expect(["9", "9:05", "21：30", " 0:00 "].map(parseClock)).toEqual([540, 545, 1290, 0]);
+    expect(["", "24:00", "9:60", "9:5", "soon"].map(parseClock)).toEqual([null, null, null, null, null]);
   });
 });

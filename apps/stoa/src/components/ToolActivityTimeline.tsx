@@ -7,11 +7,61 @@ import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";
 import { Icon, type IconName } from "./Icon";
 
-/** The icon, verb and object a tool call is shown with. */
+interface StepName {
+  icon: IconName;
+  verbKey: I18nKey;
+  /** The argument that says most about the step, where it is not one of the usual ones. */
+  argKey?: string;
+}
+
+const STEP_NAMES: Array<[names: string, shown: StepName]> = [
+  ["read readfile viewfile view", { icon: "book-open", verbKey: "tools.readFile" }],
+  ["write writefile writetofile createfile", { icon: "pen-line", verbKey: "tools.writeFile" }],
+  [
+    "edit multiedit editfile notebookedit replace replacefilecontent multireplacefilecontent applypatch",
+    { icon: "pen-line", verbKey: "tools.editFile" },
+  ],
+  ["delete deletefile", { icon: "pen-line", verbKey: "tools.deleteFile" }],
+  ["move movefile", { icon: "pen-line", verbKey: "tools.moveFile" }],
+  ["ls listdir listdirectory listfiles", { icon: "book-open", verbKey: "tools.listDir" }],
+  ["glob findfiles findbyname", { icon: "search", verbKey: "tools.findFiles", argKey: "pattern" }],
+  [
+    "grep grepsearch search searchfiles searchfilecontent codebasesearch",
+    { icon: "search", verbKey: "tools.searchFiles", argKey: "pattern" },
+  ],
+  [
+    "bash shell execute execcommand runcommand runshellcommand commandexecution",
+    { icon: "terminal", verbKey: "tools.runShell" },
+  ],
+  ["bashoutput taskoutput commandstatus", { icon: "terminal", verbKey: "tools.commandOutput" }],
+  ["killshell killbash taskstop", { icon: "terminal", verbKey: "tools.stopCommand" }],
+  ["websearch googlewebsearch searchweb", { icon: "search", verbKey: "tools.webSearch" }],
+  ["webfetch fetch readurlcontent", { icon: "book-open", verbKey: "tools.fetchUrl" }],
+  ["todowrite taskcreate taskupdate", { icon: "sliders", verbKey: "tools.updatePlan" }],
+  ["exitplanmode", { icon: "sliders", verbKey: "tools.showPlan" }],
+  ["task agent", { icon: "git-branch", verbKey: "tools.subtask", argKey: "description" }],
+  ["skill activateskill", { icon: "sparkles", verbKey: "tools.useSkill" }],
+  ["toolsearch", { icon: "plug", verbKey: "tools.findTools" }],
+  ["askuser askuserquestion", { icon: "sparkles", verbKey: "tools.askUser", argKey: "question" }],
+  ["publishartifact", { icon: "sparkles", verbKey: "tools.publishArtifact", argKey: "title" }],
+  ["think", { icon: "sparkles", verbKey: "tools.think" }],
+  ["tool other", { icon: "terminal", verbKey: "tools.anyTool" }],
+];
+
+/**
+ * What the built-in tools of the subscription programs (Claude Code, Codex, Gemini, Antigravity) are
+ * called here, by their name without case and separators. They only share a name with a step of
+ * Stoa's own, not its permissions, so they have no descriptor in the registry.
+ */
+const STEP_NAME_OF = new Map(
+  STEP_NAMES.flatMap(([names, shown]) => names.split(" ").map((name) => [name, shown] as const)),
+);
+
+/** The icon, verb and object a tool call is shown with; the key is null for a name of the program's own. */
 export function describeToolCall(
   tc: ToolCallRecord,
   locale: Locale,
-): { icon: IconName; verb: string; summary: string } {
+): { icon: IconName; verb: string; summary: string; verbKey: I18nKey | null } {
   const L = (k: I18nKey) => tr(locale, k);
   let parsed: Record<string, unknown> = {};
   try {
@@ -34,13 +84,14 @@ export function describeToolCall(
       : desc.stripProtocol
         ? rawVal.replace(/^https?:\/\//i, "")
         : rawVal;
-    return { icon: desc.icon, verb: L(desc.verbKey), summary };
+    return { icon: desc.icon, verb: L(desc.verbKey), summary, verbKey: desc.verbKey };
   }
   const external = isExternalTool(tc.name);
+  const known = external ? undefined : STEP_NAME_OF.get(tc.name.replace(/[ _-]/g, "").toLowerCase());
   const cleanName = isCommandTitle(tc.name)
     ? tc.name
     : (external ? toolDisplayName(tc.name) : tc.name).replace(/_/g, " ");
-  const preferredKeys = ["file_path", "path", "command", "CommandLine", "query", "url", "summary"];
+  const preferredKeys = [...(known?.argKey ? [known.argKey] : []), "file_path", "path", "command", "CommandLine", "query", "url", "summary"];
   let summary = "";
   for (const k of preferredKeys) {
     const val = str(k);
@@ -54,9 +105,10 @@ export function describeToolCall(
     summary = typeof firstVal === "string" ? firstVal.trim() : "";
   }
   return {
-    icon: external ? "plug" : "terminal",
-    verb: cleanName,
+    icon: known?.icon ?? (external ? "plug" : "terminal"),
+    verb: known ? L(known.verbKey) : cleanName,
     summary,
+    verbKey: known?.verbKey ?? null,
   };
 }
 

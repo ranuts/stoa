@@ -36,10 +36,12 @@ import { MODELS, type ModelSpec } from "../inference/models";
 import { isDesktopPlatform, isMobilePlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../inference/presets";
 import { setProviderFailoverOrder } from "../inference/provider-pool";
+import { CLOUD_CONTEXT_TOKENS } from "../harness/context-window";
 import { sessionContextTokens, type AttachedDocument } from "../harness/rag";
 import type { ComposerInput, PersistedState } from "../storage";
 import type { TaskRecord } from "../schedule";
 import { pushAppNotification } from "../notifications";
+import { folderInCopy } from "@stoa/core/work-copy";
 import { applyThemePreference, type ThemePreference } from "../theme";
 import type { SearchApiProvider } from "../web";
 import type {
@@ -74,7 +76,7 @@ export function openOrCreateEmptyThread(store: AppStore): Session {
         s.messagesLoaded !== false &&
         s.messages.length === 0 &&
         !store.queued().some((q) => q.sessionId === s.id) &&
-        s.id !== store.startingSessionId(),
+        !store.startingIds().includes(s.id),
     );
   if (existingEmpty) {
     batch(() => {
@@ -85,7 +87,7 @@ export function openOrCreateEmptyThread(store: AppStore): Session {
   }
   const s = makeSession();
   batch(() => {
-    if (store.localThreadsStash()) store.phoneThreadId.set(s.id);
+    if (store.localThreadsStash()) store.phoneThreadIds.update((ids) => [...ids, s.id]);
     store.sessions.set([s, ...store.sessions()]);
     store.activeSessionId.set(s.id);
     store.mainView.set("chat");
@@ -105,6 +107,16 @@ export interface QueuedItem {
   /** The running reply reads it between two steps; everything else waits for the reply to end. */
   supplement: boolean;
 }
+
+export type Overlays = Readonly<Record<string, StreamingOverlay>>;
+
+export interface OwnWork {
+  runningIds: readonly string[];
+  /** The text being written, by thread. */
+  overlays: Overlays;
+  queued: QueuedItem[];
+}
+const NO_WORK: OwnWork = { runningIds: [], overlays: {}, queued: [] };
 
 export interface ThreadValue<T> {
   /** The value of the open thread. */
@@ -236,13 +248,17 @@ export function createAppStore(mobile: boolean) {
   });
   /** This device's own threads, set aside while `sessions` mirrors a paired desktop. */
   const localThreadsStash = signal<{ sessions: Session[]; activeSessionId: string } | null>(null);
-  /** A thread started on this phone that the paired desktop does not list yet. */
-  const phoneThreadId = signal<string | null>(null);
+  /** What this device answers itself. While a desktop is mirrored, the signals on screen show the desktop's work. */
+  const ownWork = signal<OwnWork>(NO_WORK);
+  /** Threads started on this phone that the paired desktop does not list yet. */
+  const phoneThreadIds = signal<string[]>([]);
   const remoteConnected = signal<boolean>(false);
   const remoteLastError = signal<string>("");
   const remoteRetryNonce = signal<number>(0);
   const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
   const remoteAutoRoute = signal<boolean>(true);
+  /** How many milliseconds this phone's clock is ahead of the computer's. */
+  const remoteClockGap = signal<number>(0);
   const remoteModelName = signal<string>("");
   const remoteWorkspaceDir = signal<string>("");
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
@@ -297,14 +313,21 @@ export function createAppStore(mobile: boolean) {
   const draft = perThread(activeSessionId, "");
   const pendingImages = perThread<ImageAttachment[]>(activeSessionId, []);
   const attachedDocs = perThread<AttachedDocument[]>(activeSessionId, []);
-  const isGenerating = signal<boolean>(false);
-  const generatingSessionId = signal<string | null>(null);
-  const streamingOverlay = signal<StreamingOverlay | null>(null);
+  /** The threads that are being answered, the one that began first in front. */
+  const runningIds = signal<readonly string[]>([]);
+  const overlays = signal<Overlays>({});
+  const isGenerating = computed(() => runningIds().length > 0);
+  const isOpenRunning = computed(() => runningIds().includes(activeSessionId()));
+  const streamingOverlay = computed(() => overlays()[activeSessionId()] ?? null);
   const progressStep = signal<number>(0);
   const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
   const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
   const quickAskOpen = signal<boolean>(false);
   const hydrated = signal<boolean>(false);
+  /** Nothing was saved before this start, and by now it is known what this computer has. */
+  const isFirstUse = signal<boolean>(false);
+  /** The saved threads, settings or keys are still being read. What is sent meanwhile waits for them. */
+  const isLaunching = signal<boolean>(false);
   const isFileDragOver = signal<boolean>(false);
   /** What was sent while a reply was being written, in the order it will be dealt with. */
   const queued = signal<QueuedItem[]>([]);
@@ -312,35 +335,55 @@ export function createAppStore(mobile: boolean) {
   const remoteThreadIds = signal<string[]>([]);
   /** On the computer: replies whose changes and pages phones opened. */
   const remoteOpenWorks = signal<OpenWork[]>([]);
-  /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
-  const startingSessionId = signal<string | null>(null);
+  /** Threads whose request was accepted but has no message yet, e.g. while their model starts. */
+  const startingIds = signal<readonly string[]>([]);
   /** On a phone: what is missing of the computer's threads, by thread. */
   const remoteCuts = signal<Record<string, RemoteCut>>({});
   /** A phone command failed, so what the phone shows may not be what the desktop has. */
   const remoteStateStale = signal(false);
-  const pendingApproval = signal<PendingApprovalState | null>(null);
-  const pendingAskUser = signal<PendingAskUserState | null>(null);
-  const pendingWebSetup = signal<PendingWebSetupState | null>(null);
+  /** What waits for the user, the oldest first. A thread can have several of each. */
+  const approvals = signal<readonly PendingApprovalState[]>([]);
+  const questions = signal<readonly PendingAskUserState[]>([]);
+  const webSetups = signal<readonly PendingWebSetupState[]>([]);
+  /** On a phone: threads of the computer that wait for the user. Only one request at a time is sent. */
+  const remoteWaitingIds = signal<readonly string[]>([]);
+  /** The thread whose request is shown: the open one, or whichever has waited longest. */
+  const askingId = computed(() => {
+    const ids = [...approvals(), ...questions()].map((ask) => ask.sessionId);
+    return ids.includes(activeSessionId()) ? activeSessionId() : (ids[0] ?? null);
+  });
+  const pendingApproval = computed(() => approvals().find((a) => a.sessionId === askingId()) ?? null);
+  const pendingAskUser = computed(() => questions().find((q) => q.sessionId === askingId()) ?? null);
+  const pendingWebSetup = computed(() => webSetups()[0] ?? null);
   /** True when a fullscreen drawer/sheet/modal is covering the conversation page. */
   const overlayActive = signal<boolean>(false);
   /** The page shows approvals and questions itself, so no dialog may cover it or answer them. */
   const asksInPage = computed(
     () =>
       !overlayActive() &&
-      ((isDesktopPlatform() && generatingSessionId() !== null && !drawerOpen()) ||
+      ((isDesktopPlatform() && isGenerating() && !drawerOpen()) ||
         (isMobilePlatform() && remoteDesktop() !== null)),
   );
 
   const taskActivity = computed<TaskActivity>(() => ({
-    generatingSessionId: generatingSessionId(),
-    needsUser: Boolean(pendingApproval() ?? pendingAskUser() ?? pendingWebSetup()),
-    queuedSessionIds: [...queued().map((q) => q.sessionId), startingSessionId() ?? ""],
+    runningIds: runningIds(),
+    needsUserIds: [
+      ...[...approvals(), ...questions(), ...webSetups()].map((ask) => ask.sessionId),
+      ...remoteWaitingIds(),
+    ],
+    queuedIds: [...queued().map((q) => q.sessionId), ...startingIds()],
   }));
   const shortcutsOpen = signal(false);
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
+
+  /** Where the open thread works: its folder, or the copy it has of it. */
+  const openFolder = computed(() => {
+    const copy = activeSession()?.workCopy;
+    return copy && copy.project === workspaceDir() ? folderInCopy(copy) : workspaceDir();
+  });
 
   const isEmptyThread = computed(
     () => activeSession().messagesLoaded !== false && activeSession().messages.length === 0,
@@ -374,22 +417,30 @@ export function createAppStore(mobile: boolean) {
     return session.messages.length === 0 ? 0 : Math.max(1, sessionContextTokens(session));
   });
 
-  const contextOccupancyLabel = computed(() => {
-    const estTokens = estimatedContextTokens();
-    if (estTokens === 0) return "";
-    const maxK = contextMode() === "64k-q4" ? "64K" : contextMode() === "16k" ? "16K" : "32K";
-    const tokStr = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : `${estTokens}`;
-    return `${tokStr} / ${maxK}`;
-  });
-
   const localContextTokens = computed(() =>
     contextMode() === "64k-q4" ? 65536 : contextMode() === "16k" ? 16384 : 32768,
   );
 
-  const contextPercent = computed(() => {
+  /** The room of the model that will answer, or null where this app does not manage it. */
+  const contextWindowTokens = computed(() => {
+    // A CLI shortens its own conversation, and a paired computer that of its threads
+    if (isCliSelected() || remoteDesktop()) return null;
+    return routeTarget() === "cloud" ? CLOUD_CONTEXT_TOKENS : localContextTokens();
+  });
+
+  const contextOccupancyLabel = computed(() => {
     const estTokens = estimatedContextTokens();
-    if (estTokens === 0) return 0;
-    return Math.min(100, Math.round((estTokens / localContextTokens()) * 100));
+    const windowTokens = contextWindowTokens();
+    if (estTokens === 0 || windowTokens === null) return "";
+    const windowK = routeTarget() === "cloud" ? windowTokens / 1000 : windowTokens / 1024;
+    const tokStr = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : `${estTokens}`;
+    return `${tokStr} / ${Math.round(windowK)}K`;
+  });
+
+  const contextPercent = computed(() => {
+    const windowTokens = contextWindowTokens();
+    if (windowTokens === null) return 0;
+    return Math.min(100, Math.round((estimatedContextTokens() / windowTokens) * 100));
   });
 
   return {
@@ -473,12 +524,14 @@ export function createAppStore(mobile: boolean) {
     activeRemoteDeviceId,
     remoteDesktop,
     localThreadsStash,
-    phoneThreadId,
+    ownWork,
+    phoneThreadIds,
     remoteConnected,
     remoteLastError,
     remoteRetryNonce,
     remoteAvailableModels,
     remoteAutoRoute,
+    remoteClockGap,
     remoteModelName,
     remoteWorkspaceDir,
     remotePermissionMode,
@@ -496,6 +549,7 @@ export function createAppStore(mobile: boolean) {
     systemPrompt,
     customSystemPrompt,
     workspaceDir,
+    openFolder,
     workspaceFiles,
     customModels,
     allModels,
@@ -514,21 +568,29 @@ export function createAppStore(mobile: boolean) {
     draft,
     pendingImages,
     attachedDocs,
+    runningIds,
+    overlays,
     isGenerating,
-    generatingSessionId,
+    isOpenRunning,
     streamingOverlay,
     progressStep,
     progressDots,
     canSend,
     quickAskOpen,
     hydrated,
+    isFirstUse,
+    isLaunching,
     isFileDragOver,
     queued,
     remoteThreadIds,
     remoteOpenWorks,
     remoteCuts,
-    startingSessionId,
+    startingIds,
     remoteStateStale,
+    approvals,
+    questions,
+    webSetups,
+    remoteWaitingIds,
     pendingApproval,
     pendingAskUser,
     pendingWebSetup,
@@ -588,11 +650,12 @@ export function mirrorRemoteSessions(
       });
     }
     const shownBefore = new Map(store.sessions().map((s) => [s.id, s]));
-    const started = shownBefore.get(store.phoneThreadId() ?? "");
-    const isListed = sessions.some(
-      (s) => s.id === started?.id && (s.messages.length > 0 || s.messagesLoaded === false),
+    const listedIds = new Set(
+      sessions.filter((s) => s.messages.length > 0 || s.messagesLoaded === false).map((s) => s.id),
     );
-    if (isListed) store.phoneThreadId.set(null);
+    store.phoneThreadIds.update((ids) => ids.filter((id) => shownBefore.has(id) && !listedIds.has(id)));
+    const started = store.phoneThreadIds().flatMap((id) => shownBefore.get(id) ?? []);
+    const startedIds = new Set(started.map((s) => s.id));
     // Only the title or fewer messages came: what this phone already read stays, unless the thread moved on
     const cutsBefore = store.remoteCuts();
     const cutsNow = { ...cuts };
@@ -607,8 +670,7 @@ export function mirrorRemoteSessions(
       return { ...s, messages, messagesLoaded: true };
     });
     store.remoteCuts.set(cutsNow);
-    const shown =
-      started && !isListed ? [started, ...listed.filter((s) => s.id !== started.id)] : listed;
+    const shown = [...started, ...listed.filter((s) => !startedIds.has(s.id))];
     store.sessions.set(shown);
     if (!shown.some((s) => s.id === store.activeSessionId())) {
       const nextActive = activeId || shown[0]?.id || sessions[0]?.id;
@@ -617,18 +679,34 @@ export function mirrorRemoteSessions(
   });
 }
 
+/** Shows what this device is doing itself, instead of what a paired desktop did. */
+export function showOwnWork(store: AppStore, work: Partial<OwnWork> = untracked(store.ownWork)): void {
+  const { runningIds, overlays, queued } = work;
+  batch(() => {
+    if (runningIds) store.runningIds.set(runningIds);
+    if (overlays) store.overlays.set(overlays);
+    if (queued) store.queued.set(queued);
+  });
+}
+
 /** Drops the mirrored desktop threads and brings this device's own back. */
 export function restoreLocalSessions(store: AppStore): void {
+  showOwnWork(store);
   const own = store.localThreadsStash();
   if (!own) return;
   batch(() => {
     store.sessions.set(own.sessions);
     store.activeSessionId.set(own.activeSessionId);
     store.localThreadsStash.set(null);
-    store.phoneThreadId.set(null);
+    store.phoneThreadIds.set([]);
     store.remoteCuts.set({});
   });
 }
+
+const isThreadBusy = (store: AppStore, id: string): boolean =>
+  store.runningIds().includes(id) ||
+  store.startingIds().includes(id) ||
+  store.queued().some((q) => q.sessionId === id);
 
 const LOST_ATTACHMENTS_NOTICE_MS = 10_000;
 
@@ -654,12 +732,19 @@ export function hydrateAppStore(
     });
     const finalSessions = cleaned.length > 0 ? cleaned : [persisted.sessions[0]];
     const firstId = store.activeSessionId();
-    store.sessions.set(finalSessions);
-    const activeValid = finalSessions.some((s) => s.id === persisted.activeSessionId);
-    store.activeSessionId.set(activeValid ? persisted.activeSessionId : finalSessions[0].id);
-    // Typed or attached before the saved threads were read
-    for (const value of [store.draft, store.pendingImages, store.attachedDocs]) {
-      value.move(firstId, store.activeSessionId());
+    const savedIds = new Set(finalSessions.map((s) => s.id));
+    // Something was sent before the saved threads were read
+    const started = store
+      .sessions()
+      .filter((s) => !savedIds.has(s.id) && (s.messages.length > 0 || isThreadBusy(store, s.id)));
+    store.sessions.set([...started, ...finalSessions]);
+    if (!started.some((s) => s.id === firstId)) {
+      const activeValid = savedIds.has(persisted.activeSessionId);
+      store.activeSessionId.set(activeValid ? persisted.activeSessionId : finalSessions[0].id);
+      // Typed or attached before the saved threads were read
+      for (const value of [store.draft, store.pendingImages, store.attachedDocs]) {
+        value.move(firstId, store.activeSessionId());
+      }
     }
     for (const [id, saved] of Object.entries(persisted.composer)) {
       store.draft.update((now) => [saved.draft, now].filter(Boolean).join("\n"), id);
@@ -730,8 +815,10 @@ export function hydrateAppStore(
     setProviderFailoverOrder(s.providerFailoverOrder);
   }
   if (Array.isArray(s.customSkills)) store.customSkills.set(s.customSkills);
-  if (Array.isArray(s.memories)) store.memories.set(s.memories);
-  if (Array.isArray(s.scheduledTasks)) store.scheduledTasks.set(s.scheduledTasks);
+  // What was added before the saved ones were read stays
+  const { memories, scheduledTasks } = s;
+  if (Array.isArray(memories)) store.memories.update((now) => [...now, ...memories]);
+  if (Array.isArray(scheduledTasks)) store.scheduledTasks.update((now) => [...now, ...scheduledTasks]);
   store.enableThinking.set(s.enableThinking);
   store.reasoningEffort.set(s.reasoningEffort ?? (s.enableThinking ? "high" : "none"));
   store.cachePrompt.set(s.cachePrompt);
@@ -769,7 +856,7 @@ export interface WaitingPrompt {
  */
 export function threadsForDisk(
   sessions: Session[],
-  running: { sessionId: string | null; overlay: StreamingOverlay | null },
+  running: Pick<OwnWork, "runningIds" | "overlays">,
   waiting: readonly WaitingPrompt[],
   notStarted: string,
 ): Session[] {
@@ -778,10 +865,11 @@ export function threadsForDisk(
     let messages = s.messages;
     let updatedAt = s.updatedAt;
     const last = messages.at(-1);
-    if (s.id === running.sessionId && last?.role === "assistant") {
+    if (running.runningIds.includes(s.id) && last?.role === "assistant") {
       // After a crash a phone must read this again, not keep the half it saw
       updatedAt = Date.now();
-      const live = running.overlay?.msgId === last.id ? running.overlay : null;
+      const overlay = running.overlays[s.id];
+      const live = overlay?.msgId === last.id ? overlay : null;
       messages = [
         ...messages.slice(0, -1),
         {
@@ -831,8 +919,8 @@ export function releaseIdleThreads(store: AppStore, recentIds: readonly string[]
   if (store.localThreadsStash()) return;
   const inUse = new Set([
     store.activeSessionId(),
-    store.generatingSessionId(),
-    store.startingSessionId(),
+    ...store.runningIds(),
+    ...store.startingIds(),
     ...store.queued().map((q) => q.sessionId),
     ...store.remoteThreadIds(),
     // The scheduler looks in there whether the last run failed
@@ -864,7 +952,7 @@ export function releaseIdleThreads(store: AppStore, recentIds: readonly string[]
 export function trackPersistedStoreSignals(store: AppStore): void {
   store.localThreadsStash();
   store.sessions();
-  store.generatingSessionId();
+  store.runningIds();
   store.activeSessionId();
   store.draft();
   store.attachedDocs();
@@ -925,17 +1013,18 @@ export function snapshotAppStore(
   waiting: readonly WaitingPrompt[] = [],
 ): PersistedState {
   // While a paired desktop is mirrored, only this device's own threads are persisted.
-  const own = store.localThreadsStash() ?? {
+  const stash = store.localThreadsStash();
+  const running = stash
+    ? untracked(store.ownWork)
+    : { runningIds: store.runningIds(), overlays: untracked(store.overlays) };
+  const own = {
     sessions: threadsForDisk(
-      store.sessions(),
-      {
-        sessionId: store.generatingSessionId(),
-        overlay: untracked(() => store.streamingOverlay()),
-      },
+      stash?.sessions ?? store.sessions(),
+      running,
       waiting,
       tr(store.locale(), "task.notStarted"),
     ),
-    activeSessionId: store.activeSessionId(),
+    activeSessionId: stash?.activeSessionId ?? store.activeSessionId(),
   };
   return {
     ...own,

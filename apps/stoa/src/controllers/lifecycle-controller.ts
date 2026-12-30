@@ -54,6 +54,7 @@ import { runScheduler } from "./scheduler";
 import { lastReply } from "../task-state";
 import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
 import {
+  isStorageBlocked,
   hydrateSessionMessages,
   loadPersistedState,
   onStorageProblem,
@@ -68,13 +69,14 @@ import {
   makeSession,
   titleOf,
   mirrorRemoteSessions,
+  showOwnWork,
   snapshotAppStore,
   trackPersistedStoreSignals,
   type AppStore,
   type WaitingPrompt,
   releaseIdleThreads,
 } from "../store/useAppStore";
-import { fitSnapshot, OPEN_WORK_MS, createSessionsGate, toRemoteSessions, withOpenThread } from "../remote-sessions";
+import { clockGapOf, fitSnapshot, OPEN_WORK_MS, createSessionsGate, toRemoteSessions, withRunningThreads } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../harness/tools/sandbox";
 import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
@@ -108,6 +110,10 @@ export interface AppLifecycleHooks {
   autoStartGateway?: () => Promise<void>;
   stopEngine: () => void;
   sendPrompt: (text: string, sessionId?: string) => void;
+  /** Closes the dialogs of this device's own reply. */
+  cancelPendingPrompts?: () => void;
+  /** What was sent while the app was starting can go out now. */
+  onLaunched?: () => void;
   onPairDeepLink?: (rawUrl: string) => void;
 }
 
@@ -125,6 +131,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   let lastSaveAt = 0;
   let lastSaveFailureNoticeAt = 0;
   const cloudKeys = createCloudKeys(store, showNotice);
+  store.isLaunching.set(true);
+  const finishLaunch = () => {
+    if (!untracked(store.isLaunching)) return;
+    store.isLaunching.set(false);
+    hooks.onLaunched?.();
+  };
 
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
@@ -134,24 +146,45 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       cloudKeys.dispose();
     });
     void (async () => {
-      const [
-        persisted,
-        hw,
-        searchKey,
-        gmailSess,
-        savedRemotes,
-        savedRelayUrl,
-        declinedRaw,
-      ] = await Promise.all([
-        loadPersistedState(),
+      const persistedRead = loadPersistedState();
+      // A phone's threads give way to those of a paired computer, so it has to know both
+      const remotesRead = desktop
+        ? Promise.resolve({ devices: [], activeId: null })
+        : loadSavedRemoteDevices();
+      const keysRead = cloudKeys.read();
+      const searchKeyRead = desktop ? loadSearchApiKeySecure().catch(() => "") : Promise.resolve("");
+      const servicesRead = Promise.all([
         desktop ? detectHardwareProfile() : Promise.resolve(store.hardware()),
-        desktop ? loadSearchApiKeySecure() : Promise.resolve(""),
         desktop ? loadGoogleGmailSession() : Promise.resolve(null),
-        !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
         desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
         Storage.getItem("stoa_declined_params_v1").catch(() => null),
-        cloudKeys.read(),
       ]);
+      // Awaited below; until then a failure must not count as unhandled
+      servicesRead.catch(() => undefined);
+      keysRead.catch(() => undefined);
+
+      const [persisted, savedRemotes] = await Promise.all([persistedRead, remotesRead]);
+      if (disposed) return;
+      // The saved threads show as soon as they are read; the keychain can take seconds longer.
+      // Saving starts with `hydrated`, so the whole list has to be in the store by then.
+      batch(() => {
+        if (savedRemotes.devices.length > 0) {
+          store.remoteDevices.set(savedRemotes.devices);
+          store.activeRemoteDeviceId.set(savedRemotes.activeId);
+        }
+        hydrateAppStore(store, persisted, (dir) => {
+          void hooks.refreshWorkspaceFiles(dir);
+        });
+        store.hydrated.set(true);
+      });
+      const [searchKey] = await Promise.all([searchKeyRead, keysRead]);
+      if (disposed) return;
+      cloudKeys.applyAtLaunch();
+      // What waits is answered next, and without this key it would ask to set up web search
+      store.searchApiKey.set(searchKey);
+      finishLaunch();
+
+      const [hw, gmailSess, savedRelayUrl, declinedRaw] = await servicesRead;
       if (disposed) return;
       let declinedSnapshot: Record<string, string[]> | null = null;
       if (declinedRaw) {
@@ -175,18 +208,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       });
       batch(() => {
         store.hardware.set(hw);
-        store.searchApiKey.set(searchKey);
         store.gmailSession.set(gmailSess);
-        if (savedRemotes.devices.length > 0) {
-          store.remoteDevices.set(savedRemotes.devices);
-          store.activeRemoteDeviceId.set(savedRemotes.activeId);
-        }
         if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
-        hydrateAppStore(store, persisted, (dir) => {
-          void hooks.refreshWorkspaceFiles(dir);
-        });
-        cloudKeys.applyAtLaunch();
-        store.hydrated.set(true);
       });
       if (desktop) {
         void cleanupOldVoiceFiles();
@@ -226,6 +249,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       }
 
       if (disposed) return;
+      // Only now the saved keys, the downloaded models and a running engine are known
+      if (persisted === null && !isStorageBlocked()) store.isFirstUse.set(true);
       if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
         void connectChromeMcp(() => store.chromeMcpConn.set(null))
           .then((conn) => {
@@ -257,7 +282,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           void hooks.startModel(preferred, { background: true });
         }
       }
-    })();
+    })().finally(finishLaunch);
   });
 
   // 1b. What may have changed while the user was in another app
@@ -279,7 +304,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (active.messagesLoaded !== false) {
       requestedThreadId = "";
       const isPartial = store.remoteCuts()[targetId]?.isPartial;
-      if (!remoteCfg || !isPartial || askedOpenId || !store.remoteConnected()) return;
+      // The computer sends the text of one reply: of the thread a phone opened last
+      const lacksText = store.isOpenRunning() && store.runningIds().length > 1;
+      if (!remoteCfg || !(isPartial || lacksText) || askedOpenId || !store.remoteConnected()) return;
       askedOpenId = targetId;
       void requestRemoteSession(remoteCfg, targetId).catch(() => {
         askedOpenId = "";
@@ -334,7 +361,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   effect(() => {
     if (!store.hydrated()) return;
     store.queued();
-    store.startingSessionId();
+    store.startingIds();
     // Subscribe to persisted signals cheaply without constructing full snapshots on every keystroke
     trackPersistedStoreSignals(store);
     const delay = store.isGenerating()
@@ -371,7 +398,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (session.messagesLoaded === false || !isTypingQuestion()) return;
     const agent = parseCliBaseUrl(store.cloudConfig().baseUrl);
     if (!agent) return;
-    const folder = session.workspaceDir ?? store.workspaceDir();
+    const folder = store.openFolder();
     // If this fails, the turn tries itself and says why
     void prepareCli(agent, folder, cliSessionForNext(session, agent)).catch(() => undefined);
   });
@@ -380,8 +407,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   cleanup(() => onThreadsRestored(null));
 
   // 3b. Streamed text lives outside the thread until the turn ends, so nothing above notices it
+  // With a computer paired, isGenerating tells about the computer. Every streamed word changes ownWork.
+  const isAnswering = computed(() => store.isGenerating() || store.ownWork().runningIds.length > 0);
   effect(() => {
-    if (!store.isGenerating()) return;
+    if (!isAnswering()) return;
     const id = setInterval(() => void saveNow(), CHECKPOINT_INTERVAL_MS);
     cleanup(() => clearInterval(id));
   });
@@ -524,13 +553,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     }, Math.max(0, wait));
   };
   const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
-    const pending = store.pendingApproval();
-    const question = store.pendingAskUser();
     const rawSessions = store.sessions();
-    const generatingId = store.generatingSessionId();
+    const runningIds = store.runningIds();
+    const askingIds = [...store.approvals(), ...store.questions()].map((ask) => ask.sessionId);
+    // A phone shows the text of one reply and one request at a time, first those of what it opened last
+    const firstOf = (ids: readonly string[]): string | null =>
+      [...store.remoteThreadIds(), store.activeSessionId()].find((id) => ids.includes(id)) ?? ids[0] ?? null;
+    const generatingId = firstOf(runningIds);
+    const askingId = firstOf(askingIds);
+    const pending = store.approvals().find((a) => a.sessionId === askingId);
+    const question = store.questions().find((q) => q.sessionId === askingId);
     const messageLimit = relayMessageLimit();
     // Most important first, in case they do not all fit
-    const openIds = [...store.remoteThreadIds(), generatingId, store.activeSessionId()].filter(
+    const openIds = [...store.remoteThreadIds(), generatingId, ...runningIds, store.activeSessionId()].filter(
       (id): id is string => Boolean(id),
     );
     const openWorks = store.remoteOpenWorks();
@@ -657,11 +692,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       contextOccupancyLabel: store.contextOccupancyLabel(),
       isGenerating: store.isGenerating(),
       generatingSessionId: generatingId,
+      runningIds: [...runningIds],
+      waitingIds: [...new Set(askingIds)],
       activeSessionId: store.activeSessionId(),
-      streamingOverlay: store.streamingOverlay(),
+      streamingOverlay: (generatingId && store.overlays()[generatingId]) || null,
       pendingApproval: pending
         ? {
             id: pending.id,
+            sessionId: pending.sessionId,
             toolName: pending.req.toolName,
             summary: pending.req.summary,
             detail: pending.req.detail,
@@ -670,7 +708,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           }
         : null,
       pendingQuestion: question
-        ? { id: question.id, question: question.question, options: question.options }
+        ? { id: question.id, sessionId: question.sessionId, question: question.question, options: question.options }
         : null,
       queued: store.queued().map((q) => ({ ...q, text: q.text.slice(0, 4000) })),
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
@@ -680,16 +718,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   // Every signal the snapshot reads. The effect only watches them; the snapshot itself is built when it is sent.
   const remoteSnapshotSources: Array<() => unknown> = [
     relayMessageLimit,
-    store.pendingApproval,
-    store.pendingAskUser,
-    store.generatingSessionId,
+    store.approvals,
+    store.questions,
+    store.runningIds,
     store.queued,
     store.sessions,
     store.remoteThreadIds,
     store.remoteOpenWorks,
     store.activeSessionId,
-    store.streamingOverlay,
-    store.isGenerating,
+    store.overlays,
     store.allModels,
     store.cachedModels,
     store.runningModelId,
@@ -722,8 +759,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   });
   // A thread that ran stays in full, so a phone can quote its result when it ends
   effect(() => {
-    const id = store.generatingSessionId();
-    if (desktop && id) store.remoteThreadIds.update((ids) => withOpenThread(ids, id));
+    const running = store.runningIds();
+    if (!desktop || running.length === 0) return;
+    store.remoteThreadIds.update((ids) => withRunningThreads(ids, running));
   });
   effect(() => {
     if (!desktop || !store.gatewayRunning() || !store.phoneAccess() || store.pairingUnreadable()) {
@@ -793,12 +831,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       if (wasPaired) {
         // What the desktop was doing would otherwise look like this phone's own running reply
         batch(() => {
-          store.isGenerating.set(false);
-          store.generatingSessionId.set(null);
-          store.streamingOverlay.set(null);
-          store.pendingApproval.set(null);
-          store.pendingAskUser.set(null);
-          store.queued.set([]);
+          showOwnWork(store);
+          store.approvals.set([]);
+          store.questions.set([]);
+          store.remoteWaitingIds.set([]);
         });
         settleListedAsk();
         wasPaired = false;
@@ -809,9 +845,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       return;
     }
     store.remoteLastError.set("");
+    // The computer's questions take the screen, so this phone's own reply goes on without an answer
+    if (!wasPaired) untracked(() => hooks.cancelPendingPrompts?.());
     wasPaired = true;
 
     let lastAppliedSessionsRev = "";
+    let shortestWay = Infinity;
     let answeredApprovalId = "";
     let answeredQuestionId = "";
     const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err));
@@ -819,18 +858,25 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       [text, tr(store.locale(), "remote.shortened")].filter(Boolean).join("\n\n");
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
-      const finishedId = store.generatingSessionId();
-      const runningId = st.isGenerating ? (st.generatingSessionId ?? st.activeSessionId) : null;
-      const curQuestion = store.pendingAskUser();
+      if (st.sentAt !== undefined) {
+        // A state kept by the relay arrives late; the one with the shortest way tells the clocks apart
+        shortestWay = Math.min(shortestWay, Date.now() - st.sentAt);
+        store.remoteClockGap.set(clockGapOf(shortestWay));
+      }
+      const shownId = st.isGenerating ? (st.generatingSessionId ?? st.activeSessionId) : null;
+      // Versions before 0.1.6 answer one thread at a time
+      const runningIds = st.runningIds ?? (shownId ? [shownId] : []);
+      const finishedIds = store.runningIds().filter((id) => !runningIds.includes(id));
+      const curQuestion = store.questions()[0];
       const question = st.pendingQuestion?.id === answeredQuestionId ? null : st.pendingQuestion;
       const isNewQuestion = Boolean(question) && curQuestion?.id !== question?.id;
-      const curPending = store.pendingApproval();
+      const curPending = store.approvals()[0];
       // A snapshot taken before the desktop received our answer still lists the answered request
       const incoming = st.pendingApproval?.id === answeredApprovalId ? null : st.pendingApproval;
       const samePending = Boolean(incoming) && curPending?.id === incoming?.id;
       batch(() => {
-        store.isGenerating.set(st.isGenerating);
-        store.generatingSessionId.set(runningId);
+        store.runningIds.set(runningIds);
+        store.remoteWaitingIds.set(st.waitingIds ?? []);
         const incomingQueued = st.queued ?? [];
         const pendingLocalQueued = store
           .queued()
@@ -840,7 +886,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
               !incomingQueued.some((dq) => dq.sessionId === q.sessionId && dq.text === q.text),
           );
         store.queued.set([...incomingQueued, ...pendingLocalQueued]);
-        store.streamingOverlay.set(st.streamingOverlay);
+        // Of the other replies the text stays as it was last seen
+        const overlays = Object.entries(store.overlays()).filter(([id]) => id !== shownId && runningIds.includes(id));
+        store.overlays.set(
+          Object.fromEntries(shownId && st.streamingOverlay ? [...overlays, [shownId, st.streamingOverlay]] : overlays),
+        );
         if (st.modelName) store.remoteModelName.set(st.modelName);
         if (typeof st.autoRoute === "boolean") store.remoteAutoRoute.set(st.autoRoute);
         if (Array.isArray(st.availableModels)) {
@@ -892,8 +942,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                   ? {
                       predTps: m.metrics.predTps,
                       wallMs: m.metrics.wallMs ?? 0,
+                      turnMs: m.metrics.turnMs,
                     }
                   : undefined,
+                startedAt: m.startedAt,
                 toolCalls: m.toolCalls,
                 supplements: m.supplements,
                 deliverables: m.deliverables,
@@ -901,6 +953,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                 work: m.work,
                 error: m.error,
                 interrupted: m.interrupted,
+                truncated: m.truncated,
               })),
               messagesLoaded: s.loaded !== false,
               loadError: s.loadFailed,
@@ -915,45 +968,47 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         if (incoming && !samePending) {
           const card: PendingApprovalState = {
             id: incoming.id,
+            sessionId: incoming.sessionId ?? shownId ?? st.activeSessionId,
             req: incoming.shortened ? { ...incoming, detail: withShortenedNote(incoming.detail) } : incoming,
             resolve: (outcome) => {
-              store.pendingApproval.set(null);
+              store.approvals.set([]);
               answeredApprovalId = incoming.id;
               void sendRemoteApproval(cfg, incoming.id, outcome.decision, outcome.feedback).catch((err) => {
                 answeredApprovalId = "";
-                if (!store.pendingApproval() && store.remoteDesktop()?.url === cfg.url) {
-                  store.pendingApproval.set(card);
+                if (store.approvals().length === 0 && store.remoteDesktop()?.url === cfg.url) {
+                  store.approvals.set([card]);
                 }
                 reportError(err);
               });
             },
           };
-          store.pendingApproval.set(card);
+          store.approvals.set([card]);
         } else if (!incoming && curPending) {
-          store.pendingApproval.set(null);
+          store.approvals.set([]);
         }
         if (question && isNewQuestion) {
           const card: PendingAskUserState = {
             ...question,
+            sessionId: question.sessionId ?? shownId ?? st.activeSessionId,
             resolve: (answer) => {
-              store.pendingAskUser.set(null);
+              store.questions.set([]);
               answeredQuestionId = question.id;
               void sendRemoteAnswer(cfg, question.id, answer).catch((err) => {
                 answeredQuestionId = "";
-                if (!store.pendingAskUser() && store.remoteDesktop()?.url === cfg.url) {
-                  store.pendingAskUser.set(card);
+                if (store.questions().length === 0 && store.remoteDesktop()?.url === cfg.url) {
+                  store.questions.set([card]);
                 }
                 reportError(err);
               });
             },
           };
-          store.pendingAskUser.set(card);
+          store.questions.set([card]);
         } else if (!question && curQuestion) {
-          store.pendingAskUser.set(null);
+          store.questions.set([]);
         }
       });
       const nameOf = (id: string) => titleOf(store.sessions().find((s) => s.id === id), store.t());
-      if (finishedId && finishedId !== runningId) {
+      for (const finishedId of finishedIds) {
         const last = lastReply(store.sessions().find((s) => s.id === finishedId));
         if (last?.role === "assistant" && !last.interrupted) {
           notifyUser(store, {
@@ -972,7 +1027,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       if (ask?.id === listedAsk?.askId) return;
       settleListedAsk();
       if (!ask) return;
-      const askedId = runningId ?? st.activeSessionId;
+      const askedId = ask.sessionId ?? shownId ?? st.activeSessionId;
       const entry = notifyUser(store, {
         kind: incoming ? "approval" : "question",
         title: tr(store.locale(), "notifications.waiting", { title: nameOf(askedId) }),

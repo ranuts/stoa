@@ -69,12 +69,21 @@ export interface ImageAttachment {
   dataUrl: string;
 }
 
+/** One place in a file that a step changed. Both texts are empty where only the path is known. */
+export interface FileEdit {
+  path: string;
+  before: string;
+  after: string;
+}
+
 export interface ToolCallRecord {
   id: string;
   name: string;
   args: string;
   result?: string;
   status?: "running" | "done" | "error";
+  /** What a step of a subscription program changed, as the program reported it. */
+  edits?: FileEdit[];
 }
 
 export interface WebSource {
@@ -129,7 +138,10 @@ export interface MessageWork {
 }
 
 export interface TurnMetrics {
+  /** Of the last request to the model. */
   wallMs: number;
+  /** Of the whole reply, with every step it took. */
+  turnMs?: number;
   promptMs?: number;
   promptN?: number;
   cacheN?: number;
@@ -169,12 +181,17 @@ export interface MessageVersion {
   failoverFrom?: string;
   interrupted?: boolean;
   truncated?: boolean;
+  /** Missing in failed versions of older releases, whose content then starts with "Error: ". */
+  error?: string;
+  errorFix?: "settings";
 }
 
 export interface ChatMessage {
   id: string;
   role: Role;
   content: string;
+  /** When a reply was begun. */
+  startedAt?: number;
   images?: ImageAttachment[];
   /** Only on replies. */
   supplements?: Supplement[];
@@ -223,6 +240,28 @@ export interface ServerStatus {
   detail: string;
 }
 
+/** A git working copy in which one conversation changes files apart from the others. */
+export interface WorkCopy {
+  /** The folder of the copy. */
+  root: string;
+  /** The folder the conversation belongs to, as the user chose it. */
+  project: string;
+  /** The root of the project it was made from. */
+  repo: string;
+  /** Where the conversation's folder lies within the project ("" or ending in "/"). */
+  prefix: string;
+  /** The commit that holds the project as it was when the copy was made or last brought up to date. */
+  base: string;
+  /** Files that both sides changed; they hold conflict marks until someone resolves them. */
+  conflicts?: string[];
+  /** Those of `conflicts` that cannot hold marks, such as pictures: merging takes the conversation's version. */
+  unmarked?: string[];
+  /** What git ignores and only the copy has: merging leaves it there. */
+  ignored?: string[];
+  /** How many files differ from the project, as of the end of the last reply. */
+  changed?: number;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -230,6 +269,8 @@ export interface Session {
   updatedAt?: number;
   pinned?: boolean;
   workspaceDir?: string;
+  /** Set while the conversation works in a copy of `workspaceDir`. */
+  workCopy?: WorkCopy;
   unread?: boolean;
   messagesLoaded?: boolean;
   /** While the messages are not loaded: the newest reply ended in an error. */

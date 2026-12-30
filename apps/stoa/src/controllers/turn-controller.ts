@@ -1,4 +1,4 @@
-import { batch } from "nsh";
+import { batch, untracked } from "nsh";
 import { executeAssistantTurn } from "../harness/agent-runner";
 import { checkServerHealth, restoreKvSlot } from "../inference/client";
 import { resolveExactSlashCommand, type SlashCommand } from "../commands";
@@ -9,14 +9,23 @@ import { listBuiltinConnectors } from "../connector-registry";
 import { hydrateSessionMessages } from "../storage";
 import { forkSessionAtMessage } from "./session-actions";
 import { tr } from "../i18n";
-import { extractExplicitMemory, extractImplicitMemories, mergeMemories, scopeLabel, workspaceScopeName } from "../harness/memory";
+import {
+  addGathered,
+  extractExplicitMemory,
+  extractImplicitMemories,
+  rememberFact,
+  scopeLabel,
+  workspaceScopeName,
+} from "../harness/memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../inference/models";
-import { sendRemoteAbort, sendRemotePrompt } from "../remote-client";
+import { sendRemoteAbort, sendRemotePrompt, type RemoteDesktopConfig } from "../remote-client";
 import { compactForNewRun, wholeRequest, type AttachedDocument } from "../harness/rag";
 import { lastReply } from "../task-state";
-import { forgetRunRequest, isScheduledRun, noteRunRequest } from "./scheduler";
-import { nextId, titleOf, type AppStore, type QueuedItem } from "../store/useAppStore";
+import { closeRun, forgetRunRequest, isRunStarting, isScheduledRun, noteRunRequest } from "./scheduler";
+import { createWorkCopyActions } from "./work-copy-actions";
+import type { WorkCopies } from "../harness/work-copy";
+import { nextId, showOwnWork, titleOf, type AppStore, type Overlays, type OwnWork, type QueuedItem } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session, Supplement } from "../types";
 
 export interface TurnControllerHooks {
@@ -27,9 +36,9 @@ export interface TurnControllerHooks {
   showNotice: (msg: string) => void;
   /** `queued` is set when the command did not come from the composer. */
   executeSlashCommand: (cmd: SlashCommand, trailingText: string, queued?: QueuedPrompt) => void;
-  requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
-  requestAskUser: (question: string, options: string[]) => Promise<string>;
-  requestWebSetup: (query: string) => Promise<WebSetupDecision>;
+  requestToolApproval: (req: ApprovalRequest, sessionId: string) => Promise<ApprovalOutcome>;
+  requestAskUser: (question: string, options: string[], sessionId: string) => Promise<string>;
+  requestWebSetup: (query: string, sessionId: string) => Promise<WebSetupDecision>;
   onToggleChromeMcp: () => Promise<void>;
   onRefreshModelsAndGgufs: () => Promise<void>;
   /** Resolves with what went wrong, or null once the model answers. */
@@ -38,14 +47,45 @@ export interface TurnControllerHooks {
   onActivity: () => void;
   consumeIdleUnloadedModelId: () => string | null;
   /** Closes approval and question dialogs that belong to a stopped turn. */
-  cancelPendingPrompts: () => void;
+  cancelPendingPrompts: (sessionId: string) => void;
+  /** Read again after files were merged into it. */
+  refreshWorkspaceFiles?: (dir: string) => Promise<void>;
+  /** Tests bring their own. */
+  workCopies?: WorkCopies;
 }
 
 /** A prompt that waits for its turn, with everything it was sent with. */
 export interface QueuedPrompt extends QueuedItem {
   images: ImageAttachment[];
-  workspaceDir: string;
+  /** Set once this device is to answer it. What was sent during the launch has none: a paired computer may. */
+  workspaceDir?: string;
+  /** Another thread changes files in there, and no copy of it can be made. */
+  waitsForFolder?: string;
 }
+
+/** More at once would mostly wait for the same provider, and ask the user too many things. */
+export const MAX_RUNS = 3;
+
+/** A thread that is being answered, from the moment its request was taken until its folder is free again. */
+interface Run {
+  sessionId: string;
+  abort: AbortController;
+  /** The files that were attached when the reply began; null until then. */
+  docs: AttachedDocument[] | null;
+  /** Sent, but not in its thread yet: starting a local model can take minutes. */
+  entry: QueuedPrompt | null;
+  isLocal: boolean;
+  /** Where it changes files: a git project as a whole, a copy, or a folder; "" when nowhere. */
+  folder: string;
+  /** The project or folder it wants to work in. */
+  wanted: string;
+}
+
+/** Whether one of the folders is the other one or lies within it. */
+const overlaps = (a: string, b: string): boolean => {
+  const [x, y] = [a, b].map((dir) => `${dir.replace(/\/+$/, "")}/`);
+  return x.startsWith(y) || y.startsWith(x);
+};
 
 const remoteQueuedImageCache = new Map<
   string,
@@ -96,31 +136,129 @@ const requestLabel = (text: string, images: ImageAttachment[]): string =>
 const titleFrom = (request: string): string =>
   request.slice(0, 32) + (request.length > 32 ? "…" : "");
 
+const folderName = (dir: string): string => dir.split(/[/\\]/).filter(Boolean).at(-1) ?? dir;
+
+const LEGACY_ERROR = "Error: ";
+
+/** Older releases kept a failed version as an answer that begins with "Error: ", without any measurements. */
+const errorOfVersion = (v: MessageVersion): string | undefined =>
+  v.error ??
+  (!v.metrics && !v.interrupted && v.content.startsWith(LEGACY_ERROR)
+    ? v.content.slice(LEGACY_ERROR.length)
+    : undefined);
+
+/** How long a message sent at launch waits for the paired computer before it goes back to the composer. */
+const CONNECT_WAIT_MS = 8000;
+
 export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
-  let activeAbort: AbortController | null = null;
-  let turnLock = false;
+  const runs = new Map<string, Run>();
   const queuedEntries: QueuedPrompt[] = [];
-  /** Sent, but not in its thread yet: starting a local model can take minutes. */
-  let startingEntry: QueuedPrompt | null = null;
+  /** On a phone: what was sent during the launch goes to the computer first, and nothing may overtake it. */
+  let isAwaitingComputer = false;
+
+  /** What was asked for during the launch and is no message. */
+  const afterLaunch: Array<() => void> = [];
+
+  // While a phone shows a computer's threads, its own ones and what they are doing are set aside
+  const ownThreads = () => store.localThreadsStash()?.sessions ?? store.sessions();
+  const ownThread = (id: string) => ownThreads().find((s) => s.id === id);
+  const updateOwn = (id: string, fn: (s: Session) => Session) => {
+    const stash = store.localThreadsStash();
+    if (!stash) {
+      updateSession(id, fn);
+      return;
+    }
+    store.localThreadsStash.set({ ...stash, sessions: stash.sessions.map((s) => (s.id === id ? fn(s) : s)) });
+  };
+  const updateOwnWork = (change: Partial<OwnWork>) =>
+    batch(() => {
+      store.ownWork.update((now) => ({ ...now, ...change }));
+      if (!store.localThreadsStash()) showOwnWork(store, change);
+    });
+  const setRunning = (sessionId: string, isRunning: boolean) => {
+    const others = untracked(store.ownWork).runningIds.filter((id) => id !== sessionId);
+    updateOwnWork({ runningIds: isRunning ? [...others, sessionId] : others });
+  };
+  const setOverlay = (sessionId: string, overlay: Overlays[string] | null) => {
+    const { [sessionId]: _, ...others } = untracked(store.ownWork).overlays;
+    updateOwnWork({ overlays: overlay ? { ...others, [sessionId]: overlay } : others });
+  };
+  const isPaired = () => !desktop && store.remoteDesktop() !== null;
+  const usesLocalModel = () => desktop && store.routeTarget() === "local";
+  const isWaiting = (sessionId: string) => queuedEntries.some((e) => e.sessionId === sessionId);
+  const isFolderTaken = (folder: string): boolean =>
+    [...runs.values()].some((run) => run.folder !== "" && overlaps(run.folder, folder)) ||
+    copies.isMergingInto(folder);
+  /** A thread is answered one request at a time, and a local model does one thing at a time. */
+  const hasNoRoom = (sessionId: string): boolean =>
+    runs.has(sessionId) ||
+    copies.isBusy(sessionId) ||
+    runs.size >= MAX_RUNS ||
+    (usesLocalModel() && [...runs.values()].some((run) => run.isLocal));
+
+  /** Takes the place of a reply. Whoever does so has to give it back with `endRun`. */
+  function beginRun(sessionId: string, entry: QueuedPrompt | null): Run {
+    const run: Run = {
+      sessionId,
+      abort: new AbortController(),
+      docs: null,
+      entry,
+      isLocal: usesLocalModel(),
+      folder: "",
+      wanted: "",
+    };
+    runs.set(sessionId, run);
+    store.startingIds.update((ids) => [...ids, sessionId]);
+    return run;
+  }
+
+  function endRun({ sessionId }: Run): void {
+    runs.delete(sessionId);
+    store.startingIds.update((ids) => ids.filter((id) => id !== sessionId));
+    // Another run of the same task may still wait
+    if (!isWaiting(sessionId)) closeRun(store, sessionId);
+    drainQueue();
+  }
+
+  /**
+   * Finds the folder a reply works in: the thread's own, or a copy of it while another thread changes
+   * files there. Null when it has to wait for that thread instead.
+   */
+  async function takeFolder(run: Run, project: string): Promise<string | null> {
+    const mayChangeFiles = store.toolsEnabled() || store.isCliSelected();
+    if (!project || !mayChangeFiles) return project;
+    const copy = await copies.copyOf(run.sessionId, project);
+    if (copy?.folder) return (run.folder = copy.folder);
+    run.wanted = await copies.rootOf(project);
+    if (!isFolderTaken(run.wanted)) {
+      run.folder = run.wanted;
+      return project;
+    }
+    // Nobody may be there to merge what a scheduled run did, and it has time to wait
+    if (copy || isRunStarting(run.sessionId)) return null;
+    const made = await copies.make(run.sessionId, project);
+    if (made) run.folder = made;
+    return made;
+  }
 
   /** A thread runs in its own folder; the window's folder only covers threads without one. */
   const workspaceForSession = (id: string): string =>
-    store.sessions().find((s) => s.id === id)?.workspaceDir ?? store.workspaceDir();
+    ownThread(id)?.workspaceDir ?? store.workspaceDir();
 
   /** Reads a lazily loaded thread before it is appended to. Returns false if it cannot be read. */
   async function ensureMessagesLoaded(id: string): Promise<boolean> {
-    if (store.sessions().find((s) => s.id === id)?.messagesLoaded !== false) return true;
+    if (ownThread(id)?.messagesLoaded !== false) return true;
     try {
       const messages = await hydrateSessionMessages(id);
-      updateSession(id, (s) =>
+      updateOwn(id, (s) =>
         s.messagesLoaded === false
           ? { ...s, messages, messagesLoaded: true, loadError: undefined }
           : s,
       );
       return true;
     } catch {
-      updateSession(id, (s) => (s.messagesLoaded === false ? { ...s, loadError: true } : s));
+      updateOwn(id, (s) => (s.messagesLoaded === false ? { ...s, loadError: true } : s));
       showNotice(tr(store.locale(), "notices.threadReadFailed"));
       return false;
     }
@@ -145,14 +283,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
   }
 
   const syncQueued = () =>
-    store.queued.set(
-      queuedEntries.map(({ id, sessionId, text, images, supplement }) => ({
+    updateOwnWork({
+      queued: queuedEntries.map(({ id, sessionId, text, images, supplement }) => ({
         id,
         sessionId,
         text: requestLabel(text, images),
         supplement,
       })),
-    );
+    });
 
   /** Puts something back in the composer of its thread, in front of what was typed there since. */
   const returnToComposer = (sessionId: string, text: string, images: ImageAttachment[]) => {
@@ -167,21 +305,28 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const fact = extractExplicitMemory(text);
     if (!fact) return;
     const scope = workspaceScopeName(workspaceDir);
-    const merged = mergeMemories(store.memories(), [
-      { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope },
-    ]);
-    if (merged.length <= store.memories().length) return;
-    store.memories.set(merged);
-    showNotice(tr(store.locale(), "notices.memorySaved", { scope: scopeLabel(scope) }));
+    const item = { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope };
+    const saved = rememberFact(store.memories(), item);
+    store.memories.set(saved.memories);
+    const { dropped } = saved;
+    showNotice(
+      dropped
+        ? tr(store.locale(), "notices.memoryReplaced", {
+            scope: scopeLabel(scope),
+            count: saved.memories.length,
+            old: dropped.content.length > 60 ? `${dropped.content.slice(0, 60)}…` : dropped.content,
+          })
+        : tr(store.locale(), "notices.memorySaved", { scope: scopeLabel(scope) }),
+    );
   };
 
   /** Pictures cannot join a running reply, commands are not for the model, and nothing may overtake. */
   const canJoinRunningReply = (sessionId: string, text: string, images: ImageAttachment[]): boolean =>
     store.midStreamBehavior() === "supplement" &&
-    (sessionId === store.generatingSessionId() || sessionId === store.startingSessionId()) &&
+    runs.has(sessionId) &&
     images.length === 0 &&
     // The running reply only knows the files that were attached when it began
-    (runningDocs === null || runningDocs === store.attachedDocs.of(sessionId)) &&
+    [null, store.attachedDocs.of(sessionId)].includes(runs.get(sessionId)?.docs ?? null) &&
     !resolveExactSlashCommand(text, store.customSkills()) &&
     store.toolsEnabled() &&
     !(store.routeTarget() === "cloud" && store.cloudConfig().baseUrl.startsWith("cli://")) &&
@@ -204,29 +349,26 @@ export function createTurnController(hooks: TurnControllerHooks) {
     return taken.map(({ id, text }) => ({ id, text }));
   }
 
-  let runningDocs: AttachedDocument[] | null = null;
-
   async function runAssistantTurn(
-    sessionId: string,
+    run: Run,
     userText: string,
     images: ImageAttachment[],
+    /** Where it works, and the folder the thread belongs to. */
     workspaceDir: string,
+    projectDir: string,
     previousVersions?: MessageVersion[],
     supplements?: Supplement[],
   ) {
     hooks.onActivity();
-    const session = store.sessions().find((s) => s.id === sessionId);
+    const { sessionId, abort } = run;
+    const session = ownThread(sessionId);
     if (!session) return;
 
-    batch(() => {
-      store.isGenerating.set(true);
-      store.generatingSessionId.set(sessionId);
-    });
-    const abort = new AbortController();
-    activeAbort = abort;
-    abort.signal.addEventListener("abort", hooks.cancelPendingPrompts, { once: true });
+    setRunning(sessionId, true);
+    store.startingIds.update((ids) => ids.filter((id) => id !== sessionId));
+    abort.signal.addEventListener("abort", () => hooks.cancelPendingPrompts(sessionId), { once: true });
     const attachedDocs = store.attachedDocs.of(sessionId);
-    runningDocs = attachedDocs;
+    run.docs = attachedDocs;
 
     const activeLocalId = store.runningModelId() || store.lastModelId() || undefined;
     const activeLocalSpec = activeLocalId
@@ -257,7 +399,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         nextId,
         previousVersions,
         supplements,
-        takeSupplements: (maxChars) => takeSupplements(sessionId, workspaceDir, maxChars),
+        takeSupplements: (maxChars) => takeSupplements(sessionId, projectDir, maxChars),
         locale: store.locale(),
         modelName: store.currentModelDisplay(),
         localModelId: activeLocalId,
@@ -290,7 +432,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cliMode: (agent) => store.cliModes()[agent],
         isUnattended: () => isScheduledRun(store, sessionId),
         workspaceDir,
-        workspaceFiles: workspaceDir === store.workspaceDir() ? store.workspaceFiles() : [],
+        copyOf: workspaceDir === projectDir ? undefined : projectDir,
+        workspaceFiles: projectDir === store.workspaceDir() ? store.workspaceFiles() : [],
         memories: store.memories(),
         systemPrompt: store.systemPrompt(),
         customSystemPrompt: store.customSystemPrompt(),
@@ -309,17 +452,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
           }
           return callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs);
         },
-        setStreamingOverlay: (v) => store.streamingOverlay.set(v),
-        updateSession,
-        requestToolApproval: (req) =>
-          raceWithAbort(hooks.requestToolApproval(req), abort.signal, {
-            decision: "deny",
-            feedback: "Aborted by user",
-          }),
-        requestAskUser: (q, opts) =>
-          raceWithAbort(hooks.requestAskUser(q, opts), abort.signal, ""),
-        requestWebSetup: (q) =>
-          raceWithAbort(hooks.requestWebSetup(q), abort.signal, "local-only"),
+        setStreamingOverlay: (overlay) => setOverlay(sessionId, overlay),
+        updateSession: updateOwn,
+        // The screen asks what the paired computer asks, so nobody would see these questions
+        requestToolApproval: async (req) =>
+          isPaired()
+            ? { decision: "deny", feedback: "The user is looking at another device and cannot answer now." }
+            : raceWithAbort(hooks.requestToolApproval(req, sessionId), abort.signal, {
+                decision: "deny",
+                feedback: "Aborted by user",
+              }),
+        requestAskUser: async (q, opts) =>
+          isPaired() ? "" : raceWithAbort(hooks.requestAskUser(q, opts, sessionId), abort.signal, ""),
+        requestWebSetup: async (q) =>
+          isPaired() ? "local-only" : raceWithAbort(hooks.requestWebSetup(q, sessionId), abort.signal, "local-only"),
         connectChromeMcp: async () => {
           await hooks.onToggleChromeMcp();
           return Boolean(store.chromeMcpConn());
@@ -341,15 +487,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
           return false;
         },
         onAutoExtractMemories: (uText) => {
-          const scope = workspaceScopeName(workspaceDir);
+          const scope = workspaceScopeName(projectDir);
           const candidates = extractImplicitMemories(uText, scope);
           if (candidates.length === 0) return;
-          const merged = mergeMemories(store.memories(), candidates);
-          if (merged.length > store.memories().length) {
-            store.memories.set(merged);
-          }
+          store.memories.update((list) => addGathered(list, candidates));
         },
         onPublishArtifact: (artifact) => {
+          // It would take the place of what the user looks at in another thread
+          if (store.activeSessionId() !== sessionId) return;
           batch(() => {
             store.activeArtifact.set(artifact);
             store.rightDockTab.set("artifact");
@@ -357,17 +502,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
         },
       });
     } finally {
-      batch(() => {
-        store.isGenerating.set(false);
-        store.generatingSessionId.set(null);
-      });
-      activeAbort = null;
-      runningDocs = null;
+      setRunning(sessionId, false);
+      setOverlay(sessionId, null);
+      run.docs = null;
       hooks.onActivity();
-      if (store.activeSessionId() !== sessionId) {
-        updateSession(sessionId, (s) => ({ ...s, unread: true }));
+      if ((store.localThreadsStash()?.activeSessionId ?? store.activeSessionId()) !== sessionId) {
+        updateOwn(sessionId, (s) => ({ ...s, unread: true }));
       }
-      const finished = store.sessions().find((s) => s.id === sessionId);
+      const finished = ownThread(sessionId);
       const latest = lastReply(finished);
       if (!abort.signal.aborted && finished && latest && (latest.content || latest.error)) {
         hooks.onNotifyIfBackground(
@@ -378,9 +520,85 @@ export function createTurnController(hooks: TurnControllerHooks) {
           sessionId,
         );
       }
+      await copies.settle(sessionId);
     }
   }
 
+  /** Has the paired computer answer in `target`. Resolves with what went wrong, or null. */
+  async function sendToComputer(
+    remoteCfg: RemoteDesktopConfig,
+    target: Session,
+    text: string,
+    images: ImageAttachment[],
+  ): Promise<string | null> {
+    const sent: ChatMessage = {
+      id: nextId("msg"),
+      role: "user",
+      content: text,
+      images: images.length > 0 ? images : undefined,
+    };
+    // While something runs the desktop queues the request, and the queue is shown instead
+    const showsNow = !store.runningIds().includes(target.id) || target.messages.length === 0;
+    const label = requestLabel(text, images);
+    const queuedText = label.slice(0, 200);
+    const optQueueId = !showsNow ? nextId("opt-q") : "";
+    // The computer's threads are about to replace the list, and it does not have this one yet
+    if (!store.localThreadsStash() && target.messages.length === 0) {
+      store.phoneThreadIds.update((ids) => [...ids.filter((id) => id !== target.id), target.id]);
+    }
+    if (showsNow) {
+      updateSession(target.id, (s) => ({
+        ...s,
+        title: s.messages.length === 0 ? label.slice(0, 32) : s.title,
+        updatedAt: Date.now(),
+        messages: [...s.messages, sent],
+      }));
+    } else {
+      if (images.length > 0) {
+        cacheRemoteQueuedImages(target.id, queuedText, images, !text);
+      }
+      store.queued.update((list) => [
+        ...list,
+        { id: optQueueId, sessionId: target.id, text: queuedText, supplement: false },
+      ]);
+    }
+    try {
+      await sendRemotePrompt(remoteCfg, text, target.id, images);
+      if (optQueueId) {
+        // Drop optimistic placeholder once desktop has had time to push either st.queued or st.sessions
+        setTimeout(() => {
+          store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
+        }, 1500);
+      }
+    } catch (err) {
+      const alreadyConfirmed =
+        Boolean(optQueueId) &&
+        store
+          .queued()
+          .some(
+            (q) =>
+              !q.id.startsWith("opt-q-") &&
+              q.sessionId === target.id &&
+              q.text === queuedText,
+          );
+      if (optQueueId) {
+        store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
+      }
+      if (alreadyConfirmed) return null;
+      updateSession(target.id, (s) => {
+        const messages = s.messages.filter((m) => m.id !== sent.id);
+        return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
+      });
+      const error = err instanceof Error ? err.message : String(err);
+      return tr(store.locale(), "notices.desktopSendFailed", { error });
+    }
+    return null;
+  }
+
+  /**
+   * `overrideWorkspaceDir` comes with what has waited for this device. It is answered here, even if a
+   * computer was paired since.
+   */
   async function sendPrompt(
     overrideText?: string,
     targetSessionId?: string,
@@ -402,158 +620,125 @@ export function createTurnController(hooks: TurnControllerHooks) {
     if (!text && !hasPendingImages) return;
     if (fromComposer) forgetRunRequest(targetSessionId ?? composerId);
 
-    // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
-    const remoteCfg = !desktop ? store.remoteDesktop() : null;
-    if (remoteCfg) {
-      const target = store.sessions().find((s) => s.id === targetSessionId) ?? store.activeSession();
-      const sent: ChatMessage = {
+    if (store.isLaunching() || isAwaitingComputer) {
+      // The model, its key and the paired computer are not known yet
+      const heldFor = targetSessionId ?? composerId;
+      // The threads of a paired computer replace the list as soon as it answers
+      if (!desktop) store.phoneThreadIds.update((ids) => [...ids.filter((id) => id !== heldFor), heldFor]);
+      queuedEntries.push({
         id: nextId("msg"),
-        role: "user",
-        content: text,
-        images: pendingImgs.length > 0 ? pendingImgs : undefined,
-      };
-      // While something runs the desktop queues the request, and the queue is shown instead
-      const showsNow = !store.isGenerating() || target.messages.length === 0;
-      const label = requestLabel(text, pendingImgs);
-      const queuedText = label.slice(0, 200);
-      const optQueueId = !showsNow ? nextId("opt-q") : "";
-      takeComposerInput();
-      if (showsNow) {
-        updateSession(target.id, (s) => ({
-          ...s,
-          title: s.messages.length === 0 ? label.slice(0, 32) : s.title,
-          updatedAt: Date.now(),
-          messages: [...s.messages, sent],
-        }));
-      } else {
-        if (pendingImgs.length > 0) {
-          cacheRemoteQueuedImages(target.id, queuedText, pendingImgs, !text);
-        }
-        store.queued.update((list) => [
-          ...list,
-          { id: optQueueId, sessionId: target.id, text: queuedText, supplement: false },
-        ]);
-      }
-      try {
-        await sendRemotePrompt(remoteCfg, text, target.id, pendingImgs);
-        if (optQueueId) {
-          // Drop optimistic placeholder once desktop has had time to push either st.queued or st.sessions
-          setTimeout(() => {
-            store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
-          }, 1500);
-        }
-      } catch (err) {
-        const alreadyConfirmed =
-          Boolean(optQueueId) &&
-          store
-            .queued()
-            .some(
-              (q) =>
-                !q.id.startsWith("opt-q-") &&
-                q.sessionId === target.id &&
-                q.text === queuedText,
-            );
-        if (optQueueId) {
-          store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
-        }
-        if (alreadyConfirmed) return;
-        updateSession(target.id, (s) => {
-          const messages = s.messages.filter((m) => m.id !== sent.id);
-          return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
-        });
-        const msg = err instanceof Error ? err.message : String(err);
-        if (fromComposer) returnToComposer(composerId, text, pendingImgs);
-        showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
-      }
-      return;
-    }
-
-    const intendedSessionId = targetSessionId ?? store.activeSession().id;
-
-    if (store.isGenerating() || turnLock) {
-      const entry: QueuedPrompt = {
-        id: nextId("msg"),
-        sessionId: intendedSessionId,
+        sessionId: heldFor,
         text,
         images: pendingImgs,
-        workspaceDir: workspaceForSession(intendedSessionId),
-        supplement: canJoinRunningReply(intendedSessionId, text, pendingImgs),
-      };
+        supplement: false,
+      });
       takeComposerInput();
-      // Only loaded threads are saved, and a waiting request must survive the app closing
-      void ensureMessagesLoaded(intendedSessionId);
-      const isRunningThread = intendedSessionId === store.generatingSessionId();
-      if (store.midStreamBehavior() === "steer" && isRunningThread) {
-        queuedEntries.unshift(entry);
-        syncQueued();
-        activeAbort?.abort();
-        showNotice(tr(store.locale(), "notices.steeringNow"));
-      } else {
-        queuedEntries.push(entry);
-        syncQueued();
-        if (!entry.supplement) showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
-      }
+      syncQueued();
       return;
     }
 
-    const slash = resolveExactSlashCommand(text, store.customSkills());
-    if (slash) {
-      const queued = fromComposer
-        ? undefined
-        : {
-            id: nextId("msg"),
-            sessionId: intendedSessionId,
-            text,
-            images: pendingImgs,
-            workspaceDir: overrideWorkspaceDir ?? workspaceForSession(intendedSessionId),
-            supplement: false,
-          };
-      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), queued);
-      // A command that starts no turn would otherwise leave the rest of the queue waiting.
-      if (!turnLock && !store.isGenerating()) drainQueuedPrompt();
+    // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
+    const remoteCfg = !desktop && overrideWorkspaceDir === undefined ? store.remoteDesktop() : null;
+    if (remoteCfg) {
+      const target = targetSessionId
+        ? store.sessions().find((s) => s.id === targetSessionId)
+        : store.activeSession();
+      takeComposerInput();
+      const problem = target
+        ? await sendToComputer(remoteCfg, target, text, pendingImgs)
+        : tr(store.locale(), "notices.threadGone");
+      if (problem === null) return;
+      returnToComposer(fromComposer ? composerId : (target?.id ?? composerId), text, pendingImgs);
+      showNotice(problem);
       return;
     }
 
-    const workspaceDir = overrideWorkspaceDir ?? workspaceForSession(intendedSessionId);
-    rememberExplicit(text, workspaceDir);
-
-    turnLock = true;
-    startingEntry = {
+    const sessionId = targetSessionId ?? store.activeSession().id;
+    const entry: QueuedPrompt = {
       id: nextId("msg"),
-      sessionId: intendedSessionId,
+      sessionId,
       text,
       images: pendingImgs,
-      workspaceDir,
+      workspaceDir: overrideWorkspaceDir ?? workspaceForSession(sessionId),
       supplement: false,
     };
-    store.startingSessionId.set(intendedSessionId);
     takeComposerInput();
+    const isCommand = resolveExactSlashCommand(text, store.customSkills()) !== null;
+    // What a queued command sends comes before the rest of the queue
+    const isBehind = overrideWorkspaceDir === undefined && isWaiting(sessionId);
+    if (!isBehind && !(isCommand ? runs.has(sessionId) : hasNoRoom(sessionId))) {
+      await startEntry(entry, fromComposer);
+      return;
+    }
+
+    // Only loaded threads are saved, and a waiting request must survive the app closing
+    void ensureMessagesLoaded(sessionId);
+    const supplement = canJoinRunningReply(sessionId, text, pendingImgs);
+    if (overrideWorkspaceDir !== undefined) {
+      queuedEntries.unshift(entry);
+      syncQueued();
+    } else if (store.midStreamBehavior() === "steer" && store.ownWork().runningIds.includes(sessionId)) {
+      queuedEntries.unshift(entry);
+      syncQueued();
+      runs.get(sessionId)?.abort.abort();
+      showNotice(tr(store.locale(), "notices.steeringNow"));
+    } else {
+      queuedEntries.push({ ...entry, supplement });
+      syncQueued();
+      if (supplement) return;
+      const isFull = !runs.has(sessionId) && runs.size >= MAX_RUNS;
+      showNotice(
+        isFull
+          ? tr(store.locale(), "notices.waitsForRoom", { count: MAX_RUNS })
+          : `${store.t().queuedLabel} (${queuedEntries.filter((e) => e.sessionId === sessionId).length})`,
+      );
+    }
+  }
+
+  /** Runs a command, or has a request answered. There has to be room for it. */
+  async function startEntry(entry: QueuedPrompt, fromComposer: boolean): Promise<void> {
+    const { sessionId, text, images } = entry;
+    const workspaceDir = entry.workspaceDir ?? workspaceForSession(sessionId);
+    const slash = resolveExactSlashCommand(text, store.customSkills());
+    if (slash) {
+      const queued = fromComposer ? undefined : { ...entry, workspaceDir };
+      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), queued);
+      // A command that starts no turn would otherwise leave the rest of the queue waiting
+      drainQueue();
+      return;
+    }
+
+    const run = beginRun(sessionId, entry);
     try {
-      if (!(await ensureMessagesLoaded(intendedSessionId))) {
-        returnToComposer(intendedSessionId, text, pendingImgs);
+      if (!(await ensureMessagesLoaded(sessionId))) {
+        returnToComposer(sessionId, text, images);
         return;
       }
+      const folder = await takeFolder(run, workspaceDir);
+      if (folder === null && ownThread(sessionId)) {
+        run.entry = null;
+        queuedEntries.unshift({ ...entry, waitsForFolder: run.wanted });
+        syncQueued();
+        showNotice(tr(store.locale(), "notices.waitsForFolder", { folder: folderName(workspaceDir) }));
+        return;
+      }
+      rememberExplicit(text, workspaceDir);
       const modelProblem = await ensureLocalModel();
       if (modelProblem) {
-        startingEntry = null;
+        run.entry = null;
         if (fromComposer) {
-          returnToComposer(composerId, text, pendingImgs);
+          returnToComposer(sessionId, text, images);
         } else {
           // Nobody may be watching, so the item itself has to say why nothing happened
           const requestId = nextId("msg");
-          noteRunRequest(store, intendedSessionId, requestId);
-          updateSession(intendedSessionId, (s) => ({
+          noteRunRequest(store, sessionId, requestId);
+          updateOwn(sessionId, (s) => ({
             ...s,
-            title: s.messages.length === 0 ? titleFrom(requestLabel(text, pendingImgs)) : s.title,
+            title: s.messages.length === 0 ? titleFrom(requestLabel(text, images)) : s.title,
             updatedAt: Date.now(),
             messages: [
               ...s.messages,
-              {
-                id: requestId,
-                role: "user",
-                content: text,
-                images: pendingImgs.length > 0 ? pendingImgs : undefined,
-              },
+              { id: requestId, role: "user", content: text, images: images.length > 0 ? images : undefined },
               { id: nextId("msg"), role: "assistant", content: "", error: modelProblem },
             ],
           }));
@@ -561,11 +746,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
         return;
       }
 
-      const imgs = pendingImgs;
-      const cur = store.sessions().find((s) => s.id === intendedSessionId);
-      if (!cur) {
+      const cur = ownThread(sessionId);
+      if (!cur || folder === null) {
         // The deletion can still be undone
-        returnToComposer(intendedSessionId, text, pendingImgs);
+        returnToComposer(sessionId, text, images);
         showNotice(tr(store.locale(), "notices.threadGone"));
         return;
       }
@@ -573,55 +757,50 @@ export function createTurnController(hooks: TurnControllerHooks) {
         id: nextId("msg"),
         role: "user",
         content: text,
-        images: imgs.length > 0 ? imgs : undefined,
+        images: images.length > 0 ? images : undefined,
       };
-      const nextTitle =
-        cur.messages.length === 0 ? titleFrom(requestLabel(text, imgs)) : cur.title;
-
-      startingEntry = null;
-      const isNewRun = noteRunRequest(store, cur.id, userMsg.id);
-      updateSession(cur.id, (s) => {
+      run.entry = null;
+      const isNewRun = noteRunRequest(store, sessionId, userMsg.id);
+      updateOwn(sessionId, (s) => {
         const next = {
           ...s,
-          title: nextTitle,
+          title: s.messages.length === 0 ? titleFrom(requestLabel(text, images)) : s.title,
           updatedAt: Date.now(),
           messages: [...s.messages, userMsg],
         };
         return isNewRun ? compactForNewRun(next) : next;
       });
 
-      await runAssistantTurn(cur.id, text, imgs, workspaceDir);
+      await runAssistantTurn(run, text, images, folder, workspaceDir);
     } catch (err) {
-      if (startingEntry) returnToComposer(intendedSessionId, text, pendingImgs);
+      if (run.entry) returnToComposer(sessionId, text, images);
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
-      turnLock = false;
-      startingEntry = null;
-      store.startingSessionId.set(null);
-      drainQueuedPrompt();
+      endRun(run);
     }
   }
 
   /** Stops the running reply so that this thread's own queued prompt goes next. */
   function steerNow(sessionId: string) {
-    const at = queuedEntries.findIndex((e) => e.sessionId === sessionId);
-    if (at < 0 || store.generatingSessionId() !== sessionId) return;
-    queuedEntries.unshift(...queuedEntries.splice(at, 1));
-    syncQueued();
-    activeAbort?.abort();
+    if (!isWaiting(sessionId) || !store.ownWork().runningIds.includes(sessionId)) return;
+    runs.get(sessionId)?.abort.abort();
   }
 
-  function drainQueuedPrompt() {
-    const nextQueued = queuedEntries.shift();
-    syncQueued();
-    if (nextQueued) {
-      void sendPrompt(
-        nextQueued.text,
-        nextQueued.sessionId,
-        nextQueued.images,
-        nextQueued.workspaceDir,
-      );
+  /** Starts what waits and can start now. Within a thread nothing overtakes. */
+  function drainQueue() {
+    if (store.isLaunching() || isAwaitingComputer) return;
+    const seen = new Set<string>();
+    for (const entry of [...queuedEntries]) {
+      const { sessionId, waitsForFolder } = entry;
+      if (seen.has(sessionId) || !queuedEntries.includes(entry)) continue;
+      seen.add(sessionId);
+      const isCommand = resolveExactSlashCommand(entry.text, store.customSkills()) !== null;
+      if (isCommand ? runs.has(sessionId) : hasNoRoom(sessionId)) continue;
+      if (waitsForFolder && isFolderTaken(waitsForFolder)) continue;
+      queuedEntries.splice(queuedEntries.indexOf(entry), 1);
+      void startEntry({ ...entry, waitsForFolder: undefined, supplement: false }, false);
     }
+    syncQueued();
   }
 
   function removeQueued(id: string): QueuedPrompt | undefined {
@@ -647,13 +826,12 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
     queuedEntries.splice(0, queuedEntries.length, ...kept);
     syncQueued();
-    const running = store.generatingSessionId();
-    if (running && gone.has(running)) activeAbort?.abort();
+    for (const id of store.ownWork().runningIds) if (gone.has(id)) runs.get(id)?.abort.abort();
     return () => {
       if (dropped.length === 0) return;
       queuedEntries.push(...dropped);
       syncQueued();
-      if (!store.isGenerating() && !turnLock) drainQueuedPrompt();
+      drainQueue();
     };
   }
 
@@ -694,8 +872,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
   }
 
   async function handleRegenerate(assistantMsgId: string) {
-    if (store.isGenerating() || turnLock) return;
+    if (store.isLaunching()) {
+      afterLaunch.push(() => void handleRegenerate(assistantMsgId));
+      return;
+    }
     let cur = store.activeSession();
+    if (hasNoRoom(cur.id)) {
+      const isFull = !runs.has(cur.id) && runs.size >= MAX_RUNS;
+      const why = isFull ? "notices.retryWhileFull" : "notices.retryWhileBusy";
+      showNotice(tr(store.locale(), why, { count: MAX_RUNS }));
+      return;
+    }
     const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
     if (cur.messages[idx - 1].role !== "user") return;
@@ -729,12 +916,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
               },
             ]
           : [];
-    turnLock = true;
-    store.startingSessionId.set(cur.id);
+    const run = beginRun(cur.id, null);
     try {
+      const project = workspaceForSession(cur.id);
+      const folder = await takeFolder(run, project);
+      if (folder === null) {
+        showNotice(tr(store.locale(), "notices.retryWhileFolderBusy", { folder: folderName(project) }));
+        return;
+      }
       const modelProblem = await ensureLocalModel();
       if (modelProblem) {
-        updateSession(cur.id, (s) => ({
+        updateOwn(cur.id, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
             m.id === oldAssistant.id && (m.error || !m.content) ? { ...m, error: modelProblem } : m,
@@ -742,19 +934,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
         }));
         return;
       }
-      updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
+      updateOwn(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
       await runAssistantTurn(
-        cur.id,
+        run,
         wholeRequest(prevUser.content, oldAssistant.supplements),
         prevUser.images ?? [],
-        workspaceForSession(cur.id),
+        folder,
+        project,
         priorVersions,
         oldAssistant.supplements,
       );
     } finally {
-      turnLock = false;
-      store.startingSessionId.set(null);
-      drainQueuedPrompt();
+      endRun(run);
     }
   }
 
@@ -766,8 +957,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
       messages: s.messages.map((m) => {
         if (m.id !== msgId || !m.versions || !m.versions[versionIndex]) return m;
         const v = m.versions[versionIndex];
+        const shown = m.activeVersionIndex ?? m.versions.length - 1;
+        // The message knows best how the version on screen ended
+        const { error, errorFix, interrupted, truncated } = m;
         return {
           ...m,
+          versions: m.versions.map((version, i) =>
+            i === shown ? { ...version, error, errorFix, interrupted, truncated } : version,
+          ),
           supplements: v.supplements,
           content: v.content,
           reasoning: v.reasoning,
@@ -780,36 +977,89 @@ export function createTurnController(hooks: TurnControllerHooks) {
           modelName: v.modelName,
           interrupted: v.interrupted,
           truncated: v.truncated,
-          error: undefined,
+          error: errorOfVersion(v),
+          errorFix: v.errorFix,
           activeVersionIndex: versionIndex,
         };
       }),
     }));
   }
 
-  function abortActiveTurn() {
+  function abortTurn(sessionId: string) {
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg) {
-      void sendRemoteAbort(remoteCfg, store.activeSession().id).catch((err) =>
+      void sendRemoteAbort(remoteCfg, sessionId).catch((err) =>
         showNotice(err instanceof Error ? err.message : String(err)),
       );
       return;
     }
-    activeAbort?.abort();
+    if (store.ownWork().runningIds.includes(sessionId)) runs.get(sessionId)?.abort.abort();
   }
+
+  const copies = createWorkCopyActions({
+    store,
+    showNotice,
+    ownThread,
+    updateOwn,
+    workCopies: hooks.workCopies,
+    ensureMessagesLoaded,
+    refreshWorkspaceFiles: hooks.refreshWorkspaceFiles,
+    isFolderTaken: (folder) => [...runs.values()].some((run) => run.folder !== "" && overlaps(run.folder, folder)),
+    isAnswering: (sessionId) => runs.has(sessionId),
+    onFree: drainQueue,
+  });
 
   return {
     sendPrompt,
     handleRegenerate,
     handleSwitchVersion,
-    abortActiveTurn,
+    abortTurn,
+    mergeCopy: copies.merge,
+    discardCopy: copies.discard,
     editQueued,
     removeQueued,
     steerNow,
     discardSessions,
     ensureMessagesLoaded,
+    /** Deals with what was asked for while the app was starting. */
+    async startWaiting(): Promise<void> {
+      for (const run of afterLaunch.splice(0)) run();
+      if (!isPaired()) {
+        drainQueue();
+        return;
+      }
+      if (queuedEntries.length === 0) return;
+      isAwaitingComputer = true;
+      try {
+        const deadline = Date.now() + CONNECT_WAIT_MS;
+        while (isPaired() && !store.remoteConnected() && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        while (queuedEntries.length > 0) {
+          const { id, text, sessionId, images } = queuedEntries[0];
+          const cfg = store.remoteDesktop();
+          const target = store.sessions().find((s) => s.id === sessionId);
+          const problem =
+            cfg && target
+              ? await sendToComputer(cfg, target, text, images)
+              : tr(store.locale(), "notices.threadGone");
+          if (problem !== null) {
+            // The later ones may build on it, so they come back as well, in the order they were written
+            for (const e of queuedEntries.splice(0).reverse()) returnToComposer(e.sessionId, e.text, e.images);
+            syncQueued();
+            showNotice(problem);
+            return;
+          }
+          removeQueued(id);
+          // The list on screen is the computer's by now
+          store.queued.update((list) => list.filter((q) => q.id !== id));
+        }
+      } finally {
+        isAwaitingComputer = false;
+      }
+    },
     /** Everything sent that is not in a thread yet, in the order it will run. */
     waitingEntries: (): readonly QueuedPrompt[] =>
-      startingEntry ? [startingEntry, ...queuedEntries] : queuedEntries,
+      [...[...runs.values()].flatMap((run) => run.entry ?? []), ...queuedEntries],
   };
 }

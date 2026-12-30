@@ -34,12 +34,16 @@ export const mayControlScreen = () =>
 export const latestState = () => latestFull;
 /** The state without what a phone says it has: `<sessionsRev> <run> <content length> <reasoning length>`. */
 export function stateFor(known: string): RemoteDesktopSnapshot | null {
-  if (!latestFull || !known) return latestFull;
+  if (!latestFull) return null;
+  // It may be kept for long; the phone compares this with its own clock
+  const sentAt = Date.now();
+  if (!known) return { ...latestFull, sentAt };
   const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
   const { sessions, ...rest } = latestFull;
   const text = latestFull.streamingOverlay;
   return {
     ...rest,
+    sentAt,
     ...(sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions }),
     streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) }),
   };

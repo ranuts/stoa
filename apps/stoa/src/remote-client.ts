@@ -67,7 +67,7 @@ export class RemoteHttpError extends Error {
   /** The relay's or desktop's own name for the refusal, when it gave one. */
   readonly code: string;
   constructor(status: number, message?: string, code = "") {
-    super(message ?? `Desktop bridge HTTP ${status}`);
+    super(message ?? tr(locale, "remoteProblem.requestFailed", { status }));
     this.name = "RemoteHttpError";
     this.status = status;
     this.code = code;
@@ -426,7 +426,7 @@ export function connectRemoteDesktopWs(
     endAll();
     toldRun = "";
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
-    failPendingCommands("Connection to desktop lost");
+    failPendingCommands(tr(locale, "remoteProblem.connectionLost"));
     handlers.onConnectionChange?.(false);
     if (!wasOpen) void explainFailure();
     const wait = backoffMs + Math.floor(Math.random() * 400);
@@ -437,7 +437,7 @@ export function connectRemoteDesktopWs(
   const giveUp = (reason: "revoked" | "unauthorized") => {
     closed = true;
     endAll();
-    failPendingCommands(reason === "revoked" ? "Device disconnected by desktop" : "Pairing expired");
+    failPendingCommands(tr(locale, "remoteProblem.pairingEnded"));
     handlers.onRevoked?.(reason);
   };
 
@@ -506,7 +506,7 @@ export function connectRemoteDesktopWs(
         })
         .catch(() => undefined);
     } else if (msg.type === "undelivered" && msg.id) {
-      pendingCommands.get(msg.id)?.failed("The desktop is offline.");
+      pendingCommands.get(msg.id)?.failed(tr(locale, "remoteProblem.desktopOffline"));
     } else if (msg.type === "too_large") {
       // The relay did not read the message, so it cannot name it
       const limit = msg.limit ?? 0;
@@ -625,7 +625,7 @@ export function connectRemoteDesktopWs(
     close: () => {
       closed = true;
       endAll();
-      failPendingCommands("Connection closed");
+      failPendingCommands(tr(locale, "remoteProblem.connectionLost"));
     },
   };
 }
@@ -738,14 +738,17 @@ async function sendRemoteCommand(
   payload: Record<string, unknown> & { type: string },
 ): Promise<{ ok: boolean; error?: string }> {
   if (!cfg.e2eeKey) {
-    throw new Error("This pairing has no encryption key. Pair again with a new link from the desktop.");
+    throw new Error(tr(locale, "remoteProblem.noKey"));
   }
   let result = await deliverCommand(cfg, cfg.e2eeKey, payload);
   if (result.stale) result = await deliverCommand(cfg, cfg.e2eeKey, payload);
   if (!result.ok) {
     throw new RemoteHttpError(
       400,
-      refusalText(result.code) ?? refusalText(result.error === OLD_DESKTOP_REFUSAL ? "unsupported" : "") ?? result.error ?? "The desktop refused this command.",
+      refusalText(result.error === OLD_DESKTOP_REFUSAL ? "unsupported" : result.code) ??
+        (result.error
+          ? tr(locale, "remoteProblem.refusedBecause", { error: result.error })
+          : tr(locale, "remoteProblem.refused")),
       result.code,
     );
   }
@@ -777,14 +780,14 @@ async function deliverCommand(
     return (await res.json()) as CommandAnswer;
   }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
-    throw new Error("Not connected to the desktop. Try again once the connection is back.");
+    throw new Error(tr(locale, "remoteProblem.notConnected"));
   }
   const ws = activeMobileWs;
   const ackTimeoutMs = body.length > 64 * 1024 ? 20_000 : COMMAND_ACK_TIMEOUT_MS;
   return new Promise<CommandAnswer>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCommands.delete(envelope.iv);
-      reject(new Error("The desktop did not confirm. Check it before sending again."));
+      reject(new Error(tr(locale, "remoteProblem.notConfirmed")));
     }, ackTimeoutMs);
     const settle = (finish: () => void) => {
       clearTimeout(timer);
@@ -800,7 +803,7 @@ async function deliverCommand(
     try {
       ws.send(body);
     } catch (err) {
-      settle(() => reject(err instanceof Error ? err : new Error(String(err))));
+      settle(() => reject(new Error(tr(locale, "remoteProblem.notConnected"), { cause: err })));
     }
   });
 }
@@ -810,7 +813,12 @@ async function toRemoteHttpError(res: Response): Promise<RemoteHttpError> {
   // Only pictures get that large, and the desktop did not read far enough to say so
   const fallback = res.status === 413 ? "images_too_large" : "";
   const code = typeof body?.error?.code === "string" ? body.error.code : fallback;
-  return new RemoteHttpError(res.status, refusalText(code), code);
+  const isUnknownPhone = !code && (res.status === 401 || res.status === 403);
+  return new RemoteHttpError(
+    res.status,
+    refusalText(code) ?? (isUnknownPhone ? tr(locale, "remoteProblem.pairingEnded") : undefined),
+    code,
+  );
 }
 
 async function fetchRemoteJson<T>(
@@ -832,9 +840,10 @@ async function requestRemote(
 ): Promise<Response> {
   const { base, key } = splitRemoteUrl(cfg.url);
   const ident = await getMobileClientIdentity();
-  return fetch(`${base}${path}`, {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const request: RequestInit = {
     ...init,
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: deadline,
     headers: {
       Authorization: `Bearer ${cfg.token}`,
       "X-Stoa-Client-Id": ident.id,
@@ -844,7 +853,14 @@ async function requestRemote(
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
-  });
+  };
+  try {
+    return await fetch(`${base}${path}`, request);
+  } catch (err) {
+    // Nobody answered in time, so a command may have arrived all the same
+    const isUnsure = init?.method === "POST" && deadline.aborted;
+    throw new Error(tr(locale, isUnsure ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable"), { cause: err });
+  }
 }
 
 const PIN_REQUEST_TIMEOUT_MS = 8000;
@@ -1112,7 +1128,7 @@ export async function fetchRemoteScreenFrame(cfg: RemoteDesktopConfig): Promise<
     // The key is right, so only the time in the picture is not
     throw new RemoteHttpError(400, refusalText("clock"), "clock");
   }
-  if (!frame) throw new Error("Could not decrypt the screen image. Pair with the desktop again.");
+  if (!frame) throw new Error(tr(locale, "remoteProblem.screenUnreadable"));
   return frame;
 }
 

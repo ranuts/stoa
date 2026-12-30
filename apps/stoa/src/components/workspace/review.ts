@@ -1,8 +1,7 @@
 import { batch, signal } from "nsh";
 import { hasUndoableBackup } from "../../harness/hitl";
 import { tr, type Locale } from "../../i18n";
-import { resolveToolPath } from "../../harness";
-import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
+import { changedFiles, fileEdits, isWriteStep, type ChangedFile } from "../../task-state";
 import type { Session, ToolCallRecord } from "../../types";
 import { writeDiff } from "../task/ChangedFiles";
 import type { DiffComments, LineComment } from "./LineComment";
@@ -40,7 +39,7 @@ type WriteLine = Pick<ReviewLine, "text" | "number"> & { isNote: boolean };
 function writeLines(w: ToolCallRecord): WriteLine[] {
   const diff = writeDiff(w, Infinity);
   if (!diff) return [];
-  const whole = w.name === "write_text_file" ? writeArgs(w).after.split(/\r?\n/) : null;
+  const whole = w.name === "write_text_file" ? (fileEdits(w)[0]?.after ?? "").split(/\r?\n/) : null;
   let at = 0;
   return diff.split("\n").map((text) => {
     const skipped = SKIPPED.exec(text);
@@ -71,7 +70,7 @@ export function reviewLines(file: ChangedFile): ReviewLine[] {
 export function writesKey(session: Session | null): string {
   return (session?.messages ?? [])
     .flatMap((m) => m.toolCalls ?? [])
-    .filter((c) => c.result !== undefined && (c.name === "write_text_file" || c.name === "edit_file"))
+    .filter((c) => c.result !== undefined && isWriteStep(c))
     .map((c) => `${c.id}:${hasUndoableBackup(c.id)}`)
     .join("\n");
 }
@@ -161,11 +160,4 @@ export function commentsMessage(
     return `${c.path}${number ? `:${number}` : ""}\n> ${quote}\n\n${c.text}`;
   });
   return [tr(locale, "changes.commentIntro"), ...blocks].join("\n\n");
-}
-
-/** The path as seen from the workspace folder; a file outside it keeps its whole path. */
-export function pathInWorkspace(path: string, rootDir: string): string {
-  const root = rootDir && resolveToolPath(rootDir);
-  const full = resolveToolPath(path, rootDir || undefined);
-  return root && full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
 }

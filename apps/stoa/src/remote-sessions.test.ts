@@ -365,3 +365,14 @@ test("while a reply runs the threads are sent now and then, but at once when som
   // The reply ended
   expect(gate("a?", false, 13_200)).toBe(0);
 });
+
+test("a phone is told that a reply was cut off, however little of it is sent", () => {
+  const cut = toRemoteSessions([thread("a", 1, { truncated: true })], ["a"])[0].messages[1];
+  expect(Object.entries(cut ?? {})).toContainEqual(["truncated", true]);
+  const long = toRemoteSessions([thread("a", 1, { truncated: true, content: "x".repeat(1_600_000) })], ["a"])[0].messages[1];
+  expect([long?.shortened, Object.entries(long ?? {}).some(([k, v]) => k === "truncated" && v === true)]).toEqual([true, true]);
+  const short = fitSessions([thread("a", 1, { truncated: true, content: "x".repeat(150_000) })], ["a"], [], 100_000)[0].messages[1];
+  expect(JSON.stringify(short)).toContain('"truncated":true');
+  // Nothing is added to a whole one, as before
+  expect(JSON.stringify(toRemoteSessions([thread("a", 1)], ["a"])).includes("truncated")).toBe(false);
+});

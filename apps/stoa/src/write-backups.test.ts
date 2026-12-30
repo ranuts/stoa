@@ -150,6 +150,7 @@ test("a file that is too large says so instead of offering undo", async () => {
 
 test("a rewritten file that was too large does not pass for a new one", async () => {
   const app = await open("./large-rewrite.fixture.tsx", { platform: "macos", width: 900, height: 900 });
+  await app.press(en.task.seeChanges);
   const notes = () => app.texts().filter((text) => text === en.changes.earlierTextMissing).length;
   for (let i = 0; i < 100 && notes() < 2; i++) await new Promise((r) => setTimeout(r, 10));
   expect(notes()).toBe(2);

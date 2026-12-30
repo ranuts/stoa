@@ -1,5 +1,6 @@
 import { recordProviderFailure, recordProviderSuccess } from "../inference/provider-pool";
 import * as fs from "fs/promises";
+import en from "../../locales/en.json";
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
@@ -9,6 +10,7 @@ import { hasUndoableBackup, undoFileWrite } from "./hitl";
 import { isProviderCoolingDown, resetProviderPoolForTests } from "../inference/provider-pool";
 import { makeSession, nextId } from "../store/useAppStore";
 import { removeTestDir, setDataDir } from "../test-fs";
+import { changedFiles } from "../task-state";
 import type { ChatMessage, Session } from "../types";
 
 type Call = { id?: string; name: string; args: Record<string, unknown> };
@@ -581,4 +583,104 @@ test("a CLI that may only look does not hand the work to a model that may act", 
   expect([await run("plan", true), await run("plan", false)]).toEqual([[0, 0], [0, 0]]);
   expect(await run(undefined, true)).toEqual([1, 1]);
   resetProviderPoolForTests();
+});
+
+/** As OpenAI says it now: what it means stands at the end. */
+const TOO_LONG: Reply = {
+  status: 400,
+  text: JSON.stringify({
+    error: { message: "The request could not be served as it was sent. ".repeat(5), type: "invalid_request_error", param: "input", code: "context_length_exceeded" },
+  }),
+};
+const longTalk = () => Array.from({ length: 10 }, (_, i) => message(i % 2 ? "assistant" : "user", `${i} ${"word ".repeat(1000)}`));
+const sizeOf = (s: Sent) => JSON.stringify(s.messages).length;
+
+test("a conversation the model cannot take is shortened and sent again, once", async () => {
+  const { sent, reply, notices } = await runTurn([TOO_LONG, { text: "Here you are." }], {}, longTalk());
+  expect(sent.length).toBe(2);
+  expect(sizeOf(sent[1]) < sizeOf(sent[0]) / 2).toBe(true);
+  expect(sent[1].messages.at(-1)?.content).toContain("go");
+  expect([reply?.content, reply?.error]).toEqual(["Here you are.", undefined]);
+  expect(notices).toEqual([en.notices.contextOverflowRetry]);
+
+  const still = await runTurn([TOO_LONG], {}, longTalk());
+  expect(still.sent.length).toBe(2);
+  expect(still.reply?.error).toContain(en.errors.tooLong);
+});
+
+test("too long after a step, the request is sent again without running the step again", async () => {
+  let runs = 0;
+  const step = { calls: [{ name: "mcp_srv__get_report", args: {} }] };
+  const over: Partial<AgentTurnContext> = {
+    callExtraMcpTool: async (name) => (name === "mcp_srv__get_report" ? `report ${++runs} ${"x".repeat(5000)}` : null),
+  };
+  const { sent, reply, toolResults } = await runTurn([step, TOO_LONG, { text: "Done." }], over, longTalk());
+  expect([sent.length, runs, reply?.content, reply?.error]).toEqual([3, 1, "Done.", undefined]);
+  expect(sizeOf(sent[2]) < sizeOf(sent[1])).toBe(true);
+  expect(toolResults.length).toBe(1);
+  expect(toolResults[0]).toContain("report 1");
+
+  runs = 0;
+  const still = await runTurn([step, TOO_LONG], over, longTalk());
+  expect([still.sent.length, runs]).toEqual([3, 1]);
+  expect(still.reply?.error).toContain(en.errors.tooLong);
+});
+
+test("a limit of the answer or per minute does not shorten the conversation", async () => {
+  for (const [status, said] of [
+    [400, "max_tokens is too large: 100000. This model supports at most 16384 completion tokens"],
+    [413, "Request too large on tokens per minute (TPM): Limit 6000, Requested 7000"],
+  ] as const) {
+    const { sent, reply } = await runTurn([{ status, text: JSON.stringify({ error: { message: said } }) }], {}, longTalk());
+    expect(sent.length).toBe(1);
+    expect(reply?.error).toContain(said);
+  }
+});
+
+test("a write counts as a changed file once it is done, and never when it was refused", async () => {
+  const write = { calls: [{ name: "write_text_file", args: { path: "a.txt", content: "x" } }] };
+  const done = await runTurn([write, { text: "ok" }], {
+    workspaceDir: dir,
+    permissionMode: () => "ask",
+  });
+  expect(changedFiles(done.reply!).map((f) => f.path)).toEqual(["a.txt"]);
+  const refused = await runTurn([write, { text: "ok" }], {
+    workspaceDir: dir,
+    permissionMode: () => "ask",
+    requestToolApproval: async () => ({ decision: "deny" }),
+  });
+  expect(refused.reply?.toolCalls?.[0]?.status).toBe("error");
+  expect(changedFiles(refused.reply!)).toEqual([]);
+});
+
+test("a step is shown while it still runs", async () => {
+  let shown: string | undefined;
+  let session = { ...makeSession("T"), messages: [message("user", "go")] };
+  await runTurn([{ calls: [{ name: "mcp_srv__look", args: {} }] }, { text: "ok" }], {
+    session,
+    updateSession: (_id, fn) => {
+      session = fn(session);
+    },
+    callExtraMcpTool: async () => {
+      shown = session.messages.at(-1)?.toolCalls?.[0]?.status;
+      return "seen";
+    },
+  });
+  expect(shown).toBe("running");
+  expect(session.messages.at(-1)?.toolCalls?.[0]?.status).toBe("done");
+});
+
+test("a plan that was accepted is a done step", async () => {
+  const plan = { calls: [{ name: "update_plan", args: { steps: [{ title: "Look", status: "done" }] } }] };
+  const { reply } = await runTurn([plan, { text: "ok" }]);
+  expect(reply?.toolCalls?.map((c) => [c.name, c.status])).toEqual([["update_plan", "done"]]);
+});
+
+test("going on after a stop tells which step did not finish", async () => {
+  const past: ChatMessage[] = [
+    message("user", "write it"),
+    { ...message("assistant", "Half"), interrupted: true, toolCalls: [{ id: "w", name: "write_text_file", args: "{}", status: "running" }] },
+  ];
+  const { sent } = await runTurn([{ text: "ok" }], {}, past);
+  expect(textOf(sent)).toContain("write_text_file {} (it did not finish)");
 });

@@ -14,7 +14,7 @@ export interface RemoteCommandContext {
   store: AppStore;
   keepDeletedSession: (id: string) => void;
   sendPrompt: (text: string, sessionId?: string, images?: ImageAttachment[]) => void;
-  abortActiveTurn: () => void;
+  abortTurn: (sessionId: string) => void;
   steerQueued?: (sessionId: string) => void;
   removeQueued?: (id: string) => void;
   /** Resolves with whether the thread could be read. */
@@ -84,21 +84,19 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       return;
     }
     case "approval": {
-      const pending = store.pendingApproval();
-      if (pending?.id === cmd.approvalId) {
+      const pending = store.approvals().find((a) => a.id === cmd.approvalId);
+      if (pending) {
         pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
       }
       return;
     }
     case "answer": {
-      const pending = store.pendingAskUser();
-      if (pending?.id === cmd.questionId) pending.resolve(cmd.text);
+      store.questions().find((q) => q.id === cmd.questionId)?.resolve(cmd.text);
       return;
     }
     case "abort": {
-      if (!cmd.sessionId || cmd.sessionId === store.generatingSessionId()) {
-        ctx.abortActiveTurn();
-      }
+      const id = cmd.sessionId || store.runningIds()[0];
+      if (id) ctx.abortTurn(id);
       return;
     }
     case "steer_queued": {

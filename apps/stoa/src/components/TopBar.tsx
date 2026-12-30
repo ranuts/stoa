@@ -55,6 +55,30 @@ export function TopBar(props: TopBarProps) {
           <If
             when={Boolean(props.remoteDeviceName?.())}
             else={
+          <If when={props.isEmptyThread()} else={
+            <View
+              role="button"
+              accessibilityLabel={`${props.sessionTitle()}, ${tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}`}
+              class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
+              onPress={() => {
+                hapticSelection();
+                if (props.isModelReady?.() || !props.onOpenNetwork) props.onOpenModels();
+                else props.onOpenNetwork();
+              }}
+            >
+              <Text class="text-base font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                {props.sessionTitle()}
+              </Text>
+              <View class="flex-row items-center gap-1 max-w-full">
+                <Text class="text-xs text-muted-foreground shrink" style={{ numberOfLines: 1 }}>
+                  {props.isModelReady?.()
+                    ? friendlyModelName(props.modelLabel?.() ?? "") || "Stoa"
+                    : tr(props.locale?.() ?? "en", "mobileOnboard.connectPill")}
+                </Text>
+                <Icon name="chevron-down" size={11} tone="muted" />
+              </View>
+            </View>
+          }>
           <If when={showsModelPill()}>
           <View
             role="button"
@@ -86,6 +110,7 @@ export function TopBar(props: TopBarProps) {
             </Text>
             <Icon name="chevron-down" size={12} tone="muted" />
           </View>
+          </If>
           </If>
             }
           >

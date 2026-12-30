@@ -970,6 +970,21 @@ export async function deleteThreadBackups(
   backupsChanged();
 }
 
+/** The files of a copy are now those of the project, so that is where undo has to look for them. */
+export async function moveThreadBackups(sessionId: string, from: string, to: string): Promise<void> {
+  const index = openBackups();
+  if (!index) return;
+  const names = await fs.readdir(index.dir).catch(() => [] as string[]);
+  for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
+    const file = `${index.dir}/${name}`;
+    const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
+    if (!backup?.fullPath.startsWith(`${from}/`)) continue;
+    await fs.writeFile(file, JSON.stringify({ ...backup, fullPath: `${to}${backup.fullPath.slice(from.length)}` }));
+    index.entries.delete(name.split(".")[1] ?? "");
+  }
+  backupsChanged();
+}
+
 export function hasUndoableBackup(toolCallId: string): boolean {
   const entry = savedBackup(toolCallId);
   return Boolean(entry && !entry.undone && !entry.tooLarge);

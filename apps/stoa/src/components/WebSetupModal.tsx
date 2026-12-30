@@ -7,6 +7,7 @@ import { OverlayModal } from "./ui/OverlayModal";
 export type WebSetupDecision = "connect-chrome" | "open-settings" | "local-only";
 
 export interface PendingWebSetupState {
+  sessionId: string;
   query: string;
   resolve: (decision: WebSetupDecision) => void;
 }

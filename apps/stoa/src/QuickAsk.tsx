@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { explainError } from "./harness/error-help";
 import { isUnreachableError } from "./inference/provider-pool";
-import { streamChat } from "./inference/client";
+import { isCutOff, isRefusal, streamChat } from "./inference/client";
 import { MarkdownBlocks } from "./components/MarkdownBlocks";
 import { tr, type I18nKey, type Locale, type UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
@@ -12,6 +12,8 @@ import { parseStreamingBlocksCached } from "./stream-smooth";
 import type { ChatMessage, CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
 const SYSTEM_PROMPT = "Answer concisely and directly. No filler.";
+/** Stops a local model that never ends. A service gets its own limit (0), as thinking may count towards it. */
+const LOCAL_MAX_TOKENS = 8192;
 
 /** Asks a program on this computer. It may look, but not change anything: nobody could answer it here. */
 async function askCli(
@@ -51,6 +53,8 @@ export function QuickAskPanel(props: QuickAskProps) {
   const attachments = signal<ImageAttachment[]>([]);
   const answer = signal<string>("");
   const error = signal<string>("");
+  /** Why the answer is missing or not whole. */
+  const shortfall = signal<string>("");
   const running = signal<boolean>(false);
   const metrics = signal<TurnMetrics | null>(null);
   const copied = signal<boolean>(false);
@@ -82,6 +86,15 @@ export function QuickAskPanel(props: QuickAskProps) {
     }
   }
 
+  function shortfallOf(result: { finishReason?: string; incomplete?: boolean }): string {
+    const isEmpty = !answer().trim();
+    if (isRefusal(result.finishReason)) return L("notices.modelRefused");
+    if (isCutOff(result.finishReason)) return L(isEmpty ? "quickAsk.emptyCutOff" : "quickAsk.cutOff");
+    if (result.finishReason === "repetition_loop") return L("notices.repetitionLoopStopped");
+    if (result.incomplete) return L("quickAsk.brokeOff");
+    return isEmpty ? L("quickAsk.empty", { model: props.modelName() }) : "";
+  }
+
   async function runQuickAsk() {
     const text = prompt().trim();
     const imgs = attachments();
@@ -89,6 +102,7 @@ export function QuickAskPanel(props: QuickAskProps) {
 
     answer.set("");
     error.set("");
+    shortfall.set("");
     metrics.set(null);
     copied.set(false);
     const ac = new AbortController();
@@ -119,12 +133,15 @@ export function QuickAskPanel(props: QuickAskProps) {
         history,
         enableThinking: false,
         cachePrompt: true,
-        maxTokens: 1024,
+        maxTokens: route === "cloud" ? 0 : LOCAL_MAX_TOKENS,
         temperature: 0.3,
         signal: ac.signal,
         onDelta,
       });
-      if (controller === ac) metrics.set(result.metrics);
+      if (controller === ac) {
+        metrics.set(result.metrics);
+        shortfall.set(shortfallOf(result));
+      }
     } catch (err) {
       if (!ac.signal.aborted) {
         const raw = err instanceof Error ? err.message : String(err);
@@ -283,7 +300,10 @@ export function QuickAskPanel(props: QuickAskProps) {
                 {error()}
               </Text>
             </If>
-            <If when={!running() && !answer() && !error()}>
+            <If when={Boolean(shortfall())}>
+              <Text class="text-xs text-muted-foreground">{shortfall()}</Text>
+            </If>
+            <If when={!running() && !answer() && !error() && !shortfall()}>
               <Text class="text-xs text-muted-foreground">{L("quickAsk.tip", { shortcut: quickAskShortcutLabel() })}</Text>
             </If>
           </View>

@@ -22,6 +22,7 @@ import {
 } from "../ota-updater";
 import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
+import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -44,8 +45,8 @@ interface NavItemDef {
 
 const NAV_ITEMS: NavItemDef[] = [
   { id: "general", icon: "settings", labelKey: "settings.tabGeneral", group: "workbench" },
-  { id: "memory", icon: "sparkles", labelKey: "settings.tabAssistant", group: "workbench" },
   { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
+  { id: "memory", icon: "sparkles", labelKey: "settings.tabAssistant", group: "workbench" },
   { id: "integrations", icon: "plug", labelKey: "settings.tabIntegrations", group: "workbench" },
   { id: "privacy", icon: "shield", labelKey: "settings.tabPrivacy", group: "system" },
   { id: "network", icon: "share", labelKey: "settings.tabNetwork", group: "system" },
@@ -79,10 +80,11 @@ interface SettingsSearchEntry {
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "general", section: "settings.sectionAppearance", titleEn: "Language & appearance", titleZh: "语言与外观", keywords: "主题 language theme dark light appearance 中文 english" },
-  { tab: "general", section: "settings.sectionBehavior", isDesktopOnly: true, titleEn: "Start automatically, keep running", titleZh: "自动启动、关闭窗口后继续运行", keywords: "菜单栏 autostart wake tray menu bar background" },
+  { tab: "general", section: "settings.sectionAppearance", isDesktopOnly: true, titleEn: "Keep running after the window closes", titleZh: "关闭窗口后继续运行", keywords: "菜单栏 tray menu bar background" },
+  { tab: "general", section: "settings.sectionBehavior", isDesktopOnly: true, titleEn: "Start the last model automatically", titleZh: "自动启动模型", keywords: "autostart launch wake 启动" },
   { tab: "general", section: "settings.sectionBehavior", isDesktopOnly: true, titleEn: "Free memory when idle", titleZh: "空闲时释放内存", keywords: "卸载 idle unload ram memory sleep" },
   { tab: "general", section: "settings.sectionBehavior", titleEn: "Sending a message while it is working", titleZh: "回复还没结束时又发消息", keywords: "补充 排队 打断 插话 add queue steer interrupt midstream generating" },
-  { tab: "general", section: "settings.sectionAppearance", titleEn: "How to show the steps it takes", titleZh: "做事的过程怎么显示", keywords: "过程 步骤 思考 展开 收起 折叠 process steps thinking tools fold open" },
+  { tab: "general", section: "settings.sectionBehavior", titleEn: "How to show the steps it takes", titleZh: "做事的过程怎么显示", keywords: "过程 步骤 思考 展开 收起 折叠 process steps thinking tools fold open" },
   { tab: "general", section: "shortcuts.title", isDesktopOnly: true, titleEn: "Keyboard shortcuts", titleZh: "快捷键", keywords: "shortcut hotkey keymap cmd ctrl" },
   { tab: "general", section: "settings.sectionBehavior", os: "macos", titleEn: "Read aloud with an online voice", titleZh: "朗读使用在线语音", keywords: "声音 read aloud voice speech tts" },
   { tab: "general", section: "notify.title", titleEn: "Alerts", titleZh: "提醒", keywords: "通知 做完 审批 同意 提问 后台 声音 notification notify done finished approval question background banner badge" },
@@ -167,7 +169,7 @@ export function EngineDrawer(props: SettingsModalProps) {
   const paired = () => Boolean(props.remoteDesktop?.());
   const mobileRowSummary = (id: SettingsTab): string => {
     if (id === "models") {
-      return props.cloudConfig().model || "Stoa";
+      return friendlyModelName(props.cloudConfig().model) || "Stoa";
     }
     if (id === "general") {
       const theme =
@@ -179,7 +181,7 @@ export function EngineDrawer(props: SettingsModalProps) {
       return `${theme} · ${props.locale() === "zh" ? "中文" : "EN"}`;
     }
     if (id === "memory") {
-      return String(activeMemoriesCount());
+      return activeMemoriesCount() > 0 ? String(activeMemoriesCount()) : "";
     }
     return "";
   };
@@ -242,7 +244,7 @@ export function EngineDrawer(props: SettingsModalProps) {
         return String(connectedConnectorsCount());
       }
       if (item().id === "memory" && activeMemoriesCount() > 0) {
-        return String(activeMemoriesCount());
+        return activeMemoriesCount() > 0 ? String(activeMemoriesCount()) : "";
       }
       return "";
     };

@@ -1,144 +1,202 @@
-import { computed, signal, Text, View } from "nsh";
-import { tr, type Locale } from "../../i18n";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { tr, type I18nKey, type Locale } from "../../i18n";
 import type { ProcessView } from "../../storage";
+import { changedFiles } from "../../task-state";
 import type { ChatMessage } from "../../types";
 import { Icon } from "../Icon";
 import { describeToolCall } from "../ToolActivityTimeline";
 import { extractReasoningSummary, isProcessOpen } from "../TurnProcessView";
+import { Enter, LiveDot } from "../ui/Enter";
 
-const RECENT_STEPS = 4;
+const RECENT_STEPS = 3;
 
 interface Step {
   id: string;
   title: string;
   detail: string;
+  verbKey: I18nKey | null;
   state: "done" | "current" | "pending";
 }
 
-/**
- * What is being done right now: the plan when the model made one, else its latest actions.
- * Folded, one line says what it is at.
- */
+/** Minutes and seconds, as a clock shows them. */
+export function formatClock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`;
+}
+
+/** What is being done right now, for how long, and the steps before it: those of the plan, if there is one. */
 export function RunningSteps(props: {
   locale: () => Locale;
   reply: () => ChatMessage;
   reasoning: () => string;
+  /** How many milliseconds this clock is ahead of the one that wrote when the reply started. */
+  clockGap?: () => number;
+  /** How much of the answer is written. */
+  written?: () => number;
+  /** It is stopped at a question or an approval. */
+  waiting?: () => boolean;
   processView: () => ProcessView;
   toggled: () => boolean | null;
   onToggle: (open: boolean) => void;
 }) {
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const showAll = signal(false);
-  const steps = computed<Step[]>(() => {
-    const plan = props.reply().plan ?? [];
-    if (plan.length > 0) {
-      return plan.map((p, i) => ({
-        id: `plan-${i}`,
-        title: p.title,
-        detail: "",
-        state: p.status === "done" ? "done" : p.status === "in_progress" ? "current" : "pending",
-      }));
-    }
-    return (props.reply().toolCalls ?? []).map((tc) => {
-      const d = describeToolCall(tc, props.locale());
-      const state: Step["state"] =
-        tc.status === "done" || tc.status === "error"
-          ? "done"
-          : tc.status === "running"
-            ? "current"
-            : tc.result
-              ? "done"
-              : "current";
-      return { id: tc.id, title: d.verb, detail: d.summary, state };
-    });
+  const now = signal(Date.now());
+  const shownSince = Date.now();
+  effect(() => {
+    const id = setInterval(() => now.set(Date.now()), 1000);
+    cleanup(() => clearInterval(id));
   });
-  const isPlan = () => (props.reply().plan?.length ?? 0) > 0;
-  const hidden = () => {
-    return isPlan() || showAll() || props.processView() === "open" ? 0 : Math.max(0, steps().length - RECENT_STEPS);
+  const elapsed = () => {
+    const startedAt = props.reply().startedAt;
+    return formatClock(now() - (startedAt === undefined ? shownSince : startedAt + (props.clockGap?.() ?? 0)));
   };
+
+  const actions = computed<Step[]>(() =>
+    (props.reply().toolCalls ?? []).map((tc) => {
+      const d = describeToolCall(tc, props.locale());
+      const isDone = tc.status === "done" || tc.status === "error" || (tc.status !== "running" && tc.result !== undefined);
+      return { id: tc.id, title: d.verb, detail: d.summary, verbKey: d.verbKey, state: isDone ? "done" : "current" };
+    }),
+  );
+  /** What was written before the last step; words from then do not mean that the answer is being written now. */
+  const writtenBefore = signal(0);
+  const stepCount = computed(() => actions().length);
+  effect(() => {
+    if (stepCount() > 0) writtenBefore.set(untracked(() => props.written?.() ?? 0));
+  });
+  const isWriting = () => (props.written?.() ?? 0) > writtenBefore();
+  const isPlan = () => (props.reply().plan?.length ?? 0) > 0;
+  const steps = computed<Step[]>(() =>
+    isPlan()
+      ? (props.reply().plan ?? []).map((p, i) => ({
+          id: `plan-${i}`,
+          title: p.title,
+          detail: "",
+          verbKey: null,
+          state: p.status === "done" ? "done" : p.status === "in_progress" ? "current" : "pending",
+        }))
+      : actions(),
+  );
+  const current = computed(() => actions().findLast((s) => s.state === "current"));
   const thought = () => extractReasoningSummary(props.reasoning(), true);
   const open = () => isProcessOpen(props.toggled(), props.processView(), true);
-  const current = () => steps().find((s) => s.state === "current");
-  const working = () => tr(props.locale(), "task.working");
-  const nowLine = () => {
+
+  const title = () => {
+    if (props.waiting?.()) return L("task.nowWaiting");
+    if (isPlan()) {
+      const total = steps().length;
+      return L("task.nowPlan", { done: steps().filter((s) => s.state === "done").length, total });
+    }
     const step = current();
-    return step ? [step.title, step.detail].filter(Boolean).join(" ") : thought() || working();
+    if (step) return step.verbKey ? L("task.nowDoing", { step: step.title }) : step.title;
+    if (isWriting()) return L("task.nowWriting");
+    return thought() || L(steps().length > 0 ? "task.nowThinking" : "task.nowReading");
   };
-  const showsNow = () => !current() && Boolean(thought());
+  const soFar = () => {
+    const done = actions().filter((s) => s.state === "done");
+    const count = (...keys: I18nKey[]) => done.filter((s) => s.verbKey && keys.includes(s.verbKey)).length;
+    const read = new Set(done.filter((s) => s.verbKey === "tools.readFile").map((s) => s.detail)).size;
+    const searched = count("tools.searchFiles", "tools.findFiles", "tools.webSearch");
+    const ran = count("tools.runShell");
+    const changed = changedFiles(props.reply()).length;
+    return [
+      read ? L("task.soFarRead", { count: read }) : "",
+      searched ? L("task.soFarSearched", { count: searched }) : "",
+      ran ? L("task.soFarRan", { count: ran }) : "",
+      changed ? L("task.soFarChanged", { count: changed }) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
+  const detail = () => {
+    const step = props.waiting?.() ? undefined : current();
+    if (!step) return soFar();
+    return (isPlan() ? [step.title, step.detail].filter(Boolean).join(" ") : step.detail) || soFar();
+  };
+
+  // The step in the first line is not said twice; a plan is read as a whole
+  const listed = () => (isPlan() ? steps() : steps().filter((s) => s.id !== current()?.id));
+  const hidden = () =>
+    isPlan() || showAll() || props.processView() === "open" ? 0 : Math.max(0, listed().length - RECENT_STEPS);
 
   return (
-    <View class="flex-col gap-2" accessibilityLabel={working()}>
+    <Enter class="rounded-2xl bg-secondary border border-border/60 overflow-hidden flex-col">
       <View
         role="button"
+        accessibilityLabel={[title(), detail()].filter(Boolean).join(" ")}
         accessibilityState={{ expanded: open() }}
-        class="self-start max-w-full flex-row items-center gap-2.5 rounded-md hover:opacity-80 transition-opacity focus-visible:ring-2 focus-visible:ring-ring"
+        class="px-4 py-3.5 rounded-2xl flex-row items-center gap-3 focus-visible:ring-2 focus-visible:ring-ring"
         onPress={() => props.onToggle(!open())}
       >
-        <If when={!open() || (!current() && !showsNow())}>
-          <View class="w-4 items-center">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-          </View>
+        <If when={!props.waiting?.()} else={<View class="mx-1.5 w-2 h-2 shrink-0 rounded-full bg-amber-500" />}>
+          <LiveDot />
         </If>
-        <Text
-          class={`min-w-0 shrink text-sm ${open() ? "text-muted-foreground" : "text-foreground"}`}
-          style={{ numberOfLines: 1 }}
-        >
-          {open() ? working() : nowLine()}
-        </Text>
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+        <View class="flex-1 min-w-0 flex-col gap-0.5">
+          <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+            {title()}
+          </Text>
+          <If when={Boolean(detail())}>
+            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {detail()}
+            </Text>
+          </If>
+        </View>
+        <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">{elapsed()}</Text>
+        <If when={listed().length > 0}>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+        </If>
       </View>
-      <If when={open() && hidden() > 0}>
-        <View
-          role="button"
-          class="self-start rounded-md focus-visible:ring-2 focus-visible:ring-ring"
-          onPress={() => showAll.set(true)}
-        >
-          <Text class="text-xs text-muted-foreground">
-            {tr(props.locale(), "task.earlierSteps", { count: hidden() })}
-          </Text>
-        </View>
-      </If>
-      <Each of={open() ? steps().slice(hidden()) : []} key={(s) => s.id}>
-        {(step) => (
-          <View class="flex-row items-center gap-2.5">
-            <View class="w-4 items-center">
-              <If
-                when={step().state === "done"}
-                else={
-                  <View
-                    class={`w-1.5 h-1.5 rounded-full ${
-                      step().state === "current" ? "bg-accent" : "bg-muted-foreground/30"
-                    }`}
-                  />
-                }
-              >
-                <Text class="text-xs text-muted-foreground">✓</Text>
-              </If>
-            </View>
-            <Text
-              class={`text-sm shrink min-w-0 ${
-                step().state === "current" ? "text-foreground font-medium" : "text-muted-foreground"
-              }`}
-              // A running command can be its own title, over many lines
-              style={isPlan() ? {} : { numberOfLines: 1 }}
+      <If when={open() && listed().length > 0}>
+        <View class="pl-12 pr-4 pb-3.5 flex-col gap-1.5">
+          <If when={hidden() > 0}>
+            <View
+              role="button"
+              class="self-start rounded-md focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => showAll.set(true)}
             >
-              {step().title}
-            </Text>
-            <Text class="flex-1 min-w-0 text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {step().detail}
-            </Text>
-          </View>
-        )}
-      </Each>
-      <If when={open() && showsNow()}>
-        <View class="flex-row items-center gap-2.5">
-          <View class="w-4 items-center">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-          </View>
-          <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
-            {thought()}
-          </Text>
+              <Text class="text-xs text-muted-foreground">{L("task.earlierSteps", { count: hidden() })}</Text>
+            </View>
+          </If>
+          <Each of={listed().slice(hidden())} key={(s) => s.id}>
+            {(step) => (
+              <Enter class="flex-row items-center gap-2">
+                <View class="w-3 shrink-0 items-center">
+                  <If
+                    when={step().state === "done"}
+                    else={
+                      <View
+                        class={`w-1.5 h-1.5 rounded-full ${
+                          step().state === "current" ? "bg-accent" : "bg-muted-foreground/30"
+                        }`}
+                      />
+                    }
+                  >
+                    <Text class="text-xs text-emerald-600 dark:text-emerald-400">✓</Text>
+                  </If>
+                </View>
+                <Text
+                  class={`shrink min-w-0 text-xs leading-5 ${
+                    step().state === "current" ? "text-foreground font-medium" : "text-muted-foreground"
+                  }`}
+                  // A command can be its own title, over many lines
+                  style={isPlan() ? {} : { numberOfLines: 1 }}
+                >
+                  {step().title}
+                </Text>
+                <If when={Boolean(step().detail)}>
+                  <Text class="flex-1 min-w-0 text-xs leading-5 text-foreground/80" style={{ numberOfLines: 1 }}>
+                    {step().detail}
+                  </Text>
+                </If>
+              </Enter>
+            )}
+          </Each>
         </View>
       </If>
-    </View>
+    </Enter>
   );
 }

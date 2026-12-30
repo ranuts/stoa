@@ -1,4 +1,4 @@
-import { isContextOverflowError } from "@stoa/core";
+import { isContextOverflowError, OUT_OF_CREDIT } from "@stoa/core";
 import { type I18nKey, type Locale, tr } from "../i18n";
 
 export interface ExplainedError {
@@ -21,7 +21,8 @@ interface Rule {
 
 /** The first that fits counts: a spent balance often comes with the status of a rate limit. */
 const LIMIT_RULES: Rule[] = [
-  { when: /insufficient[\s_-]?(quota|balance|funds)|credit balance|HTTP 402/i, key: "errors.noCredit", fix: "settings" },
+  { when: OUT_OF_CREDIT, key: "errors.noCredit", fix: "settings" },
+  { when: /HTTP 402/i, key: "errors.noCredit", fix: "settings" },
   { when: /usage[\s_-]?limit|hit your limit|(hour|weekly|session) limit/i, key: "errors.usageLimit", fix: "settings" },
   { when: /HTTP 429|rate[\s_-]?limit|too many requests/i, key: "errors.tooMany" },
 ];

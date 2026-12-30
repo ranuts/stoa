@@ -53,6 +53,8 @@ function App() {
       </Each>
       <Text>{`older on the computer: ${store.remoteCuts()[store.activeSessionId()]?.omitted ?? 0}`}</Text>
       <Text>{`last message: ${store.activeSession()?.messages.at(-1)?.content ?? ""}`}</Text>
+      <Text>{`running: ${store.runningIds().join()} waiting: ${store.remoteWaitingIds().join()}`}</Text>
+      <Text>{`written: ${store.streamingOverlay()?.content ?? ""}`}</Text>
       <Text>{`screen access: ${store.phoneScreenControl()}`}</Text>
       <If when={page() === "settings"}>
         <NetworkTab {...(settings as SettingsModalProps)} />
