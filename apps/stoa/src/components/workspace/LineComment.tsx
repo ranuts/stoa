@@ -75,7 +75,11 @@ export function CommentNote(props: {
 }) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   return (
-    <View class="my-1 mx-2 pl-2.5 pr-1 py-1 rounded-lg bg-card border border-border flex-row items-start gap-1">
+    <View
+      class={`my-1 mx-2 pl-2.5 pr-1 py-1 rounded-lg bg-card border border-border flex-row gap-1 ${
+        isMobilePlatform() ? "items-center" : "items-start"
+      }`}
+    >
       <View selectable class="flex-1 min-w-0 py-0.5">
         <Text class="text-sm leading-5 text-foreground">{props.comment().text}</Text>
       </View>

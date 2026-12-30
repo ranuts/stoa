@@ -150,6 +150,8 @@ export interface PhoneReport {
   about: string;
   /** Empty when there is nothing to say. */
   text: string;
+  /** It says that something did not work. */
+  isFailure?: boolean;
 }
 
 export interface TerminalSessionList {
@@ -171,6 +173,8 @@ export interface CommitOffer {
 export interface WorkActions {
   /** The files that can be put back as they were. */
   undoable: string[];
+  /** The files that were put back; older computers leave it out. */
+  undone?: string[];
   offer: CommitOffer | null;
   done: CommitDone | null;
 }

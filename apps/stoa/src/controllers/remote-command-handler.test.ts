@@ -15,8 +15,9 @@ function workOf(done: string[] = []) {
     done.push([what, ...args.filter((a) => typeof a !== "function").map((a) => JSON.stringify(a))].join(" "));
     return what;
   };
+  const told = (what: string) => async (...args: unknown[]) => ({ text: await did(what)(...args) });
   return {
-    replyActions: { look: async () => undefined, undo: did("undo"), commit: did("commit") },
+    replyActions: { look: async () => undefined, undo: told("undo"), commit: told("commit") },
     mergeCopy: async (id: string, say: (text: string) => void) => {
       await did("merge")(id);
       say("merged");
@@ -309,7 +310,8 @@ test("a computer that may only look does not change files for a phone", async ()
   dispatchRemoteCommand({ type: "open_terminal_session", sessionId: "terminal-claude-1" }, ctx);
   expect(done).toEqual([]);
   await new Promise((r) => setTimeout(r, 0));
-  expect(store.phoneReports().map((r) => r.text)).toEqual(Array(5).fill(en.remoteProblem.permissionLocked));
+  const refused = { text: en.remoteProblem.permissionLocked, isFailure: true };
+  expect(store.phoneReports().map(({ text, isFailure }) => ({ text, isFailure }))).toEqual(Array(5).fill(refused));
 });
 
 test("a new conversation works in the folder the phone chose, if the computer offers it", () => {

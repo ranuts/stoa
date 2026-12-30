@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { batch } from "nsh";
 import { workCopies } from "../harness/work-copy";
 import { leaveCopy } from "../work-copy-paths";
@@ -15,7 +16,7 @@ import type { ImageAttachment, Session } from "../types";
 export function forkSessionAtMessage(
   store: AppStore,
   msgId: string,
-  showNotice: (msg: string) => void,
+  showNotice: ShowNotice,
 ): void {
   const cur = store.activeSession();
   const idx = cur.messages.findIndex((m) => m.id === msgId);
@@ -150,7 +151,7 @@ export async function handleDroppedFileUris(opts: {
   uris: string[];
   store: AppStore;
   onImportGguf: (path: string) => Promise<void>;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
 }): Promise<void> {
   const { uris, store, onImportGguf, showNotice } = opts;
   const threadId = store.activeSessionId();
@@ -185,6 +186,6 @@ export async function handleDroppedFileUris(opts: {
     showNotice(tr(store.locale(), "notices.droppedFiles", { count: mounted.length }));
   }
   if (unread.length > 0) {
-    showNotice(tr(store.locale(), "notices.unreadFiles", { names: unread.join(", ") }));
+    showNotice(tr(store.locale(), "notices.unreadFiles", { names: unread.join(", ") }), true);
   }
 }

@@ -1,4 +1,4 @@
-import { writeDiff } from "./components/task/ChangedFiles";
+import { countLines, writeDiff } from "./components/task/ChangedFiles";
 import { changedFiles } from "./task-state";
 import type { ChatMessage, MessageWork } from "./types";
 
@@ -21,10 +21,17 @@ export function messageWork(m: ChatMessage, maxChars = Infinity): MessageWork {
   });
   const written = new Map(changedFiles(m).map((f) => [f.path, f.writes.filter((w) => w.result !== undefined)]));
   const files = (m.deliverables ?? []).map(({ path }) => {
-    const whole = (written.get(path) ?? []).map((w) => writeDiff(w, Infinity)).filter(Boolean).join("\n");
+    const writes = written.get(path) ?? [];
+    const lines = countLines([{ path, writes }]);
+    const whole = writes.map((w) => writeDiff(w, Infinity)).filter(Boolean).join("\n");
     const diff = clipLines(whole, left);
     left -= diff.length;
-    return { path, diff, ...(diff.length < whole.length ? { isClipped: true } : {}) };
+    return {
+      path,
+      diff,
+      ...(diff.length < whole.length ? { isClipped: true } : {}),
+      ...(lines.added + lines.removed > 0 ? { lines } : {}),
+    };
   });
   return { files, artifacts };
 }

@@ -147,3 +147,34 @@ test("a computer that may only look offers neither", async () => {
   expect(app.texts()).not.toContain(en.commit.start);
   expect(app.texts()).not.toContain(en.task.undoAll);
 });
+
+test("each file says how much changed and what became of undoing it", async () => {
+  const app = await openPhone();
+  await app.press("answer");
+  await app.press("can act");
+  await app.press("changes");
+  const count = (text: string) => app.texts().filter((t) => t === text).length;
+  expect(count("+1")).toBe(2);
+  await app.press(`${en.common.undo} >> nth=0`);
+  expect(app.texts().join("\n")).toContain("undo:src/app.ts");
+  expect(count(words.undoing)).toBe(1);
+  await app.press("one undone");
+  expect(count(words.undone)).toBe(1);
+  await app.press("told");
+  expect(count(words.undoing)).toBe(0);
+  expect(count(words.undone)).toBe(1);
+  expect(count("+1")).toBe(1);
+});
+
+test("undoing is still shown when the page is opened again, and not while the computer is away", async () => {
+  const app = await openPhone();
+  await app.press("answer");
+  await app.press("can act");
+  await app.press("changes");
+  await app.press(`${en.common.undo} >> nth=0`);
+  await app.press("back");
+  await app.press("changes");
+  expect(app.texts()).toContain(words.undoing);
+  await app.press("offline");
+  expect(app.texts()).not.toContain(words.undoing);
+});

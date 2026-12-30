@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { folderInCopy, workCopies as gitCopies, type WorkCopies } from "../harness/work-copy";
 import { dropBackupsIn, moveThreadBackups } from "../harness/hitl";
 import { tr } from "../i18n";
@@ -7,7 +8,7 @@ import { leaveCopy, withFolder } from "../work-copy-paths";
 
 export interface WorkCopyHooks {
   store: AppStore;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   ownThread: (id: string) => Session | undefined;
   updateOwn: (id: string, fn: (s: Session) => Session) => void;
   ensureMessagesLoaded: (id: string) => Promise<boolean>;
@@ -21,7 +22,7 @@ export interface WorkCopyHooks {
 }
 
 /** Tells whoever asked for it what came of it: the window, or a phone. */
-export type Say = (text: string) => void;
+export type Say = ShowNotice;
 
 /** The copies in which threads change files while another one works in the same folder. */
 export function createWorkCopyActions(hooks: WorkCopyHooks) {
@@ -50,7 +51,7 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
     if (!copy) return null;
     if (await git.isCopyThere(copy)) return { folder: copy.project === project ? folderInCopy(copy) : "" };
     setCopy(id, undefined);
-    showNotice(L("workCopy.gone"));
+    showNotice(L("workCopy.gone"), true);
     return null;
   }
 
@@ -70,7 +71,7 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       showNotice(L("workCopy.made"));
       return folderInCopy(copy);
     } catch (err) {
-      showNotice(L("workCopy.makeFailed", { error: reasonOf(err) }));
+      showNotice(L("workCopy.makeFailed", { error: reasonOf(err) }), true);
       return null;
     }
   }
@@ -120,22 +121,22 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   async function whileFree(id: string, needsProject: boolean, say: Say, work: (copy: WorkCopy) => Promise<void>): Promise<void> {
     const copy = ownThread(id)?.workCopy;
     if (!copy || busy.has(id)) {
-      say(L(copy ? "workCopy.projectBusy" : "workCopy.gone"));
+      say(L(copy ? "workCopy.projectBusy" : "workCopy.gone"), true);
       return;
     }
     if (hooks.isAnswering(id)) {
-      say(L("workCopy.stillAnswering"));
+      say(L("workCopy.stillAnswering"), true);
       return;
     }
     if (needsProject && (hooks.isFolderTaken(copy.repo) || [...busy.values()].includes(copy.repo))) {
-      say(L("workCopy.projectBusy"));
+      say(L("workCopy.projectBusy"), true);
       return;
     }
     busy.set(id, needsProject ? copy.repo : "");
     try {
       await work(copy);
     } catch (err) {
-      say(L("workCopy.failed", { error: reasonOf(err) }));
+      say(L("workCopy.failed", { error: reasonOf(err) }), true);
     } finally {
       busy.delete(id);
       hooks.onFree();
@@ -147,12 +148,12 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       if (!(await hooks.ensureMessagesLoaded(id))) throw new Error(L("notices.threadReadFailed"));
       const result = await git.mergeWorkCopy(copy, id);
       if (result.state === "unresolved") {
-        say(L("workCopy.unresolved", { files: result.files.join(", ") }));
+        say(L("workCopy.unresolved", { files: result.files.join(", ") }), true);
         return;
       }
       if (result.state === "conflict") {
         updateOwn(id, (s) => ({ ...s, workCopy: { ...result.copy, changed: s.workCopy?.changed } }));
-        say(L("workCopy.conflict", { count: result.files.length }));
+        say(L("workCopy.conflict", { count: result.files.length }), true);
         return;
       }
       // Merged is merged, whatever fails from here on

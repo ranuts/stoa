@@ -1,12 +1,18 @@
 import type { WorkActions } from "@stoa/core/protocol";
 import type { CommitRequest } from "../commit-request";
-import { undoFile } from "../components/task/ChangedFiles";
+import { isFileUndone, undoFile } from "../components/task/ChangedFiles";
 import { commits as gitCommits, type Commits } from "../harness/commit";
 import { hasUndoableBackup } from "../harness/hitl";
 import { tr } from "../i18n";
 import type { AppStore } from "../store/useAppStore";
 import { changedFiles } from "../task-state";
 import type { ChatMessage, CommitDone, Session } from "../types";
+
+/** What came of a request, for whoever asked. */
+export interface Told {
+  text: string;
+  isFailure?: boolean;
+}
 
 /** Undoes and commits what a reply changed, for the window as well as for a phone. */
 export function createReplyActions(opts: {
@@ -19,6 +25,7 @@ export function createReplyActions(opts: {
 }) {
   const { store, commits = gitCommits } = opts;
   const L = (key: Parameters<typeof tr>[1], params?: Record<string, string | number>) => tr(store.locale(), key, params);
+  const failure = (...what: Parameters<typeof L>): Told => ({ text: L(...what), isFailure: true });
   const reasonOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
   const committing = new Set<string>();
 
@@ -43,19 +50,26 @@ export function createReplyActions(opts: {
     if (!found) return;
     const { reply, folder } = found;
     const offer = await offerFor(reply, folder).catch(() => null);
-    const actions: WorkActions = { undoable: undoable(reply).map((f) => f.path), offer, done: reply.commit ?? null };
+    const undone = changedFiles(reply).filter(isFileUndone).map((f) => f.path);
+    const actions: WorkActions = {
+      undoable: undoable(reply).map((f) => f.path),
+      undone,
+      offer,
+      done: reply.commit ?? null,
+    };
     store.workActions.update((all) => ({ ...all, [messageId]: actions }));
   }
 
   /** Puts one file, or all of them, back as they were, and returns what to tell the user. */
-  async function undo(sessionId: string, messageId: string, path?: string): Promise<string> {
+  async function undo(sessionId: string, messageId: string, path?: string): Promise<Told> {
     const found = await find(sessionId, messageId);
     const files = (found ? undoable(found.reply) : []).filter((f) => path === undefined || f.path === path);
     let ok = 0;
     for (const file of files) if (await undoFile(file)) ok++;
     await look(sessionId, messageId);
-    if (files.length === 0) return L("commit.nothingToUndo");
-    return ok < files.length ? L("task.undoPartial", { ok, failed: files.length - ok }) : L("task.undone", { count: ok });
+    if (files.length === 0) return failure("commit.nothingToUndo");
+    const failed = files.length - ok;
+    return failed > 0 ? failure("task.undoPartial", { ok, failed }) : { text: L("task.undone", { count: ok }) };
   }
 
   const saveDone = (sessionId: string, messageId: string, commit: CommitDone) =>
@@ -64,41 +78,41 @@ export function createReplyActions(opts: {
       messages: s.messages.map((m) => (m.id === messageId ? { ...m, commit } : m)),
     }));
 
-  async function run(sessionId: string, messageId: string, wanted: CommitRequest): Promise<string> {
+  async function run(sessionId: string, messageId: string, wanted: CommitRequest): Promise<Told> {
     const found = await find(sessionId, messageId);
-    if (!found) return L("commit.nothing");
+    if (!found) return failure("commit.nothing");
     const { reply, folder } = found;
     const offer = await offerFor(reply, folder);
     const earlier = reply.commit;
     /** Only its pull request is missing. */
     const committed = earlier?.prError && wanted.opensPr ? earlier : null;
-    if (!offer && !committed) return L("commit.nothing");
-    if (offer && offer.branch !== wanted.branch) return L("commit.branchChanged", { branch: offer.branch });
-    if (opts.isFolderTaken(folder)) return L("commit.folderBusy");
+    if (!offer && !committed) return failure("commit.nothing");
+    if (offer && offer.branch !== wanted.branch) return failure("commit.branchChanged", { branch: offer.branch });
+    if (opts.isFolderTaken(folder)) return failure("commit.folderBusy");
     const done = offer
       ? await commits.commit(folder, offer, wanted.message, wanted.opensPr && offer.isMain)
       : committed;
-    if (!done) return L("commit.nothing");
+    if (!done) return failure("commit.nothing");
     saveDone(sessionId, messageId, { ...done, prError: undefined });
-    if (!wanted.opensPr) return L("commit.done", { hash: done.hash, branch: done.branch });
+    if (!wanted.opensPr) return { text: L("commit.done", { hash: done.hash, branch: done.branch }) };
     try {
       const prUrl = await commits.openPr(folder, done.branch);
       saveDone(sessionId, messageId, { ...done, prUrl, prError: undefined });
-      return L("commit.prOpened");
+      return { text: L("commit.prOpened") };
     } catch (err) {
       saveDone(sessionId, messageId, { ...done, prError: reasonOf(err) });
-      return L("commit.prFailed", { error: reasonOf(err) });
+      return failure("commit.prFailed", { error: reasonOf(err) });
     }
   }
 
   /** Commits what the reply changed, and returns what to tell the user. */
-  async function commit(sessionId: string, messageId: string, wanted: CommitRequest): Promise<string> {
-    if (committing.has(messageId)) return L("commit.stillRunning");
+  async function commit(sessionId: string, messageId: string, wanted: CommitRequest): Promise<Told> {
+    if (committing.has(messageId)) return failure("commit.stillRunning");
     committing.add(messageId);
     try {
       return await run(sessionId, messageId, wanted);
     } catch (err) {
-      return L("commit.failed", { error: reasonOf(err) });
+      return failure("commit.failed", { error: reasonOf(err) });
     } finally {
       committing.delete(messageId);
       await look(sessionId, messageId);

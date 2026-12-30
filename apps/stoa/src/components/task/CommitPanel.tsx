@@ -44,15 +44,18 @@ export function CommitPanel(props: {
       }`}
       onPress={onPress}
     >
-      <Text class={`text-xs font-medium ${isMain ? "text-primary-foreground" : "text-foreground"}`}>{label}</Text>
+      <Text class={`${props.large ? "text-sm" : "text-xs"} font-medium ${isMain ? "text-primary-foreground" : "text-foreground"}`}>{label}</Text>
     </View>
   );
-  const row = "px-4 pb-3 flex-row flex-wrap items-center gap-2";
+  /** On the phone's page it lines up with the files above it. */
+  const inset = props.large ? "" : "px-4 pb-3";
+  // As high without its buttons, so that nothing moves under the finger
+  const row = `${props.large ? "min-h-11" : inset} flex-row flex-wrap items-center gap-2`;
 
   return (
     <View class="flex-col">
       <If when={props.busy()}>
-        <View class={row}>
+        <View class={props.large ? "h-11 justify-center" : row}>
           <Text class="text-xs text-muted-foreground">{L("commit.running")}</Text>
         </View>
       </If>
@@ -81,7 +84,7 @@ export function CommitPanel(props: {
               </View>
             }
           >
-            <View class="px-4 pb-3 flex-col gap-2">
+            <View class={`${inset} flex-col gap-2`}>
               <Input
                 multiline
                 accessibilityLabel={L("commit.message")}

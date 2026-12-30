@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import type { RemoteDesktopSnapshot } from "./gateway";
+import { messageWork } from "./message-work";
 import {
   createSessionsGate,
   fitSnapshot,
@@ -10,7 +11,7 @@ import {
   withOpenWork,
 } from "./remote-sessions";
 import { createAppStore, makeSession, mirrorRemoteSessions } from "./store/useAppStore";
-import type { ChatMessage, Session } from "./types";
+import type { ChatMessage, Session, ToolCallRecord } from "./types";
 
 /** What the relay takes in one message. */
 const LIMIT = 2 * 1024 * 1024;
@@ -375,4 +376,16 @@ test("a phone is told that a reply was cut off, however little of it is sent", (
   expect(JSON.stringify(short)).toContain('"truncated":true');
   // Nothing is added to a whole one, as before
   expect(JSON.stringify(toRemoteSessions([thread("a", 1)], ["a"])).includes("truncated")).toBe(false);
+});
+
+test("lines are counted only when it is known what the file held before", () => {
+  const linesOf = (call: ToolCallRecord) => {
+    const toolCalls = [{ ...call, result: "ok" }];
+    const deliverables: ChatMessage["deliverables"] = [{ path: "/a.ts", action: "edited", toolCallId: call.id, timestamp: 1 }];
+    return messageWork({ id: "m", role: "assistant", content: "", toolCalls, deliverables }).files[0]?.lines;
+  };
+  const edit = { path: "/a.ts", old_str: "one", new_str: "one\ntwo" };
+  expect(linesOf({ id: "e", name: "edit_file", args: JSON.stringify(edit) })?.added).toBe(1);
+  const write = { path: "/a.ts", content: "one\ntwo" };
+  expect(linesOf({ id: "no-backup", name: "write_text_file", args: JSON.stringify(write) })).toBe(undefined);
 });

@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { batch, cleanup, computed, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, cliSessionForNext, cliModelInfo, cliOwnModes, isOlderCliModel, parseCliBaseUrl, prepareCli, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
@@ -101,7 +102,7 @@ export interface AppLifecycleHooks {
   getLastActivityAt: () => number;
   setIdleUnloadedModelId: (id: string | null) => void;
   waitingEntries: () => readonly WaitingPrompt[];
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   /** The user is looking at this thread right now, so it needs no notification. */
   isShowingThread: (sessionId: string) => boolean;
   refreshWorkspaceFiles: (dir: string) => Promise<void>;
@@ -157,6 +158,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   const cloudKeys = createCloudKeys(store, showNotice);
   /** Kept over a lost connection, during which a report may have come. */
   const seenReports = new Set<string>();
+  /** The computer's app since its last start, which knows nothing of requests made before. */
+  let computerRun = "";
   store.isLaunching.set(true);
   const finishLaunch = () => {
     if (!untracked(store.isLaunching)) return;
@@ -292,7 +295,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
 
       if (desktop && store.gatewayAutoStart() && !store.gatewayRunning() && hooks.autoStartGateway) {
         void hooks.autoStartGateway().catch((err) => {
-          showNotice(err instanceof Error ? err.message : String(err));
+          showNotice(err instanceof Error ? err.message : String(err), true);
         });
       }
 
@@ -376,7 +379,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
             s.id === targetId && s.messagesLoaded === false ? { ...s, loadError: true } : s,
           ),
         );
-        showNotice(tr(store.locale(), "notices.threadReadFailed"));
+        showNotice(tr(store.locale(), "notices.threadReadFailed"), true);
       });
   });
 
@@ -695,8 +698,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     }
 
     const usage = getDailyUsageSummary(nowMs);
-    // What the person waits for is shown at once: another thread, a question, the end of the reply
-    const sessionsFor = JSON.stringify([openKey, pending?.id, question?.id]);
+    // What the person waits for is shown at once: another thread, a question, what came of a request, the end of the reply
+    const sessionsFor = JSON.stringify([openKey, pending?.id, question?.id, store.phoneReports().at(-1)?.id]);
     const isNew = sessionsRev !== lastSentSessionsRev;
     const wait = isNew ? sessionsGate(sessionsFor, store.isGenerating() && lastSentSessionsRev >= 0, nowMs) : 0;
     const includeSessions = isNew && wait === 0;
@@ -906,7 +909,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     let shortestWay = Infinity;
     let answeredApprovalId = "";
     let answeredQuestionId = "";
-    const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err));
+    const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err), true);
     const withShortenedNote = (text: string) =>
       [text, tr(store.locale(), "remote.shortened")].filter(Boolean).join("\n\n");
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
@@ -1074,13 +1077,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.questions.set([]);
         }
       });
-      for (const { id, about, text } of st.reports ?? []) {
+      if (st.sessionsRev) {
+        const run = st.sessionsRev.slice(0, st.sessionsRev.lastIndexOf("-"));
+        if (computerRun && run !== computerRun) store.awaitedReports.set([]);
+        computerRun = run;
+      }
+      for (const { id, about, text, isFailure } of st.reports ?? []) {
         if (seenReports.has(id)) continue;
         seenReports.add(id);
         // Others are the answers to other phones
         if (!store.awaitedReports().includes(about)) continue;
         store.awaitedReports.update((all) => all.filter((a) => a !== about));
-        if (text) showNotice(text);
+        if (text) showNotice(text, isFailure);
       }
       const nameOf = (id: string) => titleOf(store.sessions().find((s) => s.id === id), store.t());
       for (const finishedId of finishedIds) {

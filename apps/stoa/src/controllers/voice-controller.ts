@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { cleanup, effect, signal } from "nsh";
 import { tr } from "../i18n";
@@ -21,7 +22,7 @@ export interface VoiceControllerHooks {
   desktop: boolean;
   store: AppStore;
   focusComposer: () => void;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
 }
 
 /** What dictation needs from the computer; tests bring their own. */
@@ -116,10 +117,10 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     try {
       const wav = await h.stop();
       if (wav) await transcribe(wav, threadId, backend, false);
-      else showNotice(tr(store.locale(), "voice.noAudio"));
+      else showNotice(tr(store.locale(), "voice.noAudio"), true);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
-      showNotice(tr(store.locale(), "voice.failed", { error }));
+      showNotice(tr(store.locale(), "voice.failed", { error }), true);
     } finally {
       voiceTranscribing.set(false);
     }
@@ -137,10 +138,10 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         showNotice(tr(store.locale(), "voice.added"));
       } else if (!isRetry) {
         keepRecording(threadId, wav, true);
-        showNotice(tr(store.locale(), "voice.notHeard"));
+        showNotice(tr(store.locale(), "voice.notHeard"), true);
         return;
       } else {
-        showNotice(tr(store.locale(), "voice.notHeardAgain"));
+        showNotice(tr(store.locale(), "voice.notHeardAgain"), true);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -211,7 +212,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
           activeSttBackend = null;
           voiceRecording.set(false);
           const msg = err instanceof Error ? err.message : String(err);
-          showNotice(tr(store.locale(), "voice.unavailable", { error: msg }));
+          showNotice(tr(store.locale(), "voice.unavailable", { error: msg }), true);
         }
         return;
       }
@@ -224,6 +225,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
             store.locale(),
             started ? "voice.dictationStarted" : "voice.dictationUnavailable",
           ),
+          !started,
         );
         return;
       }

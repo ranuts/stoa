@@ -313,7 +313,7 @@ export function EngineDrawer(props: SettingsModalProps) {
             <If
               when={mobileDetailOpen()}
               else={
-                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-8 flex-col gap-5">
+                <Scroll keyboardShouldPersistTaps="handled" class="flex-1 bg-background" contentClass="p-4 pb-8 flex-col gap-5">
                   {/* A paired phone runs nothing itself, so only its own preferences are left */}
                   <If when={!paired()} else={<GeneralTab {...props} />}>
                   {/* Group 1: Cloud Models */}
@@ -439,7 +439,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 </Scroll>
               }
             >
-              <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10">
+              <Scroll keyboardShouldPersistTaps="handled" class="flex-1 bg-background" contentClass="p-4 pb-10">
                 <If when={props.activeTab() === "general"}>
                   <GeneralTab {...props} />
                 </If>

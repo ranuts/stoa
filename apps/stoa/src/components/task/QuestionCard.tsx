@@ -36,7 +36,7 @@ export function QuestionCard(props: {
 
   return (
     <View class="rounded-2xl bg-card border border-amber-500/40 p-4 flex-col gap-3">
-      <Scroll class="max-h-60" contentClass="flex-col gap-3">
+      <Scroll keyboardShouldPersistTaps="handled" class="max-h-60" contentClass="flex-col gap-3">
         <View selectable>
           <Text class={`${desktop ? "text-sm leading-6" : "text-base leading-6"} font-medium text-foreground`}>
             {props.pending()?.question ?? ""}

@@ -55,7 +55,9 @@ export function WorkSheet(props: {
           onPress={() => sheet.close()}
         />
         <View
-          class="w-full max-w-3xl self-center h-11/12 rounded-t-2xl bg-card border-t border-border flex-col"
+          class={`w-full max-w-3xl self-center rounded-t-2xl bg-card border-t border-border flex-col ${
+            artifactView() ? "h-11/12" : "max-h-11/12"
+          }`}
           role="dialog"
           focusable={false}
           accessibilityLabel={title()}
@@ -111,7 +113,7 @@ type Translate = (k: I18nKey, p?: Record<string, string | number>) => string;
 
 function Note(props: { text: string; children?: JSX.Element }) {
   return (
-    <View class="flex-1 items-center justify-center px-8 pb-12 gap-3">
+    <View class="grow items-center justify-center px-8 pt-8 pb-12 gap-3">
       <Text class="text-sm leading-5 text-muted-foreground text-center">{props.text}</Text>
       {props.children}
     </View>
@@ -167,19 +169,27 @@ function Changes(props: {
     props.onSendComments?.(text);
     sheet.close();
   };
-  const button = (label: string, onPress: () => void) => (
+  const button = (label: string, onPress: () => void, look: string) => (
     <View
       role="button"
       accessibilityState={{ disabled: sheet.isBusy() }}
-      class="h-11 px-4 rounded-lg items-center justify-center active:bg-muted transition-colors"
+      class={`h-11 rounded-lg items-center justify-center active:scale-95 transition-all ${look} ${
+        sheet.isBusy() ? "opacity-40" : ""
+      }`}
       onPress={() => {
         if (!sheet.isBusy()) onPress();
       }}
     >
-      <Text class="text-sm text-foreground">{label}</Text>
+      <Text class="text-sm font-medium text-foreground">{label}</Text>
     </View>
   );
   const files = () => sheet.work()?.files ?? [];
+  const undo = (path?: string) => {
+    props.onUndo?.(path);
+    sheet.startUndo(path);
+  };
+  const isUndone = (path: string) => sheet.actions()?.undone?.includes(path) ?? false;
+  const isUndoing = (path: string) => canUndo(path) && sheet.isUndoing(path);
   const askedPath = () => {
     const v = sheet.view();
     return v?.kind === "changes" ? v.path : undefined;
@@ -188,8 +198,8 @@ function Changes(props: {
   const toggled = signal<Record<string, boolean>>({});
   const isOpen = (path: string) => toggled()[path] ?? (path === askedPath() || files().length === 1);
   return (
-    <View class="flex-1 flex-col">
-    <Scroll class="flex-1" contentClass="px-3 pb-6 flex-col gap-2">
+    <View class="shrink min-h-0 flex-col">
+    <Scroll class="shrink" contentClass="px-4 pb-4 flex-col gap-2" keyboardShouldPersistTaps="handled">
       <Each of={files()} key={(f) => f.path}>
         {(file) => {
           const cut = () => file().path.replace(/\\/g, "/").lastIndexOf("/");
@@ -199,12 +209,15 @@ function Changes(props: {
                 role="button"
                 accessibilityLabel={file().path}
                 accessibilityState={{ expanded: isOpen(file().path) }}
-                class="min-h-12 px-3 py-2 flex-row items-center gap-2.5 hover:bg-muted/60 active:bg-muted"
+                class="min-h-16 px-3 py-2 flex-row items-center gap-2.5 hover:bg-muted/60 active:bg-muted"
                 onPress={() => toggled.update((t) => ({ ...t, [file().path]: !isOpen(file().path) }))}
               >
                 <Icon name={isOpen(file().path) ? "chevron-down" : "chevron-right"} size={14} tone="muted" />
                 <View class="flex-1 min-w-0 flex-col">
-                  <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                  <Text
+                    class={`text-sm font-medium ${isUndone(file().path) ? "text-muted-foreground" : "text-foreground"}`}
+                    style={{ numberOfLines: 1 }}
+                  >
                     {file().path.slice(cut() + 1)}
                   </Text>
                   <If when={cut() > 0}>
@@ -213,8 +226,20 @@ function Changes(props: {
                     </Text>
                   </If>
                 </View>
-                <If when={files().length > 1 && canUndo(file().path)}>
-                  {button(L("common.undo"), () => props.onUndo?.(file().path))}
+                <If
+                  when={isUndone(file().path) || isUndoing(file().path)}
+                  else={
+                    <>
+                      <LineCount lines={() => file().lines} />
+                      <If when={files().length > 1 && canUndo(file().path)}>
+                        {button(L("common.undo"), () => undo(file().path), "px-2 -mr-2")}
+                      </If>
+                    </>
+                  }
+                >
+                  <Text class="shrink-0 text-xs text-muted-foreground">
+                    {L(isUndone(file().path) ? "workSheet.undone" : "workSheet.undoing")}
+                  </Text>
                 </If>
               </View>
               <If when={isOpen(file().path)}>
@@ -241,7 +266,7 @@ function Changes(props: {
           </Text>
         }
       >
-        <View class="pt-2 -mx-1 flex-col">
+        <View class="pt-2 flex-col">
           <CommitPanel
             locale={props.locale}
             actions={actions}
@@ -251,7 +276,11 @@ function Changes(props: {
             onCommit={(wanted) => props.onCommit?.(wanted)}
             aside={() => (
               <If when={(actions()?.undoable.length ?? 0) > 0}>
-                {button(L(files().length === 1 ? "common.undo" : "task.undoAll"), () => props.onUndo?.())}
+                {button(
+                  L(files().length === 1 ? "common.undo" : "task.undoAll"),
+                  () => undo(),
+                  "px-4 border border-border",
+                )}
               </If>
             )}
           />
@@ -273,6 +302,23 @@ function Changes(props: {
       </View>
     </If>
     </View>
+  );
+}
+
+function LineCount(props: { lines: () => { added: number; removed: number } | undefined }) {
+  return (
+    <If when={props.lines()}>
+      {(n) => (
+        <View class="shrink-0 flex-row items-center gap-1.5">
+          <If when={n().added > 0}>
+            <Text class="text-xs font-medium text-emerald-600 dark:text-emerald-400">{`+${n().added}`}</Text>
+          </If>
+          <If when={n().removed > 0}>
+            <Text class="text-xs font-medium text-red-600 dark:text-red-400">{`−${n().removed}`}</Text>
+          </If>
+        </View>
+      )}
+    </If>
   );
 }
 

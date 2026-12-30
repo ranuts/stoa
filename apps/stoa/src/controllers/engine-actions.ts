@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
 import os from "os";
@@ -67,7 +68,7 @@ const PAIRING_RETRY_MAX_MS = 30 * 60_000;
 export interface EngineActionHooks {
   desktop: boolean;
   store: AppStore;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   onActivity: () => void;
   onSendPrompt: (text: string) => void;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
@@ -130,14 +131,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   async function handleChooseWorkspaceDir() {
     if (!desktop) return;
     if (store.activeSession().workCopy) {
-      showNotice(tr(store.locale(), "workCopy.folderFixed"));
+      showNotice(tr(store.locale(), "workCopy.folderFixed"), true);
       return;
     }
     try {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;
       if (!isInsideHome(picked, os.homedir())) {
-        showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }));
+        showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }), true);
         return;
       }
       const activeId = store.activeSessionId();
@@ -199,7 +200,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       await refreshModelsAndGgufs();
       showNotice(tr(store.locale(), "notices.ggufImported", { name: spec.name, size: spec.sizeLabel }));
     } catch (err) {
-      showNotice(tr(store.locale(), "notices.ggufImportFailed", { error: err instanceof Error ? err.message : String(err) }));
+      showNotice(tr(store.locale(), "notices.ggufImportFailed", { error: err instanceof Error ? err.message : String(err) }), true);
     }
   }
 
@@ -258,7 +259,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     );
     if (failed.length === 0) return;
     // The model is still useful: starting it opens the engine page again
-    showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }));
+    showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }), true);
   }
 
   async function startModel(model: ModelSpec, background = false): Promise<string | null> {
@@ -308,11 +309,11 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         waitingForEngine = model;
         if (!background) openNeededPrograms();
         const missing = tr(store.locale(), "notices.missingLlamaServer");
-        if (!background) showNotice(missing);
+        if (!background) showNotice(missing, true);
         return missing;
       }
       const failed = tr(store.locale(), "notices.modelStartFailed", { name: model.name, error });
-      showNotice(failed);
+      showNotice(failed, true);
       return failed;
     } finally {
       store.busyModelId.set(null);
@@ -361,7 +362,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       const error = err instanceof Error ? err.message : String(err);
       store.engineLog.set(error);
       if (!/cancel|abort/i.test(error)) {
-        showNotice(tr(store.locale(), "notices.modelDownloadFailed", { name: model.name, error }));
+        showNotice(tr(store.locale(), "notices.modelDownloadFailed", { name: model.name, error }), true);
       }
     } finally {
       modelDownloadInFlight = false;
@@ -386,7 +387,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   }
 
   async function runGatewayClick(task: () => Promise<void>): Promise<void> {
-    if (gatewayBusy) showNotice(tr(store.locale(), "notices.gatewayBusy"));
+    if (gatewayBusy) showNotice(tr(store.locale(), "notices.gatewayBusy"), true);
     else await runGatewayTask(task);
   }
 
@@ -417,7 +418,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
           gatewayRestarter.ended(authToken);
           throw err;
         }
-      }).catch((err) => showNotice(err instanceof Error ? err.message : String(err)));
+      }).catch((err) => showNotice(err instanceof Error ? err.message : String(err), true));
     }, pairingRetryMs);
   }
 
@@ -447,7 +448,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         if (!(err instanceof SecretReadError)) throw err;
         // Programs on this computer need no pairing, so they keep their gateway. The user's choice stays on
         store.pairingUnreadable.set(true);
-        showNotice(tr(store.locale(), "notices.pairingUnreadable"));
+        showNotice(tr(store.locale(), "notices.pairingUnreadable"), true);
         retryPairingLater();
       }
     } else {
@@ -483,7 +484,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     });
     gatewayRestarter.started();
     store.gatewayRunning.set(true);
-    if (forceRotateCompanion && !pairing?.saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"));
+    if (forceRotateCompanion && !pairing?.saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"), true);
     return url;
   }
 
@@ -516,7 +517,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       showNotice(tr(store.locale(), doneNotice));
       await startGatewayWithCurrentConfig(existingAuthToken, true);
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err));
+      showNotice(err instanceof Error ? err.message : String(err), true);
     }
   }
 
@@ -536,7 +537,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       }
     } catch (err) {
       store.phoneAccess.set(false);
-      showNotice(err instanceof Error ? err.message : String(err));
+      showNotice(err instanceof Error ? err.message : String(err), true);
     }
   }
 
@@ -563,14 +564,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       store.gatewayAutoStart.set(true);
       showNotice(tr(store.locale(), "notices.gatewayOnline", { url }));
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err));
+      showNotice(err instanceof Error ? err.message : String(err), true);
     }
   }
 
   async function handleSaveCustomRelayUrl(nextUrl: string) {
     const clean = nextUrl.trim();
     if (clean && !clean.startsWith("https://") && !clean.startsWith("http://")) {
-      showNotice(tr(store.locale(), "remote.invalidRelayUrl"));
+      showNotice(tr(store.locale(), "remote.invalidRelayUrl"), true);
       return;
     }
     await saveCustomRelayUrl(clean);
@@ -591,7 +592,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
           );
         } catch (err) {
           gatewayRestarter.ended(existingAuthToken);
-          showNotice(err instanceof Error ? err.message : String(err));
+          showNotice(err instanceof Error ? err.message : String(err), true);
         }
       });
     } else {
@@ -702,7 +703,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       store.chromeMcpAutoConnect.set(true);
       showNotice(tr(store.locale(), "notices.chromeConnected", { count: conn.tools.length }));
     } catch (err) {
-      showNotice(tr(store.locale(), "notices.mcpError", { name: "Chrome", error: err instanceof Error ? err.message : String(err) }));
+      showNotice(tr(store.locale(), "notices.mcpError", { name: "Chrome", error: err instanceof Error ? err.message : String(err) }), true);
     }
   }
 
@@ -715,7 +716,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       await Clipboard.writeText(exportSessionToMarkdown(loaded));
       showNotice(tr(store.locale(), "notices.exportedMarkdown"));
     } catch {
-      showNotice(tr(store.locale(), "notices.threadReadFailed"));
+      showNotice(tr(store.locale(), "notices.threadReadFailed"), true);
     }
   }
 
@@ -796,7 +797,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   function showEntryConnection(entry: McpRegistryEntry, conn: McpRegistryConnection, kept: boolean) {
     if (!takeEntryConnection(entry, conn)) return;
     if (conn.status === "connected") showConnected(conn, kept);
-    else showNotice(tr(store.locale(), "notices.mcpError", { name: entry.name, error: conn.error ?? "" }));
+    else showNotice(tr(store.locale(), "notices.mcpError", { name: entry.name, error: conn.error ?? "" }), true);
   }
 
   async function clearMcpTokens() {

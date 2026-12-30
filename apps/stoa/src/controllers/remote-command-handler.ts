@@ -11,6 +11,7 @@ import { makeSession, nextId, type AppStore } from "../store/useAppStore";
 import { isPhoneFolder, isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
 import type { ReplyActions } from "./reply-actions";
 import { inFolder } from "./session-actions";
+import type { Told } from "./reply-actions";
 import type { Say } from "./work-copy-actions";
 import type { ImageAttachment, Session } from "../types";
 
@@ -45,10 +46,10 @@ const takenPrompts = createPromptMemory();
 const isBlank = (s: Session) => s.messagesLoaded !== false && s.messages.length === 0 && !s.workCopy;
 
 /** What `work` says last. */
-async function lastSaid(work: (say: Say) => Promise<unknown>): Promise<string> {
-  let said = "";
-  await work((text) => {
-    said = text;
+async function lastSaid(work: (say: Say) => Promise<unknown>): Promise<Told> {
+  let said: Told = { text: "" };
+  await work((text, isFailure) => {
+    said = { text, isFailure };
   });
   return said;
 }
@@ -87,13 +88,16 @@ async function refusePrompt(
 export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCommandContext): void {
   const { store } = ctx;
   /** Every request gets a report, an empty one when there is nothing to say: the phone waits for it. */
-  const report = (about: string, work: Promise<string>): void =>
+  const report = (about: string, work: Promise<Told>): void =>
     void work
-      .catch((err) => (err instanceof Error ? err.message : String(err)))
-      .then((text) =>
-        store.phoneReports.update((list) => [...list, { id: nextId("report"), about, text }].slice(-MAX_REPORTS)),
+      .catch((err): Told => ({ text: err instanceof Error ? err.message : String(err), isFailure: true }))
+      .then((told) =>
+        store.phoneReports.update((list) => [...list, { id: nextId("report"), about, ...told }].slice(-MAX_REPORTS)),
       );
-  const refused = async () => tr(store.locale(), "remoteProblem.permissionLocked");
+  const refused = async (): Promise<Told> => ({
+    text: tr(store.locale(), "remoteProblem.permissionLocked"),
+    isFailure: true,
+  });
   switch (cmd.type) {
     case "prompt": {
       const { sessionId, requestId } = cmd;

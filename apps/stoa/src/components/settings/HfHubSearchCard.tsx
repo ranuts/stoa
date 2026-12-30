@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../../notice-duration";
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { evaluateModelFit, type ContextMode, type HardwareProfile } from "../../inference/fit";
@@ -17,7 +18,7 @@ export interface HfHubSearchCardProps {
   hardware: () => HardwareProfile;
   onAddHfModel?: (spec: ModelSpec) => void;
   onDownloadModel: (spec: ModelSpec) => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
 }
 
 export function HfHubSearchCard(props: HfHubSearchCardProps) {
@@ -43,7 +44,7 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
         props.onNotice(L("hf.noRepos"));
       }
     } catch (err) {
-      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
+      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`, true);
     } finally {
       hfSearching.set(false);
     }
@@ -64,7 +65,7 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
       hfFiles.set(files.slice(0, 10));
     } catch (err) {
       if (hfExpandedRepo() !== repoId) return;
-      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
+      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`, true);
       hfFiles.set([]);
     } finally {
       if (hfExpandedRepo() === repoId) hfLoadingFiles.set(false);

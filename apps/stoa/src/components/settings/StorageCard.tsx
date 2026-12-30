@@ -127,7 +127,7 @@ export function StorageCard(props: SettingsModalProps) {
           );
           props.onScanExternalGgufs();
         } else if (res.error) {
-          props.onNotice(res.error);
+          props.onNotice(res.error, true);
         }
       })
       .finally(() => {

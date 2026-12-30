@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-30 | [phone-polish](2026-12-30-phone-polish.md) | Keep notices off the content, say on the row what undoing, merging and discarding are at, size pages to what they hold, show changed lines per file, and take taps while the keyboard is open |
 | 2026-12-30 | [more-from-the-phone](2026-12-30-more-from-the-phone.md) | Continue conversations from the terminal, alert a locked phone through a push address, choose the folder, undo, commit, comment and merge from the phone, and commit or open a pull request from the result card |
 | 2026-12-30 | [honest-undo-and-safe-discard](2026-12-30-honest-undo-and-safe-discard.md) | Ask about one copy before discarding it, undo replies with many files and say what is really undone, keep the steps of a reply that is tried again, stop a request before it begins, and use one set of plain words |
 | 2026-12-30 | [calmer-screens-and-clear-results](2026-12-30-calmer-screens-and-clear-results.md) | Say what is being done and for how long, end with a card of what changed, continue from the home page, use the signed-in subscription at the first start, fold rarely changed settings, and show the same on the phone |

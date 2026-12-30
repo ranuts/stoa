@@ -73,7 +73,7 @@ export function ModelsTab(props: SettingsModalProps) {
         props.onSetProviderModels(prov.id, res.models);
       }
     } catch (err) {
-      props.onNotice(err instanceof Error ? err.message : String(err));
+      props.onNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       oauthConnecting.set(false);
     }
@@ -188,6 +188,7 @@ export function ModelsTab(props: SettingsModalProps) {
       } else {
         props.onNotice(
           L("models.fetchFailed", { provider: label, error: res.error ?? "HTTP error" }),
+          true,
         );
       }
     } finally {

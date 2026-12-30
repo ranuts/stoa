@@ -32,3 +32,25 @@ test("one that cannot be opened can be pressed again, and a failed list can be r
   expect(app.texts()).not.toContain(words.opening);
   expect(app.texts()).toContain(words.title);
 });
+
+test("a few conversations are listed without a filter", async () => {
+  const app = await openPhone();
+  await app.press("show");
+  await app.press("answer few");
+  expect(app.texts()).toContain("Fix login");
+  expect(app.texts()).not.toContain(words.filter);
+  await app.press("answer");
+  await app.type(words.filter, "login");
+  expect(app.texts()).not.toContain("Write docs");
+});
+
+test("a filter in use stays when the newer list is short", async () => {
+  const app = await openPhone();
+  await app.press("show");
+  await app.press("answer");
+  await app.type(words.filter, "login");
+  await app.press("answer few");
+  expect(app.texts()).toContain("Fix login");
+  await app.type(words.filter, "");
+  expect(app.texts()).not.toContain(words.filter);
+});

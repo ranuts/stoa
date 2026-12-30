@@ -92,7 +92,7 @@ export function ApprovalCard(props: {
           {approvalImpact(req(), props.locale())}
         </Text>
       </View>
-      <Scroll class={`${desktop ? "max-h-60" : "max-h-44"} bg-secondary/60 border-y border-border/70`} contentClass="px-4 py-3">
+      <Scroll keyboardShouldPersistTaps="handled" class={`${desktop ? "max-h-60" : "max-h-44"} bg-secondary/60 border-y border-border/70`} contentClass="px-4 py-3">
         <If
           when={isDiff()}
           else={

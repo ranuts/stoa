@@ -296,6 +296,7 @@ export function createAppStore(mobile: boolean) {
     detail: "",
   });
   const notice = signal<string>("");
+  const isNoticeFailure = signal(false);
   /** Stands apart from the notices, so that a later one cannot take the way back away. */
   const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
   const isCliSelected = computed(() => routeTarget() === "cloud" && cloudConfig().baseUrl.startsWith("cli://"));
@@ -580,6 +581,7 @@ export function createAppStore(mobile: boolean) {
     engineLog,
     status,
     notice,
+    isNoticeFailure,
     undoOffer,
     pickCliMode,
     readyClis,

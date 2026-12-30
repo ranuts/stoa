@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { batch, signal, type Signal } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { requestOsNotificationPermission } from "../notifications";
@@ -88,7 +89,7 @@ export function leaveComputer(store: AppStore): void {
  */
 export function createRemoteBridgeController(opts: {
   store: AppStore;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
 }): RemoteBridgeController {
   const { store, showNotice } = opts;
   const remoteScreenOpen = signal(false);
@@ -131,7 +132,7 @@ export function createRemoteBridgeController(opts: {
   const pairDesktopFromLink = (raw: string): boolean => {
     const parsed = parsePairingLink(raw);
     if (!parsed) {
-      showNotice(tr(store.locale(), "remote.invalidPairLink"));
+      showNotice(tr(store.locale(), "remote.invalidPairLink"), true);
       return false;
     }
     savePairedDevice(parsed);
@@ -145,7 +146,7 @@ export function createRemoteBridgeController(opts: {
   const pairDesktopFromDeepLink = async (raw: string): Promise<boolean> => {
     const parsed = parsePairingLink(raw);
     if (!parsed) {
-      showNotice(tr(store.locale(), "remote.invalidPairLink"));
+      showNotice(tr(store.locale(), "remote.invalidPairLink"), true);
       return false;
     }
     if (openLinks.has(raw) || openLinks.size >= MAX_OPEN_LINKS) return false;
@@ -203,7 +204,7 @@ export function createRemoteBridgeController(opts: {
       savePairedDevice(paired);
       return true;
     } catch (err) {
-      showNotice(pinErrorText(err));
+      showNotice(pinErrorText(err), true);
       return false;
     }
   };

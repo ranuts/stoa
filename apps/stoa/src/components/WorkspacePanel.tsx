@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import os from "os";
 import { batch, Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
@@ -29,7 +30,7 @@ export interface WorkspacePanelProps {
   jumpToFile?: () => { path: string; line?: number } | null;
   onChooseFolder: () => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
   onClose: () => void;
 }
 
@@ -183,6 +184,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     } catch (err) {
       props.onNotice(
         L("workspace.saveFailed", { error: err instanceof Error ? err.message : String(err) }),
+        true,
       );
     }
   };

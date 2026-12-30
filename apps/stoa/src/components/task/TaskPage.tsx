@@ -99,6 +99,7 @@ export function TaskPage(props: TaskPageProps) {
     <View class="flex-1">
       <View class="flex-1">
       <List
+        keyboardShouldPersistTaps="handled"
         class="flex-1"
         contentClass="px-8 pt-4 pb-10"
         each={rows()}

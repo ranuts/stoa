@@ -1318,6 +1318,8 @@
     "allow": "允许"
   },
   "workSheet": {
+    "undone": "已撤销",
+    "undoing": "正在撤销…",
     "undoAtComputer": "要撤销或提交改动，请到电脑上操作。",
     "changes": "改动",
     "loading": "正在从电脑读取…",
@@ -1338,6 +1340,8 @@
     "monthYear": "{{year}}年{{month}}"
   },
   "workCopy": {
+    "merging": "正在合并…",
+    "discarding": "正在丢弃…",
     "made": "另一个对话正在用这个文件夹，这个对话改在单独的副本里进行。",
     "makeFailed": "没能建立单独的副本，这个对话先排队等待：{{error}}",
     "gone": "这个对话的单独副本已不存在，接下来在原来的文件夹里进行。",

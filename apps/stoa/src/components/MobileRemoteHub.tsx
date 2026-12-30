@@ -213,7 +213,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         />
       </View>
 
-      <Scroll class="flex-1" contentClass="px-4 pt-2 pb-8 flex-col gap-4">
+      <Scroll keyboardShouldPersistTaps="handled" class="flex-1" contentClass="px-4 pt-2 pb-8 flex-col gap-4">
         <If when={props.waitingTitle() !== null}>
           <View
             role="button"

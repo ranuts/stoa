@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../../notice-duration";
 import { cleanup, effect, signal, Text, View, type ViewRef } from "nsh";
 import { Switch } from "nsh/base";
 import { isMobilePlatform } from "../../platform";
@@ -173,7 +174,7 @@ export interface SettingsModalProps {
   onCredentialsCleared?: () => void;
   onCheckUpdates: () => void;
   onClose: () => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
   mobileDetailOpen?: () => boolean;
   onSetMobileDetailOpen?: (open: boolean) => void;
 }

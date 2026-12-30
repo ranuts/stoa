@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { cleanup, effect, signal, untracked } from "nsh";
 import { tr } from "../i18n";
 import type { askComputer } from "../remote-client";
@@ -14,7 +15,7 @@ type Command = Parameters<typeof askComputer>[1];
 /** What a paired phone has the computer do to its own threads and files. */
 export function createComputerRequests(opts: {
   store: AppStore;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   /** A conversation of the terminal is a thread now. */
   onOpened: (id: string) => void;
   send: typeof askComputer;
@@ -31,7 +32,7 @@ export function createComputerRequests(opts: {
     store.awaitedReports.update((all) => [...all.filter((a) => a !== about), about]);
     void opts.send(cfg, command).catch((err) => {
       forget(about);
-      opts.showNotice(err instanceof Error ? err.message : String(err));
+      opts.showNotice(err instanceof Error ? err.message : String(err), true);
     });
   }
 
@@ -56,7 +57,7 @@ export function createComputerRequests(opts: {
     if (id === null) return;
     const timer = setTimeout(() => {
       forget(id);
-      opts.showNotice(tr(store.locale(), "terminal.listFailed"));
+      opts.showNotice(tr(store.locale(), "terminal.listFailed"), true);
     }, OPEN_TIMEOUT_MS);
     cleanup(() => clearTimeout(timer));
   });

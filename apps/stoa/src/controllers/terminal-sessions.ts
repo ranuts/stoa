@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { batch } from "nsh";
 import os from "os";
 import type { TerminalSession } from "@stoa/core/protocol";
@@ -51,7 +52,7 @@ export function newerMessages(known: readonly ChatMessage[], read: readonly Chat
 /** Lists the conversations held with command-line programs in the terminal, and goes on with them here. */
 export function createTerminalSessions(opts: {
   store: AppStore;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   ensureMessagesLoaded: (id: string) => Promise<boolean>;
   /** Makes the program the one that answers. */
   useProgram: (agent: CliAgentId) => void;
@@ -148,7 +149,7 @@ export function createTerminalSessions(opts: {
     const source = sources.get(id);
     if (!source) {
       const isThere = store.sessions().some((s) => s.id === id);
-      if (!isThere) say(L("terminal.gone"));
+      if (!isThere) say(L("terminal.gone"), true);
       return isThere;
     }
     try {
@@ -160,7 +161,7 @@ export function createTerminalSessions(opts: {
         add(source, messages, say);
       }
     } catch (err) {
-      say(L("terminal.failed", { error: err instanceof Error ? err.message : String(err) }));
+      say(L("terminal.failed", { error: err instanceof Error ? err.message : String(err) }), true);
       return false;
     }
     batch(() => {

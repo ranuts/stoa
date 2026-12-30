@@ -104,13 +104,14 @@ export function NetworkTab(props: SettingsModalProps) {
       const on = await checkMacScreenSharing();
       props.onNotice(
         on ? L("settings.rfbEnabledNotice") : L("settings.rfbEnableFailedNotice"),
+        !on,
       );
     } catch {
       const on = await checkMacScreenSharing();
       if (on) {
         props.onNotice(L("settings.rfbEnabledNotice"));
       } else {
-        props.onNotice(L("settings.rfbEnableFailedNotice"));
+        props.onNotice(L("settings.rfbEnableFailedNotice"), true);
       }
     } finally {
       rfbEnabling.set(false);
@@ -127,7 +128,7 @@ export function NetworkTab(props: SettingsModalProps) {
     try {
       const ok = await saveRfbCredentialsSecure(user, pass);
       if (!ok) {
-        props.onNotice(L("settings.rfbSaveFailed"));
+        props.onNotice(L("settings.rfbSaveFailed"), true);
         return;
       }
       if (props.gatewayRunning()) pushRfbCredentials(user, pass);

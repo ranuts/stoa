@@ -1318,6 +1318,8 @@
     "allow": "Allow"
   },
   "workSheet": {
+    "undone": "Undone",
+    "undoing": "Undoing…",
     "undoAtComputer": "To undo or commit changes, use the computer.",
     "changes": "Changes",
     "loading": "Getting it from the computer…",
@@ -1338,6 +1340,8 @@
     "monthYear": "{{month}} {{year}}"
   },
   "workCopy": {
+    "merging": "Merging…",
+    "discarding": "Discarding…",
     "made": "Another conversation is working in this folder, so this one works in a separate copy.",
     "makeFailed": "No separate copy could be made, so this conversation waits: {{error}}",
     "gone": "The separate copy of this conversation no longer exists. It continues in the original folder.",

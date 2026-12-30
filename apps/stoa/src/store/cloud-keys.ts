@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { batch, untracked } from "nsh";
 import { tr } from "../i18n";
 import {
@@ -80,7 +81,7 @@ export function replaceKeyInUse(store: AppStore, providerId: string, key: string
 /** Reads the saved API keys at launch, and again later those the keychain did not give. */
 export function createCloudKeys(
   store: AppStore,
-  showNotice: (msg: string) => void,
+  showNotice: ShowNotice,
   keychain = { read: readSecret, save: saveCloudApiKeySecure },
 ) {
   let saved: SavedKeys = {};
@@ -148,7 +149,7 @@ export function createCloudKeys(
     applyAtLaunch(): void {
       const status = apply(saved);
       if (status === "failed" && store.routeTarget() === "cloud") {
-        showNotice(tr(store.locale(), "notices.cloudKeyUnreadable"));
+        showNotice(tr(store.locale(), "notices.cloudKeyUnreadable"), true);
       }
       if (unread().length > 0) retryTimer = setTimeout(() => void readAgain(), RETRY_DELAY_MS);
     },

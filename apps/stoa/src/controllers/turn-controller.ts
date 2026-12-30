@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { batch, untracked } from "nsh";
 import { executeAssistantTurn } from "../harness/agent-runner";
 import { checkServerHealth, restoreKvSlot } from "../inference/client";
@@ -33,7 +34,7 @@ export interface TurnControllerHooks {
   store: AppStore;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   openDrawer: (tab: SettingsTab) => void;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   /** `queued` is set when the command did not come from the composer. */
   executeSlashCommand: (cmd: SlashCommand, trailingText: string, queued?: QueuedPrompt) => void;
   requestToolApproval: (req: ApprovalRequest, sessionId: string) => Promise<ApprovalOutcome>;
@@ -259,7 +260,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       return true;
     } catch {
       updateOwn(id, (s) => (s.messagesLoaded === false ? { ...s, loadError: true } : s));
-      showNotice(tr(store.locale(), "notices.threadReadFailed"));
+      showNotice(tr(store.locale(), "notices.threadReadFailed"), true);
       return false;
     }
   }
@@ -655,7 +656,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         : tr(store.locale(), "notices.threadGone");
       if (problem === null) return;
       returnToComposer(fromComposer ? composerId : (target?.id ?? composerId), text, pendingImgs);
-      showNotice(problem);
+      showNotice(problem, true);
       return;
     }
 
@@ -765,7 +766,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       if (!cur || folder === null) {
         // The deletion can still be undone
         returnToComposer(sessionId, text, images);
-        showNotice(tr(store.locale(), "notices.threadGone"));
+        showNotice(tr(store.locale(), "notices.threadGone"), true);
         return;
       }
       const userMsg: ChatMessage = {
@@ -789,7 +790,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       await runAssistantTurn(run, text, images, folder, workspaceDir);
     } catch (err) {
       if (run.entry) returnToComposer(sessionId, text, images);
-      showNotice(err instanceof Error ? err.message : String(err));
+      showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       endRun(run);
     }
@@ -943,7 +944,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const folder = await takeFolder(run, project);
       if (run.abort.signal.aborted) return await copies.settle(cur.id);
       if (folder === null) {
-        showNotice(tr(store.locale(), "notices.retryWhileFolderBusy", { folder: folderName(project) }));
+        showNotice(tr(store.locale(), "notices.retryWhileFolderBusy", { folder: folderName(project) }), true);
         return;
       }
       const modelProblem = await raceWithAbort(ensureLocalModel(), run.abort.signal, null);
@@ -1018,7 +1019,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg) {
       void sendRemoteAbort(remoteCfg, sessionId).catch((err) =>
-        showNotice(err instanceof Error ? err.message : String(err)),
+        showNotice(err instanceof Error ? err.message : String(err), true),
       );
       return;
     }
@@ -1079,7 +1080,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
             // The later ones may build on it, so they come back as well, in the order they were written
             for (const e of queuedEntries.splice(0).reverse()) returnToComposer(e.sessionId, e.text, e.images);
             syncQueued();
-            showNotice(problem);
+            showNotice(problem, true);
             return;
           }
           removeQueued(id);

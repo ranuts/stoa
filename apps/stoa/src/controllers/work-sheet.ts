@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal } from "nsh";
+import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { messageWork } from "../message-work";
 import type { requestRemoteWork } from "../remote-client";
 import type { AppStore } from "../store/useAppStore";
@@ -47,6 +47,15 @@ export function createWorkSheet(opts: {
   const hasFailed = signal(false);
   /** The computer stops sending a reply's content once others are opened. */
   const received = signal<{ messageId: string; work: MessageWork } | null>(null);
+
+  /** What the computer is undoing, by reply: one file, or all of them. It goes on while the page is closed. */
+  const undoing = signal<Record<string, { path?: string }>>({});
+  effect(() => {
+    const awaited = store.awaitedReports();
+    const now = untracked(undoing);
+    const left = Object.entries(now).filter(([id]) => awaited.includes(id));
+    if (left.length < Object.keys(now).length) undoing.set(Object.fromEntries(left));
+  });
 
   const message = computed(() => {
     const o = opened();
@@ -116,6 +125,16 @@ export function createWorkSheet(opts: {
     /** What the computer lets the phone do with it; null while that is not known. */
     actions: () => (isMirroring() ? (store.workActions()[opened()?.messageId ?? ""] ?? null) : null),
     isBusy: () => store.awaitedReports().includes(opened()?.messageId ?? ""),
+    startUndo: (path?: string) => {
+      const id = opened()?.messageId;
+      if (id) undoing.update((all) => ({ ...all, [id]: { path } }));
+    },
+    isUndoing: (path: string): boolean => {
+      const id = opened()?.messageId ?? "";
+      const asked = undoing()[id];
+      if (!asked || !store.remoteConnected() || !store.awaitedReports().includes(id)) return false;
+      return (asked.path ?? path) === path;
+    },
     isLocked: () => isMirroring() && store.remotePermissionLocked(),
     work,
     status,

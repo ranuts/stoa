@@ -13,8 +13,8 @@ const reply: ChatMessage = {
   content: "Done.",
   toolCalls: ["src/app.ts", "docs/guide.md"].map((path) => ({
     id: path,
-    name: "write_text_file",
-    args: JSON.stringify({ path, content: `text of ${path}` }),
+    name: "edit_file",
+    args: JSON.stringify({ path, old_str: "", new_str: `text of ${path}` }),
     result: "ok",
   })),
   deliverables: ["src/app.ts", "docs/guide.md"].map((path) => ({
@@ -86,6 +86,11 @@ function App() {
               offer: { files: ["src/app.ts"], branch: "main", isMain: true, canOpenPr: true },
               done: null,
             },
+          }),
+        )}
+        {button("one undone", () =>
+          store.workActions.set({
+            a1: { undoable: ["docs/guide.md"], undone: ["src/app.ts"], offer: null, done: null },
           }),
         )}
         {button("told", () => store.awaitedReports.set([]))}

@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import {
   batch,
   cleanup,
@@ -36,7 +37,7 @@ export interface RemoteScreenModalProps {
   remoteConnected?: () => boolean;
   hostCapabilities?: () => DesktopHostCapabilities | null;
   onClose: () => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
 }
 
 function buildQuickKeys(primaryMod: "cmd" | "ctrl"): ReadonlyArray<{
@@ -324,7 +325,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         return true;
       })
       .catch((err) => {
-        props.onNotice(err instanceof Error ? err.message : String(err));
+        props.onNotice(err instanceof Error ? err.message : String(err), true);
         return false;
       });
   };

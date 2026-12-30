@@ -149,8 +149,11 @@ function App() {
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-  function showNotice(msg: string) {
-    store.notice.set(msg);
+  function showNotice(msg: string, isFailure = false) {
+    batch(() => {
+      store.notice.set(msg);
+      store.isNoticeFailure.set(isFailure);
+    });
     const trimmed = msg.trim();
     if (trimmed) {
       const cat = inferNoticeCategory(trimmed);
@@ -224,7 +227,7 @@ function App() {
           }),
         );
       })
-      .catch((err) => showNotice(err instanceof Error ? err.message : String(err)));
+      .catch((err) => showNotice(err instanceof Error ? err.message : String(err), true));
   };
 
   const remoteBridge = createRemoteBridgeController({ store, showNotice });
@@ -374,7 +377,7 @@ function App() {
   function reportRemoteError(err: unknown) {
     // The setting shown was only a guess, so ask for the real one again
     store.remoteStateStale.set(true);
-    showNotice(err instanceof Error ? err.message : String(err));
+    showNotice(err instanceof Error ? err.message : String(err), true);
   }
 
   function updateSession(id: string, fn: (s: Session) => Session) {
@@ -861,7 +864,7 @@ function App() {
   });
 
   function noticeUnreadFiles(names: string[]) {
-    showNotice(tr(store.locale(), "notices.unreadFiles", { names: names.join(", ") }));
+    showNotice(tr(store.locale(), "notices.unreadFiles", { names: names.join(", ") }), true);
   }
 
   function insertAtMention(item: { label: string; fullPath?: string; attached: boolean }) {
@@ -965,7 +968,7 @@ function App() {
         const sid = store.activeSession().id;
         if (cfg) {
           void sendRemoteSteerQueued(cfg, sid).catch((err) => {
-            showNotice(err instanceof Error ? err.message : String(err));
+            showNotice(err instanceof Error ? err.message : String(err), true);
           });
           return;
         }
@@ -988,7 +991,7 @@ function App() {
           focusComposer();
           if (!id.startsWith("opt-q-")) {
             void sendRemoteRemoveQueued(cfg, id).catch((err) => {
-              showNotice(err instanceof Error ? err.message : String(err));
+              showNotice(err instanceof Error ? err.message : String(err), true);
             });
           }
           return;
@@ -1007,7 +1010,7 @@ function App() {
               if (item) {
                 store.queued.update((list) => (list.some((q) => q.id === id) ? list : [...list, item]));
               }
-              showNotice(err instanceof Error ? err.message : String(err));
+              showNotice(err instanceof Error ? err.message : String(err), true);
             });
           }
           return;
@@ -1060,7 +1063,7 @@ function App() {
       onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
       onClearWorkspaceDir={() => {
         if (store.activeSession().workCopy) {
-          showNotice(tr(store.locale(), "workCopy.folderFixed"));
+          showNotice(tr(store.locale(), "workCopy.folderFixed"), true);
           return;
         }
         clearWorkspace(store);
@@ -1096,7 +1099,7 @@ function App() {
         const threadId = store.activeSessionId();
         void pasteClipboardImage().then((img) => {
           if (img) attachImages([img], threadId);
-          else showNotice(tr(store.locale(), "notices.noClipboardImage"));
+          else showNotice(tr(store.locale(), "notices.noClipboardImage"), true);
         });
       }}
       onRemoveImage={(id) =>
@@ -1235,6 +1238,12 @@ function App() {
     );
 
   const phoneCopy = () => (paired() ? (store.remotePlaces()[store.activeSessionId()]?.copy ?? null) : null);
+  const copyRequests = signal<Record<string, "merge" | "discard">>({});
+  const askAboutCopy = (kind: "merge" | "discard") => {
+    const sessionId = store.activeSessionId();
+    copyRequests.update((all) => ({ ...all, [sessionId]: kind }));
+    computer.ask(sessionId, { type: kind === "merge" ? "merge_copy" : "discard_copy", sessionId });
+  };
   const renderPhoneCopy = () => (
     <WorkCopyBar
       locale={store.locale}
@@ -1247,14 +1256,13 @@ function App() {
         store.awaitedReports().includes(store.activeSessionId())
       }
       large
-      onMerge={() => {
-        const sessionId = store.activeSessionId();
-        computer.ask(sessionId, { type: "merge_copy", sessionId });
+      waitingFor={() => {
+        const id = store.activeSessionId();
+        const isWaiting = store.remoteConnected() && store.awaitedReports().includes(id);
+        return isWaiting ? (copyRequests()[id] ?? null) : null;
       }}
-      onDiscard={() => {
-        const sessionId = store.activeSessionId();
-        computer.ask(sessionId, { type: "discard_copy", sessionId });
-      }}
+      onMerge={() => askAboutCopy("merge")}
+      onDiscard={() => askAboutCopy("discard")}
       onResolve={() => sendResolvePrompt(store.activeSessionId(), phoneCopy()?.conflicts, phoneCopy()?.unmarked)}
     />
   );
@@ -1335,7 +1343,7 @@ function App() {
     const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder }).catch(() => null);
     if (!picked) return null;
     if (isInsideHome(picked, os.homedir())) return picked;
-    showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }));
+    showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }), true);
     return null;
   }
 
@@ -1477,7 +1485,10 @@ function App() {
             onNotice: showNotice,
             onLookAtWork: (id) => void replyActions.look(store.activeSessionId(), id),
             workActions: (id) => store.workActions()[id] ?? null,
-            onCommit: async (id, wanted) => showNotice(await replyActions.commit(store.activeSessionId(), id, wanted)),
+            onCommit: async (id, wanted) => {
+              const { text, isFailure } = await replyActions.commit(store.activeSessionId(), id, wanted);
+              showNotice(text, isFailure);
+            },
           }}
           speakingMsgId={speakingMsgId}
           notificationsOpen={notificationsOpen}
@@ -1673,7 +1684,7 @@ function App() {
                 onEnableWebAndRetry={enableWebAndRetry}
                 onOpenArtifact={workSheet.openArtifact}
                 onOpenWorkspaceFile={(path) => {
-                  if (!workSheet.openFile(path)) showNotice(tr(store.locale(), "workSheet.onlyChanged"));
+                  if (!workSheet.openFile(path)) showNotice(tr(store.locale(), "workSheet.onlyChanged"), true);
                 }}
                 onOpenDeliverables={workSheet.openChanges}
                 forkOriginCount={() => store.activeSession().forkOriginCount}

@@ -1,7 +1,8 @@
 import type { WorkActions } from "@stoa/core/protocol";
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { suggestedMessage, type CommitRequest } from "../../commit-request";
-import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, isWriteUndone, undoFileWrite } from "../../harness/hitl";
+import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextKnown, isEarlierTextMissing, isTooLargeToUndo, isWriteUndone, undoFileWrite } from "../../harness/hitl";
+import type { ShowNotice } from "../../notice-duration";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, fileEdits, type ChangedFile } from "../../task-state";
 import type { ChatMessage, ToolCallRecord } from "../../types";
@@ -29,11 +30,13 @@ export function writeDiff(w: ToolCallRecord, maxLines: number): string {
 }
 
 /** How many lines the files gained and lost. */
-function countLines(files: ChangedFile[]): { added: number; removed: number } {
+export function countLines(files: ChangedFile[]): { added: number; removed: number } {
   let added = 0;
   let removed = 0;
   // Claude Code does not tell what a file held before it wrote it whole
-  if (files.some((f) => f.writes.some((w) => w.name === "Write"))) return { added, removed };
+  const isUnknown = (w: ToolCallRecord) =>
+    w.name === "Write" || (w.name === "write_text_file" && !isEarlierTextKnown(w.id));
+  if (files.some((f) => f.writes.some(isUnknown))) return { added, removed };
   for (const w of files.flatMap((f) => f.writes)) {
     for (const line of writeDiff(w, Infinity).split("\n")) {
       if (line.startsWith("+ ")) added++;
@@ -42,6 +45,9 @@ function countLines(files: ChangedFile[]): { added: number; removed: number } {
   }
   return { added, removed };
 }
+
+export const isFileUndone = (file: ChangedFile): boolean =>
+  file.writes.length > 0 && file.writes.every((w) => w.undone || isWriteUndone(w.id));
 
 function diffOf(file: ChangedFile): string {
   return file.writes.map((w) => writeDiff(w, MAX_DIFF_LINES)).filter(Boolean).join("\n");
@@ -67,7 +73,7 @@ export function ChangedFiles(props: {
   /** It ended just now, before the user's eyes. */
   isNew?: boolean;
   onOpenFile: (path: string) => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
   /** What the user asked for, from which the commit message is made. */
   request?: () => string | undefined;
   onLook?: () => void;
@@ -82,7 +88,7 @@ export function ChangedFiles(props: {
   const busy = signal(false);
   /** Files that are somewhere else now cannot be put back from here. */
   const canUndo = (f: ChangedFile) => !props.reply()?.filesElsewhere && f.writes.some((w) => hasUndoableBackup(w.id));
-  const undoneCount = () => files().filter((f) => f.writes.every((w) => w.undone || isWriteUndone(w.id))).length;
+  const undoneCount = () => files().filter(isFileUndone).length;
   const isTooLarge = (f: ChangedFile) => f.writes.some((w) => isTooLargeToUndo(w.id));
   const undoable = () => files().filter(canUndo);
   const shownPath = (path: string) => (props.folder?.() ? pathInWorkspace(path, props.folder?.() ?? "") : path);
@@ -109,6 +115,7 @@ export function ChangedFiles(props: {
       const failed = targets.length - ok;
       props.onNotice(
         failed > 0 ? L("task.undoPartial", { ok, failed }) : L("task.undone", { count: ok }),
+        failed > 0,
       );
     } finally {
       busy.set(false);

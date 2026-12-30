@@ -1031,6 +1031,18 @@ export function isEarlierTextMissing(toolCallId: string): boolean {
   return Boolean(entry && entry.isRewrite && entry.existed && entry.previousContent === undefined);
 }
 
+/** A backup says what the file held, or that it is new. */
+export function isEarlierTextKnown(toolCallId: string): boolean {
+  const entry = savedBackup(toolCallId);
+  return Boolean(entry && (!entry.existed || entry.previousContent !== undefined));
+}
+
+/** Read from the disk right now: what is made of it has to be made again. */
+export function isBackupLoading(toolCallId: string): boolean {
+  savedBackup(toolCallId);
+  return openBackups()?.entries.get(toolCallId) === "loading";
+}
+
 /** What the file held before it was rewritten; null when it is new or that text was not kept. */
 export function contentBeforeWrite(toolCallId: string): string | null {
   return savedBackup(toolCallId)?.previousContent ?? null;

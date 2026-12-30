@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { pushAddress } from "../push";
 import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
@@ -68,7 +69,7 @@ export interface SettingsHostProps {
   remoteBridge: RemoteBridgeController;
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
-  showNotice: (msg: string) => void;
+  showNotice: ShowNotice;
   mobileDetailOpen?: () => boolean;
   onSetMobileDetailOpen?: (open: boolean) => void;
 }
@@ -330,7 +331,7 @@ export function SettingsHost(props: SettingsHostProps) {
             })
             .catch((err) => {
               const msg = err instanceof Error ? err.message : String(err);
-              showNotice(`Google Gmail: ${msg}`);
+              showNotice(`Google Gmail: ${msg}`, true);
             });
         }}
         remoteDevices={store.remoteDevices}
@@ -400,7 +401,7 @@ export function SettingsHost(props: SettingsHostProps) {
         onImportThreadsBackup={() => {
           const mergeImported = (incoming: Session[]) => {
             if (incoming.length === 0) {
-              showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
+              showNotice(tr(store.locale(), "storage.invalidBackupNotice"), true);
               return;
             }
             const existingIds = new Set(store.sessions().map((s) => s.id));
@@ -427,6 +428,7 @@ export function SettingsHost(props: SettingsHostProps) {
               const isIncomplete = err instanceof IncompleteBackupError;
               showNotice(
                 tr(store.locale(), isIncomplete ? "storage.incompleteBackupNotice" : "storage.invalidBackupNotice"),
+                true,
               );
             }
           })();

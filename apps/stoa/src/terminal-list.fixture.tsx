@@ -6,7 +6,7 @@ import { createAppStore, makeSession } from "./store/useAppStore";
 
 const ready: TerminalSessionList = {
   state: "ready",
-  list: ["Fix login", "Write docs"].map((title, i) => ({
+  list: ["Fix login", "Write docs", ...Array.from({ length: 10 }, (_, i) => `Older ${i}`)].map((title, i) => ({
     id: `t${i}`,
     program: "Claude Code",
     title,
@@ -43,6 +43,7 @@ function App() {
         show
       </Text>
       <Text onPress={() => store.terminalSessions.set(ready)}>answer</Text>
+      <Text onPress={() => store.terminalSessions.set({ ...ready, list: ready.list.slice(0, 2) })}>answer few</Text>
       <Text onPress={() => store.terminalSessions.set({ state: "failed", list: [] })}>fail</Text>
       <Text onPress={() => store.sessions.update((l) => [{ ...makeSession("t"), id: "t1" }, ...l])}>arrive</Text>
       <Text onPress={() => store.awaitedReports.set([])}>told why not</Text>

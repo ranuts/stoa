@@ -1,5 +1,5 @@
 import type { TerminalSessionList } from "@stoa/core/protocol";
-import { cleanup, computed, effect, keyboardFrame, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, keymap, Scroll, signal, Text, View, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { isMobilePlatform } from "../platform";
@@ -8,6 +8,8 @@ import { BottomSheet } from "./ui/BottomSheet";
 import { OverlayModal } from "./ui/OverlayModal";
 
 const SHOWN = 40;
+/** Fewer are seen at a glance, so a phone shows them without a filter, in a page as low as they are. */
+const FEW = 8;
 
 export interface TerminalSessionsProps {
   locale: () => Locale;
@@ -23,6 +25,12 @@ export interface TerminalSessionsProps {
 /** Lists the conversations held with command-line programs in the terminal, to go on with one here. */
 export function TerminalSessions(props: TerminalSessionsProps) {
   const L = (k: I18nKey) => tr(props.locale(), k);
+  const query = signal("");
+  // A filter in use stays, also when a newer list is short
+  const isLong = () => props.sessions().list.length > FEW || query() !== "";
+  effect(() => {
+    if (!props.open()) query.set("");
+  });
   if (isMobilePlatform()) {
     return (
       <BottomSheet
@@ -30,9 +38,11 @@ export function TerminalSessions(props: TerminalSessionsProps) {
         onClose={props.onClose}
         closeLabel={L("common.close")}
         titleLabel={() => L("terminal.title")}
-        sheetClass="w-full h-11/12 rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
+        sheetClass={`w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2 ${
+          isLong() ? "h-11/12" : "max-h-11/12"
+        }`}
       >
-        <TerminalList {...props} />
+        <TerminalList {...props} query={query} isLong={isLong} />
       </BottomSheet>
     );
   }
@@ -45,7 +55,7 @@ export function TerminalSessions(props: TerminalSessionsProps) {
         class="w-full max-w-xl h-3/4 max-h-full p-3 rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col gap-2"
         onPress={() => {}}
       >
-        <TerminalList {...props} />
+        <TerminalList {...props} query={query} isLong={isLong} />
       </View>
     </OverlayModal>
   );
@@ -53,11 +63,11 @@ export function TerminalSessions(props: TerminalSessionsProps) {
 
 const folderName = (path: string) => path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 
-/** Mounted with each opening, so that each one starts without a filter. */
-function TerminalList(props: TerminalSessionsProps) {
+function TerminalList(props: TerminalSessionsProps & { query: Signal<string>; isLong: () => boolean }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const isPhone = isMobilePlatform();
-  const query = signal("");
+  const { query } = props;
+  const isLong = () => !isPhone || props.isLong();
   const found = computed(() => {
     const words = query().trim().toLowerCase();
     const { list } = props.sessions();
@@ -71,13 +81,14 @@ function TerminalList(props: TerminalSessionsProps) {
 
   return (
     <View
-      class="flex-1 flex-col gap-2"
+      class={`${isLong() ? "flex-1" : "shrink min-h-0"} flex-col gap-2`}
       style={isPhone ? { paddingBottom: keyboardFrame().height } : {}}
     >
       <View class="px-2 pt-1 flex-col gap-0.5">
         <Text class="text-base font-medium text-foreground">{L("terminal.title")}</Text>
         <Text class="text-xs leading-5 text-muted-foreground">{L("terminal.desc")}</Text>
       </View>
+      <If when={isLong()}>
       <Input
         autoFocus={!isPhone}
         accessibilityLabel={L("terminal.filter")}
@@ -88,7 +99,12 @@ function TerminalList(props: TerminalSessionsProps) {
         value={query()}
         onChange={(e) => query.set(e.value)}
       />
-      <Scroll class="flex-1" contentClass="pb-4 flex-col">
+      </If>
+      <Scroll
+        class={isLong() ? "flex-1" : "shrink"}
+        contentClass="pb-4 flex-col"
+        keyboardShouldPersistTaps="handled"
+      >
         <Each of={shown()} key={(s) => s.id}>
           {(s) => (
             <View

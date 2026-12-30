@@ -9,6 +9,8 @@ export interface WorkCopyBarProps {
   copy: () => RemoteWorkCopy | null;
   /** The conversation is being answered, so its files still change. */
   busy: () => boolean;
+  /** What a phone asked the computer to do with it, until that is done. */
+  waitingFor?: () => "merge" | "discard" | null;
   onMerge: () => void;
   /** Has the conversation settle what both sides changed. */
   onResolve: () => void;
@@ -49,11 +51,15 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
 
   return (
     <If when={props.copy() !== null}>
-      <View class="w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row flex-wrap items-center justify-end gap-2.5">
+      <View class={`w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row items-center justify-end gap-2.5 ${
+        props.busy() ? "" : "flex-wrap"
+      }`}>
         <Icon name="git-branch" size={13} tone="muted" />
         <View class={`flex-1 flex-col ${props.large ? "min-w-64" : "min-w-0"}`}>
           <Text class="text-sm text-foreground" style={{ numberOfLines: 2 }}>
-            {isAsking()
+            {props.waitingFor?.()
+              ? L(props.waitingFor() === "merge" ? "workCopy.merging" : "workCopy.discarding")
+              : isAsking()
               ? hasOnlyIgnored()
                 ? L("workCopy.discardIgnoredAsk")
                 : props.copy()?.changed === undefined

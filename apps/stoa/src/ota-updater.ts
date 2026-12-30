@@ -1,3 +1,4 @@
+import type { ShowNotice } from "./notice-duration";
 import { batch, signal } from "nsh";
 import {
   checkForPackage,
@@ -74,7 +75,7 @@ export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null): ()
 export async function applyDownloadedOta(
   locale: Locale,
   desktop: boolean,
-  onNotice: (msg: string) => void,
+  onNotice: ShowNotice,
   isReplying?: () => boolean,
 ): Promise<void> {
   if (!desktop) {
@@ -97,7 +98,7 @@ export async function applyDownloadedOta(
     await restartToPackage();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }));
+    onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }), true);
   }
 }
 
@@ -105,7 +106,7 @@ export async function checkOtaIfStale(opts: {
   locale: Locale;
   desktop: boolean;
   minIntervalMs?: number;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
 }): Promise<OtaState> {
   if (!shouldCheckOtaOnResume(Date.now(), lastOtaCheckAt, otaState(), opts.minIntervalMs)) {
     return otaState();
@@ -122,7 +123,7 @@ export async function checkAndDownloadOta(opts: {
   locale: Locale;
   desktop: boolean;
   quiet?: boolean;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
   /** A restart would cut off a reply; the user is asked to press again. */
   isReplying?: () => boolean;
 }): Promise<OtaState> {
@@ -196,7 +197,7 @@ export async function checkAndDownloadOta(opts: {
     });
     if (!opts.quiet) {
       const msg = err instanceof Error ? err.message : String(err);
-      opts.onNotice(tr(opts.locale, "ota.checkFailed", { error: msg.slice(0, 100) }));
+      opts.onNotice(tr(opts.locale, "ota.checkFailed", { error: msg.slice(0, 100) }), true);
     }
     return "error";
   }

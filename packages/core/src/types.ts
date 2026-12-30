@@ -136,7 +136,13 @@ export interface ArtifactItem {
 
 /** What a reply changed and made, in full. */
 export interface MessageWork {
-  files: Array<{ path: string; diff: string; isClipped?: boolean }>;
+  files: Array<{
+    path: string;
+    diff: string;
+    isClipped?: boolean;
+    /** Of the whole change; left out when it is not known what the file held before. */
+    lines?: { added: number; removed: number };
+  }>;
   /** Content is null when it is too long to send to a phone. */
   artifacts: Array<Omit<ArtifactItem, "content" | "versions"> & { content: string | null }>;
 }

@@ -364,6 +364,7 @@ export function MessageList(props: MessageListProps) {
         <Each of={[listSessionKey()]} key={(k) => k}>
           {() => (
       <List
+        keyboardShouldPersistTaps="handled"
         class="flex-1"
         contentClass="px-4 pt-3 pb-5"
         fadingEdgeLength={EDGE_FADE}

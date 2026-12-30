@@ -2,7 +2,7 @@ import { safeArea, Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { tr } from "../i18n";
-import { detectPlatform } from "../platform";
+import { detectPlatform, isMobilePlatform } from "../platform";
 import { QuickAskPanel } from "../QuickAsk";
 import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { ChatMessage, Session } from "../types";
@@ -222,18 +222,19 @@ export function ModalHost(props: ModalHostProps) {
 
       <ActionMenuHost locale={store.locale} />
 
-      {/* Notices, at the top and clear of the composer: the offer to undo stays for a while */}
+      {/* Notices, clear of the composer; on a phone over the title and between its buttons.
+          The offer to undo stays for a while */}
       <If when={Boolean(store.notice()) || Boolean(store.undoOffer())}>
         <View
-          class={`absolute flex-col gap-2 ${desktop ? "top-14 right-5 items-end" : "left-4 right-4 items-center"}`}
+          class={`absolute flex-col gap-2 ${desktop ? "top-14 right-5 items-end" : "left-14 right-14 items-center"}`}
           style={{
             zIndex: Z_LAYER.TOAST,
             pointerEvents: "box-none",
-            ...(!desktop ? { top: Math.max(safeArea().top, 12) + 60 } : {}),
+            ...(!desktop ? { top: Math.max(safeArea().top, 12) } : {}),
           }}
         >
           <If when={Boolean(store.undoOffer())}>
-            <View class="max-w-full">
+            <View class={NOTICE_WIDTH}>
               <View class={NOTICE_CLASS}>
                 <NoticeText text={() => store.undoOffer()?.text ?? ""} />
                 <View
@@ -249,7 +250,7 @@ export function ModalHost(props: ModalHostProps) {
             </View>
           </If>
           <If when={Boolean(store.notice())}>
-            <NoticeCard text={store.notice} onPress={() => store.notice.set("")} />
+            <NoticeCard text={store.notice} isFailure={store.isNoticeFailure} onPress={() => store.notice.set("")} />
           </If>
         </View>
       </If>
@@ -257,22 +258,28 @@ export function ModalHost(props: ModalHostProps) {
   );
 }
 
-const NOTICE_CLASS = "px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm";
+/** On a phone it covers the title below it whole. */
+const NOTICE_CLASS = `px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 ${
+  isMobilePlatform() ? "min-h-11 justify-center" : "max-w-sm"
+}`;
+const NOTICE_WIDTH = isMobilePlatform() ? "w-full max-w-sm" : "max-w-full";
 
-export function NoticeCard(props: { text: () => string; onPress: () => void }) {
+export function NoticeCard(props: { text: () => string; isFailure?: () => boolean; onPress: () => void }) {
   return (
-    <View class="max-w-full">
+    <View class={NOTICE_WIDTH}>
       <View role="button" class={`${NOTICE_CLASS} active:scale-95 transition-all`} onPress={props.onPress}>
-        <NoticeText text={props.text} />
+        <NoticeText text={props.text} isFailure={props.isFailure} />
       </View>
     </View>
   );
 }
 
-function NoticeText(props: { text: () => string }) {
+function NoticeText(props: { text: () => string; isFailure?: () => boolean }) {
   return (
     <>
-      <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+      <If when={props.isFailure?.()}>
+        <View class="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+      </If>
       <Scroll class="shrink min-w-0 max-h-60">
         <Text class="text-xs leading-4 font-medium text-background">{props.text()}</Text>
       </Scroll>

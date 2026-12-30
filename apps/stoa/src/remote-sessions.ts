@@ -1,4 +1,5 @@
 import type { RemoteDesktopSnapshot } from "./gateway";
+import { isBackupLoading } from "./harness/hitl";
 import { messageWork } from "./message-work";
 import { hasFailed } from "./task-state";
 import type { RemoteWorkCopy, TerminalSessionList } from "@stoa/core/protocol";
@@ -92,7 +93,7 @@ function sentWork(m: ChatMessage): MessageWork {
   const known = works.get(m);
   if (known) return known;
   const work = messageWork(m, MAX_WORK_CHARS);
-  works.set(m, work);
+  if (!m.toolCalls?.some((c) => isBackupLoading(c.id))) works.set(m, work);
   return work;
 }
 

@@ -234,7 +234,7 @@ export function Sidebar(props: SidebarProps) {
 
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
       <View class="flex-1 relative">
-        <Scroll class="flex-1" contentClass="px-2.5 pt-4 pb-4">
+        <Scroll keyboardShouldPersistTaps="handled" class="flex-1" contentClass="px-2.5 pt-4 pb-4">
           <Each of={groups()} key={(g) => g.label}>
             {(group) => (
               <View class="mb-3.5">

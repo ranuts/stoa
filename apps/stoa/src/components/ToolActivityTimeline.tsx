@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../notice-duration";
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
 import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../harness/hitl";
 import { getToolDescriptor } from "../harness/tools/registry";
@@ -136,7 +137,7 @@ export interface ToolActivityTimelineProps {
   locale: () => Locale;
   running: () => boolean;
   embedded?: boolean;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
 }
 
 /**
@@ -288,7 +289,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                                       : res.code === "failed"
                                         ? tr(loc, "changes.undoFailed", { error: res.error ?? "" })
                                         : tr(loc, "changes.undoNoBackup");
-                              props.onNotice(msg);
+                              props.onNotice(msg, !["restored", "removed"].includes(res.code));
                             });
                           }}
                         >

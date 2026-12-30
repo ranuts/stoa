@@ -1,3 +1,4 @@
+import type { ShowNotice } from "../../notice-duration";
 import { computed, Scroll, Text, untracked, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
@@ -26,7 +27,7 @@ export interface WorkspaceChangesTabProps {
   deliverables: () => DeliverableFile[];
   session: () => Session | null;
   onPreviewFile: (path: string) => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowNotice;
   onSendComments?: (text: string) => void;
 }
 
@@ -187,7 +188,7 @@ function ChangedFileCard(
                           : res.code === "failed"
                             ? tr(loc, "changes.undoFailed", { error: res.error ?? "" })
                             : tr(loc, "changes.undoNoBackup");
-                  props.onNotice(msg);
+                  props.onNotice(msg, !["restored", "removed"].includes(res.code));
                 })
               }
             />

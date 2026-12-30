@@ -59,28 +59,28 @@ test("a commit is remembered with its reply, and there is nothing left to commit
   const d = desk();
   await d.actions.look("s", "a");
   expect(d.store.workActions().a.offer?.branch).toBe("main");
-  expect(await d.commit()).toBe(en.commit.done.replace("{{hash}}", "abc").replace("{{branch}}", "main"));
+  expect(await d.commit()).toEqual({ text: en.commit.done.replace("{{hash}}", "abc").replace("{{branch}}", "main") });
   expect(d.saved()?.hash).toBe("abc");
   expect([d.store.workActions().a.offer, d.store.workActions().a.done?.hash]).toEqual([null, "abc"]);
-  expect(await d.commit()).toBe(en.commit.nothing);
+  expect(await d.commit()).toEqual({ text: en.commit.nothing, isFailure: true });
 });
 
 test("a pull request that failed is tried again without a second commit", async () => {
   const d = desk();
   d.failPr("not signed in");
-  expect(await d.commit({ opensPr: true })).toBe(en.commit.prFailed.replace("{{error}}", "not signed in"));
+  expect(await d.commit({ opensPr: true })).toEqual({ text: en.commit.prFailed.replace("{{error}}", "not signed in"), isFailure: true });
   expect(d.saved()?.prError).toBe("not signed in");
   d.failPr("");
-  expect(await d.commit({ opensPr: true, branch: "stoa/x" })).toBe(en.commit.prOpened);
+  expect(await d.commit({ opensPr: true, branch: "stoa/x" })).toEqual({ text: en.commit.prOpened });
   expect(d.saved()).toEqual({ hash: "abc", branch: "stoa/x", prUrl: "https://github.com/a/b/pull/1", prError: undefined });
   expect(d.calls.filter((c) => c.startsWith("commit"))).toEqual(["commit Fix true"]);
 });
 
 test("nothing is committed to another branch than the one shown, or while a reply changes the folder", async () => {
   const d = desk();
-  expect(await d.commit({ branch: "dev" })).toBe(en.commit.branchChanged.replace("{{branch}}", "main"));
+  expect(await d.commit({ branch: "dev" })).toEqual({ text: en.commit.branchChanged.replace("{{branch}}", "main"), isFailure: true });
   const busy = desk({}, true);
-  expect(await busy.commit()).toBe(en.commit.folderBusy);
+  expect(await busy.commit()).toEqual({ text: en.commit.folderBusy, isFailure: true });
   expect([...d.calls, ...busy.calls].filter((c) => c.startsWith("commit"))).toEqual([]);
 });
 
@@ -88,7 +88,7 @@ test("changes in a separate copy, or left behind elsewhere, are not offered from
   const inCopy = desk({ workCopy: { root: "/copy" } as unknown as Session["workCopy"] });
   const left = desk({ messages: [{ ...reply, filesElsewhere: "discarded" }] });
   for (const d of [inCopy, left]) {
-    expect(await d.commit()).toBe(en.commit.nothing);
+    expect(await d.commit()).toEqual({ text: en.commit.nothing, isFailure: true });
     expect(d.calls).toEqual([]);
   }
 });
