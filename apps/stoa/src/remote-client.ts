@@ -11,7 +11,7 @@ import {
   toAsciiSafeJson,
 } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
-import { heldOf, joinText, type StreamedText } from "@stoa/core/protocol";
+import { heldOf, joinText, type RemoteIncomingCommand, type StreamedText } from "@stoa/core/protocol";
 import { detectPlatform } from "./platform";
 import type { ImageAttachment } from "./types";
 
@@ -90,6 +90,7 @@ const REFUSAL_TEXT: Record<CommandRefusal, I18nKey> = {
   images_too_large: "remoteProblem.imagesTooLarge",
   image_type: "remoteProblem.imageType",
   model_gone: "remoteProblem.modelGone",
+  not_offered: "remoteProblem.notOffered",
   permission_locked: "remoteProblem.permissionLocked",
   unsupported: "remoteProblem.unsupported",
 };
@@ -990,6 +991,8 @@ export async function sendRemotePrompt(
   text: string,
   sessionId?: string,
   images?: ImageAttachment[],
+  /** Where a new thread works. */
+  folder?: string,
 ): Promise<void> {
   // The computer checks this again with its own skills, which this phone does not know
   const problem = phoneCommandProblem(text, [], locale);
@@ -1020,6 +1023,7 @@ export async function sendRemotePrompt(
     sessionId,
     requestId: prompt.requestId,
     ...(images && images.length > 0 ? { images } : {}),
+    ...(folder ? { folder } : {}),
   });
   // The thread went on, so the same words are a new request from here
   unconfirmedPrompts = unconfirmedPrompts.filter((p) => !inThread(p));
@@ -1074,6 +1078,25 @@ export async function requestRemoteWork(
   messageId: string,
 ): Promise<void> {
   await sendRemoteCommand(cfg, { type: "load_work", sessionId, messageId });
+}
+
+/** Has the computer do something to its own threads. What came of it is in one of its next states. */
+export async function askComputer(
+  cfg: RemoteDesktopConfig,
+  command: Extract<
+    RemoteIncomingCommand,
+    {
+      type:
+        | "list_terminal_sessions"
+        | "open_terminal_session"
+        | "undo_work"
+        | "merge_copy"
+        | "discard_copy"
+        | "commit_work";
+    }
+  >,
+): Promise<void> {
+  await sendRemoteCommand(cfg, command);
 }
 
 export async function selectRemoteDesktopModel(

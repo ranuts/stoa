@@ -9,6 +9,8 @@ import { saysHowItEnded } from "./ResultHeader";
 import type { ProcessView } from "../../storage";
 import { parseStreamingBlocksCached } from "../../stream-smooth";
 import type { TaskTurn } from "../../task-state";
+import type { WorkActions } from "@stoa/core/protocol";
+import type { CommitRequest } from "../../commit-request";
 import type { ArtifactItem, ChatMessage } from "../../types";
 import { Icon, type IconName } from "../Icon";
 import { openActionMenu, type ActionMenuItem } from "../ui/ActionMenu";
@@ -32,6 +34,10 @@ export interface TurnActions {
   onOpenFile: (path: string, line?: number) => void;
   onToggleSources: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
   onNotice: (msg: string) => void;
+  /** Finds out what can be done with a reply's changes, for `workActions`. */
+  onLookAtWork?: (msgId: string) => void;
+  workActions?: (msgId: string) => WorkActions | null;
+  onCommit?: (msgId: string, wanted: CommitRequest) => Promise<void>;
 }
 
 export interface TurnViewProps {
@@ -305,6 +311,10 @@ export function TurnView(props: TurnViewProps) {
           isNew={wasRunning}
           onOpenFile={props.actions.onOpenFile}
           onNotice={props.actions.onNotice}
+          request={() => props.turn().user?.content}
+          onLook={() => props.actions.onLookAtWork?.(reply()?.id ?? "")}
+          workActions={() => props.actions.workActions?.(reply()?.id ?? "") ?? null}
+          onCommit={(wanted) => props.actions.onCommit?.(reply()?.id ?? "", wanted) ?? Promise.resolve()}
         />
       </If>
 

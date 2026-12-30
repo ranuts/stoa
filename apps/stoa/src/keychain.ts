@@ -294,6 +294,15 @@ export async function loadSearchApiKeySecure(): Promise<string> {
   return loadCloudApiKeySecure("web-search");
 }
 
+/** Whoever knows the address can send alerts to the phone. */
+export async function savePushAddressSecure(address: string): Promise<boolean> {
+  return saveCloudApiKeySecure(address, "push-address");
+}
+
+export async function loadPushAddressSecure(): Promise<string> {
+  return loadCloudApiKeySecure("push-address");
+}
+
 export function decodeKeychainJsonPayload(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed;

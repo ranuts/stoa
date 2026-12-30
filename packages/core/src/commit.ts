@@ -1,0 +1,140 @@
+import type { CommitOffer } from "./protocol/gateway-protocol";
+import type { CommitDone } from "./types";
+import type { GitResult, Project } from "./work-copy";
+
+export class CommitError extends Error {}
+
+export interface CommitHost {
+  /** Runs git, or GitHub's `gh`, with `NAME=value` settings added to its environment. */
+  run: (program: "git" | "gh", args: string[], env: string[], cwd: string) => Promise<GitResult>;
+  projectOf: (dir: string) => Promise<Project | null>;
+}
+
+/** What the project's own programs could do is switched off while only looking. */
+const LOOKING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+const QUIET = ["GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "LC_ALL=C"];
+const MAX_REASON_CHARS = 400;
+
+const literal = (files: readonly string[]): string[] => files.map((f) => `:(top,literal)${f}`);
+
+/** The path within the project, or null when it lies elsewhere. */
+function pathIn(project: Project, folder: string, path: string): string | null {
+  const dir = folder.replace(/\/+$/, "");
+  const inDir = path.startsWith("/") ? path : `${dir}/${path.replace(/^\.\//, "")}`;
+  // The folder may be named through a link, and git gives the real place
+  const real = `${project.root}/${project.prefix}`.replace(/\/+$/, "");
+  const whole = inDir.startsWith(`${dir}/`) ? `${real}${inDir.slice(dir.length)}` : inDir;
+  return whole.startsWith(`${project.root}/`) && !whole.split("/").includes("..")
+    ? whole.slice(project.root.length + 1)
+    : null;
+}
+
+/** The end of what a program said, where the reason is. */
+function reasonOf(res: GitResult, program: string): string {
+  const said = (res.stderr.trim() || res.stdout.trim()).split("\n").slice(-6).join("\n");
+  return said.slice(-MAX_REASON_CHARS) || `${program} failed`;
+}
+
+export function branchNameFor(message: string): string {
+  const words = message.split("\n")[0].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return `stoa/${words ? `${words.replace(/-+$/, "")}-` : ""}${crypto.randomUUID().slice(0, 6)}`;
+}
+
+/** Commits what a reply changed, and opens a pull request of it. */
+export function createCommits(host: CommitHost) {
+  const ask = async (root: string, args: string[]): Promise<string | null> => {
+    const res = await host.run("git", ["-C", root, ...LOOKING, ...args], QUIET, root);
+    return res.code === 0 ? res.stdout : null;
+  };
+  /** As the user would run it: with their name, their signature and the project's hooks. */
+  const must = async (program: "git" | "gh", root: string, args: string[]): Promise<string> => {
+    const res = await host.run(program, program === "git" ? ["-C", root, ...args] : args, QUIET, root);
+    if (res.code !== 0) throw new CommitError(reasonOf(res, program));
+    return res.stdout;
+  };
+
+  async function changed(root: string, files: string[]): Promise<{ all: string[]; untracked: string[] }> {
+    if (files.length === 0) return { all: [], untracked: [] };
+    const out = await ask(root, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", ...literal(files)]);
+    const lines = (out ?? "").split("\0").filter(Boolean);
+    return {
+      all: lines.map((l) => l.slice(3)),
+      untracked: lines.filter((l) => l.startsWith("??")).map((l) => l.slice(3)),
+    };
+  }
+
+  /** What could be committed of these files; null when there is nothing, or no branch to commit to. */
+  async function offer(folder: string, paths: readonly string[]): Promise<CommitOffer | null> {
+    const project = await host.projectOf(folder);
+    if (!project) return null;
+    const { root } = project;
+    const files = [...new Set(paths.flatMap((p) => pathIn(project, folder, p) ?? []))];
+    const [{ all }, head, main, remote] = await Promise.all([
+      changed(root, files),
+      ask(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+      ask(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
+      ask(root, ["remote", "get-url", "origin"]),
+    ]);
+    const branch = head?.trim();
+    if (!branch || all.length === 0) return null;
+    const mainBranch = main?.trim().replace(/^origin\//, "");
+    const isGitHub = /github\.com[:/]/.test(remote ?? "");
+    const hasGh = isGitHub && (await host.run("gh", ["--version"], QUIET, root).catch(() => null))?.code === 0;
+    return {
+      files: all,
+      branch,
+      isMain: mainBranch ? branch === mainBranch : branch === "main" || branch === "master",
+      canOpenPr: hasGh,
+    };
+  }
+
+  /** Commits these files as they are now, and nothing else that changed or is staged. */
+  async function commit(folder: string, given: CommitOffer, message: string, isOwnBranch: boolean): Promise<CommitDone> {
+    const project = await host.projectOf(folder);
+    if (!project) throw new CommitError("Not a git project");
+    const { root } = project;
+    const now = (await ask(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim();
+    // The user agreed to this branch
+    if (now !== given.branch) throw new CommitError(`The branch is ${now || "gone"} now, not ${given.branch}`);
+    const { all, untracked } = await changed(root, given.files);
+    if (all.length === 0) throw new CommitError("Nothing to commit");
+    const branch = isOwnBranch ? branchNameFor(message) : given.branch;
+    if (isOwnBranch) {
+      const switched = await host.run("git", ["-C", root, "switch", "--quiet", "--create", branch], QUIET, root);
+      // A failing `post-checkout` hook is reported as a failure, but the branch is there by then
+      const isThere = async () => (await ask(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim() === branch;
+      if (switched.code !== 0 && !(await isThere())) throw new CommitError(reasonOf(switched, "git"));
+    }
+    try {
+      if (untracked.length > 0) await must("git", root, ["add", "--intent-to-add", "--", ...literal(untracked)]);
+      await must("git", root, ["commit", "--quiet", "--only", "-m", message, "--", ...literal(all)]);
+    } catch (err) {
+      if (untracked.length > 0) await ask(root, ["reset", "--quiet", "--", ...literal(untracked)]);
+      if (isOwnBranch) {
+        await ask(root, ["switch", "--quiet", given.branch]);
+        await ask(root, ["branch", "--delete", branch]);
+      }
+      throw err;
+    }
+    const hash = (await ask(root, ["rev-parse", "--short", "HEAD"]))?.trim() ?? "";
+    return { hash, branch };
+  }
+
+  /** Pushes the branch and opens a pull request, or finds the one it already has. Returns its address. */
+  async function openPr(folder: string, branch: string): Promise<string> {
+    const project = await host.projectOf(folder);
+    if (!project) throw new CommitError("Not a git project");
+    const { root } = project;
+    await must("git", root, ["push", "--quiet", "--set-upstream", "origin", `refs/heads/${branch}:refs/heads/${branch}`]);
+    const has = await host.run("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state=="OPEN").url'], QUIET, root);
+    if (has.code === 0 && has.stdout.trim()) return has.stdout.trim();
+    const message = await must("git", root, ["log", "-1", "--format=%B", `refs/heads/${branch}`]);
+    const [title, ...rest] = message.trim().split("\n");
+    const out = await must("gh", root, ["pr", "create", "--head", branch, "--title", title, "--body", rest.join("\n").trim()]);
+    const url = /https:\/\/\S+/.exec(out)?.[0];
+    if (!url) throw new CommitError(out.trim().slice(0, MAX_REASON_CHARS) || "gh gave no address");
+    return url;
+  }
+
+  return { offer, commit, openPr };
+}

@@ -42,7 +42,8 @@ import {
   sendRemoteApproval,
   setRemoteLocale,
 } from "../remote-client";
-import { loadSearchApiKeySecure } from "../keychain";
+import { loadPushAddressSecure, loadSearchApiKeySecure } from "../keychain";
+import { pushAddress } from "../push";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
 import process from "process";
 import type { PendingApprovalState } from "../harness/approvals";
@@ -50,7 +51,7 @@ import type { PendingAskUserState } from "../harness/approvals";
 import type { ModelSpec } from "../inference/models";
 import type { Session } from "../types";
 import { detectPlatform } from "../platform";
-import { isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
+import { phoneFolders, isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
 import { runScheduler } from "./scheduler";
 import { lastReply } from "../task-state";
 import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
@@ -154,6 +155,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       return isLarge ? LARGE_CHECKPOINT_INTERVAL_MS : CHECKPOINT_INTERVAL_MS;
     });
   const cloudKeys = createCloudKeys(store, showNotice);
+  /** Kept over a lost connection, during which a report may have come. */
+  const seenReports = new Set<string>();
   store.isLaunching.set(true);
   const finishLaunch = () => {
     if (!untracked(store.isLaunching)) return;
@@ -203,6 +206,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       const [searchKey] = await Promise.all([searchKeyRead, keysRead]);
       if (disposed) return;
       cloudKeys.applyAtLaunch();
+      if (desktop) {
+        void loadPushAddressSecure()
+          .then((address) => pushAddress.set(address))
+          .catch(() => undefined);
+      }
       // What waits is answered next, and without this key it would ask to set up web search
       store.searchApiKey.set(searchKey);
       finishLaunch();
@@ -709,6 +717,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         estimatedLocalSavedUsd: usage.estimatedLocalSavedUsd,
       },
       workspaceDir: store.workspaceDir(),
+      folders: phoneFolders(store),
+      ...(store.isTerminalListWanted() ? { terminalSessions: store.terminalSessions() } : {}),
+      reports: store.phoneReports(),
+      workActions: Object.fromEntries(
+        openWorks.flatMap(({ messageId }) => {
+          const actions = store.workActions()[messageId];
+          return actions ? [[messageId, actions]] : [];
+        }),
+      ),
       permissionMode: store.permissionMode(),
       permissionLocked: isReadonlyLocked(store) || undefined,
       cliPermission: cli ? { name: cli.name, mode: cli.picked ?? cli.own } : undefined,
@@ -751,6 +768,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.sessions,
     store.remoteThreadIds,
     store.remoteOpenWorks,
+    store.workActions,
+    store.phoneReports,
+    store.isTerminalListWanted,
+    store.terminalSessions,
     store.activeSessionId,
     store.overlays,
     store.allModels,
@@ -781,6 +802,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   effect(() => {
     if (store.remoteOpenWorks().length === 0) return;
     const timer = setTimeout(() => store.remoteOpenWorks.set([]), OPEN_WORK_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+  // The phone keeps the list it got
+  effect(() => {
+    if (!desktop || !store.isTerminalListWanted() || store.terminalSessions().state === "loading") return;
+    const timer = setTimeout(() => store.isTerminalListWanted.set(false), OPEN_WORK_MS);
     cleanup(() => clearTimeout(timer));
   });
   // A thread that ran stays in full, so a phone can quote its result when it ends
@@ -923,6 +950,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.remoteAvailableModels.set(st.availableModels);
         }
         store.remoteWorkspaceDir.set(st.workspaceDir || "");
+        store.remoteFolders.set(Array.isArray(st.folders) ? st.folders : null);
+        if (st.terminalSessions) store.terminalSessions.set(st.terminalSessions);
+        if (st.workActions) store.workActions.update((all) => ({ ...all, ...st.workActions }));
         if (
           st.permissionMode === "readonly" ||
           st.permissionMode === "ask" ||
@@ -943,6 +973,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         }
         if (Array.isArray(st.sessions) && st.sessions.length > 0 && st.sessionsRev !== lastAppliedSessionsRev) {
           lastAppliedSessionsRev = st.sessionsRev;
+          store.remotePlaces.update((all) => ({
+            ...all,
+            ...Object.fromEntries(
+              st.sessions?.map((s) => [
+                s.id,
+                { folder: s.workspaceDir ?? "", copy: s.workCopy ?? null, chosen: all[s.id]?.chosen },
+              ]) ?? [],
+            ),
+          }));
           confirmShownPrompts(
             cfg.e2eeKey,
             st.sessions.flatMap((s) =>
@@ -1035,6 +1074,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.questions.set([]);
         }
       });
+      for (const { id, about, text } of st.reports ?? []) {
+        if (seenReports.has(id)) continue;
+        seenReports.add(id);
+        // Others are the answers to other phones
+        if (!store.awaitedReports().includes(about)) continue;
+        store.awaitedReports.update((all) => all.filter((a) => a !== about));
+        if (text) showNotice(text);
+      }
       const nameOf = (id: string) => titleOf(store.sessions().find((s) => s.id === id), store.t());
       for (const finishedId of finishedIds) {
         const last = lastReply(store.sessions().find((s) => s.id === finishedId));

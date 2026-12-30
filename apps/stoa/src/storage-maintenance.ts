@@ -685,6 +685,7 @@ const EXTRA_CREDENTIAL_SLOTS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "gateway-credentials", label: "Desktop Gateway & Companion Secrets" },
   { id: "google-gmail", label: "Google Gmail Session" },
   { id: "custom-relay-url", label: "Relay URL" },
+  { id: "push-address", label: "Lock Screen Alerts Address" },
   { id: "screen-sharing-rfb", label: "macOS Screen Sharing (Lock-Screen Unlock)" },
 ];
 

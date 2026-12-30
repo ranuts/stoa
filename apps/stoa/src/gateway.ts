@@ -338,6 +338,12 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "remove_queued"
           | "load_session"
           | "load_work"
+          | "list_terminal_sessions"
+          | "open_terminal_session"
+          | "undo_work"
+          | "merge_copy"
+          | "discard_copy"
+          | "commit_work"
           | "add_memory"
           | "select_model"
           | "set_permission"
@@ -347,6 +353,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         messageId?: string;
         text?: string;
         images?: ImageAttachment[];
+        folder?: string;
+        path?: string;
+        branch?: string;
+        opensPr?: boolean;
         modelId?: string;
         mode?: "readonly" | "ask";
         enabled?: boolean;
@@ -424,6 +434,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           text: ev.text ?? "",
           ...(promptImages ? { images: promptImages } : {}),
           ...(ev.requestId ? { requestId: ev.requestId } : {}),
+          ...(ev.folder ? { folder: ev.folder } : {}),
         });
       } else if (ev.__stoa_remote === "approval" && ev.decision && ev.approvalId) {
         opts.onRemoteCommand?.({
@@ -444,6 +455,28 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         opts.onRemoteCommand?.({ type: "load_session", sessionId: ev.sessionId });
       } else if (ev.__stoa_remote === "load_work" && ev.sessionId && ev.messageId) {
         opts.onRemoteCommand?.({ type: "load_work", sessionId: ev.sessionId, messageId: ev.messageId });
+      } else if (ev.__stoa_remote === "list_terminal_sessions") {
+        opts.onRemoteCommand?.({ type: "list_terminal_sessions" });
+      } else if (ev.__stoa_remote === "open_terminal_session" && ev.sessionId) {
+        opts.onRemoteCommand?.({ type: "open_terminal_session", sessionId: ev.sessionId });
+      } else if ((ev.__stoa_remote === "merge_copy" || ev.__stoa_remote === "discard_copy") && ev.sessionId) {
+        opts.onRemoteCommand?.({ type: ev.__stoa_remote, sessionId: ev.sessionId });
+      } else if (ev.__stoa_remote === "undo_work" && ev.sessionId && ev.messageId) {
+        opts.onRemoteCommand?.({
+          type: "undo_work",
+          sessionId: ev.sessionId,
+          messageId: ev.messageId,
+          ...(ev.path ? { path: ev.path } : {}),
+        });
+      } else if (ev.__stoa_remote === "commit_work" && ev.sessionId && ev.messageId && ev.text && ev.branch) {
+        opts.onRemoteCommand?.({
+          type: "commit_work",
+          sessionId: ev.sessionId,
+          messageId: ev.messageId,
+          message: ev.text,
+          branch: ev.branch,
+          opensPr: ev.opensPr === true,
+        });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
       } else if (

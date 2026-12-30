@@ -1,17 +1,20 @@
+import type { RemoteWorkCopy } from "@stoa/core/protocol";
 import { signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import type { WorkCopy } from "../../types";
 import { Icon } from "../Icon";
 
 export interface WorkCopyBarProps {
   locale: () => Locale;
-  copy: () => WorkCopy | null;
+  sessionId: () => string;
+  copy: () => RemoteWorkCopy | null;
   /** The conversation is being answered, so its files still change. */
   busy: () => boolean;
   onMerge: () => void;
   /** Has the conversation settle what both sides changed. */
   onResolve: () => void;
   onDiscard: () => void;
+  /** Room for fingers, with the buttons below the words. */
+  large?: boolean;
 }
 
 /** What a conversation changed in its own copy of the folder, and the ways to finish with it. */
@@ -20,7 +23,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
   /** Discarding cannot be undone, so it takes a second press. */
   const askedAbout = signal<string | null>(null);
   // The bar stays while conversations change, and the question is about one of their copies
-  const isAsking = () => askedAbout() !== null && askedAbout() === props.copy()?.root;
+  const isAsking = () => askedAbout() !== null && askedAbout() === props.sessionId();
   const conflicts = () => props.copy()?.conflicts ?? [];
   const unmarked = () => props.copy()?.unmarked ?? [];
   const ignored = () => props.copy()?.ignored ?? [];
@@ -36,7 +39,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
   const button = (label: string, onPress: () => void, look: string, text: string) => (
     <View
       role="button"
-      class={`h-7 px-2.5 rounded-lg items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${look}`}
+      class={`${props.large ? "h-11 px-4" : "h-7 px-2.5"} rounded-lg items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${look}`}
       onPress={onPress}
     >
       <Text class={`text-xs font-medium ${text}`}>{label}</Text>
@@ -46,9 +49,9 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
 
   return (
     <If when={props.copy() !== null}>
-      <View class="w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row items-center gap-2.5">
+      <View class="w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row flex-wrap items-center justify-end gap-2.5">
         <Icon name="git-branch" size={13} tone="muted" />
-        <View class="flex-1 min-w-0 flex-col">
+        <View class={`flex-1 flex-col ${props.large ? "min-w-64" : "min-w-0"}`}>
           <Text class="text-sm text-foreground" style={{ numberOfLines: 2 }}>
             {isAsking()
               ? hasOnlyIgnored()
@@ -77,7 +80,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
             when={isAsking()}
             else={
               <View class="flex-row items-center gap-1 shrink-0">
-                {button(L("workCopy.discard"), () => askedAbout.set(props.copy()?.root ?? null), plain, "text-muted-foreground")}
+                {button(L("workCopy.discard"), () => askedAbout.set(props.sessionId()), plain, "text-muted-foreground")}
                 <If when={conflicts().length > unmarked().length}>
                   {button(L("workCopy.resolve"), props.onResolve, plain, "text-foreground")}
                 </If>

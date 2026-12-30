@@ -1,7 +1,8 @@
 import type { RemoteDesktopSnapshot } from "./gateway";
 import { messageWork } from "./message-work";
 import { hasFailed } from "./task-state";
-import type { ChatMessage, MessageWork, Session, ToolCallRecord } from "./types";
+import type { RemoteWorkCopy, TerminalSessionList } from "@stoa/core/protocol";
+import type { ChatMessage, MessageWork, Session, ToolCallRecord, WorkCopy } from "./types";
 
 /** Threads listed on a phone, the messages shown of one, and the text kept of a long part. */
 const MAX_THREADS = 20;
@@ -18,6 +19,9 @@ const MAX_MESSAGE_BYTES = 300_000;
 const MAX_IMAGE_MESSAGE_BYTES = 480_000;
 const MAX_TEXT_BYTES = 200_000;
 const MAX_SHORT_TOOLS = 100;
+const MAX_PATH_CHARS = 1000;
+const MAX_COPY_NAMES = 20;
+const MAX_REPORT_CHARS = 1000;
 /** The parts of a state's bytes that the threads get, and that the thread read last gets of those while others are open. */
 const SESSIONS_SHARE = 0.75;
 const FIRST_THREAD_SHARE = 0.75;
@@ -176,6 +180,14 @@ function toShortWire(m: ChatMessage): WireMessage {
   };
 }
 
+/** Names enough to know what it is about; the rest is at the computer. */
+const sentCopy = ({ changed, conflicts, unmarked, ignored }: WorkCopy): RemoteWorkCopy => ({
+  changed,
+  conflicts: conflicts?.slice(0, MAX_COPY_NAMES).map((f) => clip(f, 200)),
+  unmarked: unmarked?.slice(0, MAX_COPY_NAMES).map((f) => clip(f, 200)),
+  ignored: ignored?.slice(0, MAX_COPY_NAMES).map((f) => clip(f, 200)),
+});
+
 interface Sized<T> {
   value: T;
   bytes: number;
@@ -277,6 +289,8 @@ export function toRemoteSessions(
         loaded: s.messagesLoaded !== false && s.messages.length === 0,
         ...(s.loadError ? { loadFailed: true } : {}),
         ...(hasFailed(s) ? { failed: true } : {}),
+        ...(s.workspaceDir ? { workspaceDir: clip(s.workspaceDir, MAX_PATH_CHARS) } : {}),
+        ...(s.workCopy ? { workCopy: sentCopy(s.workCopy) } : {}),
         messages: [],
       },
     }));
@@ -301,6 +315,16 @@ export function toRemoteSessions(
     left -= bytes;
   });
   return listed.map((l) => l.sent);
+}
+
+/** As many of the newest as fit. */
+function fitTerminalList({ state, list }: TerminalSessionList, maxBytes: number): TerminalSessionList {
+  let left = maxBytes;
+  const end = list.findIndex((s) => {
+    left -= jsonBytes(s) + 1;
+    return left < 0;
+  });
+  return { state, list: end < 0 ? list : list.slice(0, end) };
 }
 
 /** Shortens the parts of a state that can grow without a limit, so that they fit beside its threads. */
@@ -328,6 +352,8 @@ export function fitSnapshot(snapshot: RemoteDesktopSnapshot, messageChars: numbe
       // Never cut: the phone answers with this text
       options: question.options.slice(0, 20),
     },
+    terminalSessions: snapshot.terminalSessions && fitTerminalList(snapshot.terminalSessions, room * 0.15),
+    reports: snapshot.reports?.map((r) => ({ ...r, text: clip(r.text, MAX_REPORT_CHARS) })),
     queued: snapshot.queued?.slice(0, 20),
     availableModels: snapshot.availableModels?.slice(0, 100),
     providerHealth: snapshot.providerHealth?.map((p) => ({

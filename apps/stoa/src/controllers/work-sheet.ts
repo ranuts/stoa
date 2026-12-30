@@ -94,13 +94,29 @@ export function createWorkSheet(opts: {
     void opts.requestWork(cfg, o.sessionId, o.messageId).catch(fail);
   });
 
+  /** What is here may be older than what can be done with it now. */
+  const refresh = (messageId: string) => {
+    const cfg = store.remoteDesktop();
+    if (!cfg || !isMirroring() || !store.remoteConnected()) return;
+    void opts.requestWork(cfg, store.activeSessionId(), messageId).catch(() => undefined);
+  };
   const open = (messageId: string | null, view: WorkSheetView) => {
     hasFailed.set(false);
     opened.set({ sessionId: store.activeSessionId(), messageId, view });
+    if (messageId && view.kind === "changes" && work() !== null) refresh(messageId);
   };
 
   return {
     view: () => opened()?.view ?? null,
+    /** The reply it is about. */
+    reply: (): { sessionId: string; messageId: string } | null => {
+      const o = opened();
+      return o?.messageId ? { sessionId: o.sessionId, messageId: o.messageId } : null;
+    },
+    /** What the computer lets the phone do with it; null while that is not known. */
+    actions: () => (isMirroring() ? (store.workActions()[opened()?.messageId ?? ""] ?? null) : null),
+    isBusy: () => store.awaitedReports().includes(opened()?.messageId ?? ""),
+    isLocked: () => isMirroring() && store.remotePermissionLocked(),
     work,
     status,
     openChanges: (messageId: string, path?: string) => open(messageId, { kind: "changes", path }),

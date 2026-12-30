@@ -1293,7 +1293,8 @@
     "imageType": "The computer takes only PNG, JPEG, WebP and GIF images. Remove the others and try again.",
     "modelGone": "This model is no longer on the computer. Choose another one.",
     "permissionLocked": "“Look only” was set at the computer. Change it there.",
-    "unsupported": "Stoa on the computer is too old for this. Update it there."
+    "unsupported": "Stoa on the computer is too old for this. Update it there.",
+    "notOffered": "The computer no longer offers this folder. Please pick another."
   },
   "queue": {
     "title": "Waiting to be sent: {{count}}",
@@ -1317,7 +1318,7 @@
     "allow": "Allow"
   },
   "workSheet": {
-    "undoAtComputer": "To undo changes, use the computer.",
+    "undoAtComputer": "To undo or commit changes, use the computer.",
     "changes": "Changes",
     "loading": "Getting it from the computer…",
     "offline": "The computer is not connected. This opens once it is.",
@@ -1325,7 +1326,8 @@
     "tooLong": "This is too long to show here. Open it on the computer.",
     "clipped": "The rest of this change is too long to show here. Open it on the computer.",
     "noDiff": "No changes to show.",
-    "onlyChanged": "Only files the assistant changed can be opened here."
+    "onlyChanged": "Only files the assistant changed can be opened here.",
+    "onlyLooking": "The computer is set to only look, so changes cannot be undone or committed here."
   },
   "time": {
     "now": "now",
@@ -1386,5 +1388,66 @@
     "suggestFix": "Find the one problem in {{project}} to fix first, and how",
     "foundSubscription": "Found {{name}}, signed in on this computer. Just say what you want",
     "looking": "Checking which subscriptions this computer is signed in to…"
+  },
+  "terminal": {
+    "goOn": "Continue a conversation from the terminal",
+    "title": "Conversations from the terminal",
+    "desc": "Pick one to continue it in Stoa, with everything said so far.",
+    "filter": "Find by title or folder",
+    "untitled": "Untitled",
+    "opening": "Opening…",
+    "loading": "Loading…",
+    "none": "No conversations found",
+    "listFailed": "The conversations could not be read. Please try again.",
+    "gone": "This conversation was not found. Please open the list again.",
+    "empty": "there is nothing in it",
+    "failed": "The conversation could not be opened: {{error}}",
+    "onlyNewest": "This is a long conversation: the latest {{count}} messages are shown, and the assistant still knows all of it.",
+    "maybeOpen": "If the conversation is still open in the terminal, exit it there first, so that the two do not work at once.",
+    "wentOn": "What was said in the terminal since then could not be matched and is not shown here; the assistant knows it."
+  },
+  "commit": {
+    "start": "Commit…",
+    "message": "Commit message",
+    "defaultMessage": "Update files",
+    "what": "Files to commit to {{branch}}, as they are now: {{count}}.",
+    "ownBranch": "For a pull request a new branch is made and switched to.",
+    "only": "Commit",
+    "withPr": "Commit and open PR",
+    "running": "Working on it…",
+    "done": "Committed {{hash}} on {{branch}}",
+    "prOpened": "Committed, and the pull request is open",
+    "prFailed": "Committed, but the pull request could not be opened: {{error}}",
+    "showPr": "View PR",
+    "retryPr": "Try again",
+    "failed": "The commit failed: {{error}}",
+    "nothing": "There is nothing to commit any more",
+    "nothingToUndo": "There is nothing to undo any more",
+    "branchChanged": "The branch is {{branch}} now. Please look again before you commit.",
+    "folderBusy": "A conversation is changing this folder. Please commit when it is done.",
+    "stillRunning": "The last commit is still running."
+  },
+  "push": {
+    "label": "Alert the phone while it is locked",
+    "desc": "Install Bark or ntfy on the phone and enter the address it gives you. Only words such as \"Waiting for you\" are sent, never what is in a conversation.",
+    "placeholder": "https://api.day.app/…",
+    "save": "Save",
+    "remove": "Remove",
+    "tryIt": "Send a test",
+    "invalid": "Please enter a full address that starts with https://.",
+    "saved": "Saved. Alerts go to {{host}}",
+    "notSaved": "It could not be kept in the keychain. After a restart it has to be entered again.",
+    "sent": "Sent. Please check the phone.",
+    "sendFailed": "It was not sent: {{error}}",
+    "waiting": "Waiting for you",
+    "done": "Finished",
+    "failed": "Stopped with an error",
+    "test": "Alerts are set up",
+    "notRemoved": "It is still in the keychain and will be back after a restart. Try again."
+  },
+  "phoneFolder": {
+    "choose": "Which folder to work in",
+    "none": "Pick a folder",
+    "gone": "This folder is no longer there on the computer. Start a new conversation and pick another one."
   }
 }

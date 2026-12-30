@@ -1472,13 +1472,19 @@ export function buildCliSpawnArgs(
   return driver.buildSpawnArgs(params);
 }
 
-/** Starts a CLI and opens the session of the next question while that is still being typed. */
-export async function prepareCli(agent: CliAgentId, workspaceDir?: string, resumeSessionId?: string): Promise<void> {
+/** How to start a CLI's adapter; null when it is not installed. */
+export async function acpSpecOf(agent: CliAgentId, cwd?: string): Promise<AcpServerLaunchSpec | null> {
   const acp = cliDrivers.get(agent)?.definition.acp;
   const binaryPath = await resolveAcpBinaryPath(acp);
-  if (!acp || !binaryPath) return;
+  return acp && binaryPath ? { key: agent, binaryPath, args: acp.args, cwd } : null;
+}
+
+/** Starts a CLI and opens the session of the next question while that is still being typed. */
+export async function prepareCli(agent: CliAgentId, workspaceDir?: string, resumeSessionId?: string): Promise<void> {
   const cwd = cliWorkingDir(workspaceDir, os.homedir());
-  const client = await getOrCreateAcpClient({ key: agent, binaryPath, args: acp.args, cwd });
+  const spec = await acpSpecOf(agent, cwd);
+  if (!spec) return;
+  const client = await getOrCreateAcpClient(spec);
   await client.prepareSession(cwd || os.homedir() || "/", resumeSessionId);
 }
 

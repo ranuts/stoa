@@ -28,6 +28,8 @@ export interface ModalHostProps {
   openDrawer: (tab: SettingsTab) => void;
   onSelectSession: (id: string, messageId?: string) => void;
   onHandOver: (text: string) => void;
+  hasTerminal: () => boolean;
+  onOpenTerminal: () => void;
   focusComposer: () => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   showNotice: (msg: string) => void;
@@ -98,6 +100,8 @@ export function ModalHost(props: ModalHostProps) {
             );
           }}
           onOpenSettings={() => openDrawer("general")}
+          hasTerminal={props.hasTerminal}
+          onOpenTerminal={props.onOpenTerminal}
           onClose={() => store.searchOpen.set(false)}
         />
       </If>

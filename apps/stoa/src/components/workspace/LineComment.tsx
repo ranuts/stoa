@@ -1,6 +1,7 @@
 import { cleanup, effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { isMobilePlatform } from "../../platform";
 
 /** A comment on one line of a diff; `line` is the line as the diff showed it. */
 export interface LineComment {
@@ -95,7 +96,7 @@ export function SmallButton(props: {
     <View
       role="button"
       accessibilityLabel={props.spoken ?? props.label}
-      class={`h-6 px-2 rounded-md items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`${isMobilePlatform() ? "h-11 px-3" : "h-6 px-2"} rounded-md items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         props.primary ? "bg-primary hover:opacity-90" : "hover:bg-muted"
       }`}
       onPress={props.onPress}

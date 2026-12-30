@@ -79,11 +79,33 @@ function App() {
         {button("answer long", () => show({ ...summary, work: messageWork(reply, 0) }))}
         {button("reply not listed", () => store.sessions.update((list) => list.map((s) => ({ ...s, messages: [] }))))}
         {button("forget", () => show(summary))}
+        {button("can act", () =>
+          store.workActions.set({
+            a1: {
+              undoable: ["src/app.ts", "docs/guide.md"],
+              offer: { files: ["src/app.ts"], branch: "main", isMain: true, canOpenPr: true },
+              done: null,
+            },
+          }),
+        )}
+        {button("told", () => store.awaitedReports.set([]))}
+        {button("only look", () => store.remotePermissionLocked.set(true))}
         {button("back", () => note(`back:${sheet.close()}`))}
       </View>
       <Text>{`log ${log().join(",")}`}</Text>
       <View class="flex-1 relative">
-        <WorkSheet locale={() => "en"} sheet={sheet} onNotice={note} />
+        <WorkSheet
+          locale={() => "en"}
+          sheet={sheet}
+          onNotice={note}
+          suggested={() => "Fix it"}
+          onUndo={(path) => {
+            store.awaitedReports.set(["a1"]);
+            note(`undo:${path ?? "all"}`);
+          }}
+          onCommit={(wanted) => note(`commit:${wanted.message}:${wanted.branch}:${wanted.opensPr}`)}
+          onSendComments={(text) => note(`send:${text}`)}
+        />
       </View>
     </View>
   );

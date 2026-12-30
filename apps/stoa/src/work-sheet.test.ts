@@ -96,7 +96,7 @@ test("a link to a changed file opens that file, and any other link says it canno
   const app = await openPhone();
   await app.press("answer");
   await app.press("link");
-  expect(app.texts()).toContain("log file:true:false");
+  expect(app.texts()).toContain("log ask:t:a1,file:true:false");
   expect(app.texts()).toContain("+ text of docs/guide.md");
   expect(app.texts().includes("+ text of src/app.ts")).toBe(false);
 });
@@ -117,4 +117,33 @@ test("a page published again while it is open shows the new version", async () =
   await app.press(en.workspace.codeTab);
   await app.press("republish");
   expect(app.texts()).toContain("second version");
+});
+
+test("changes are undone and committed from the phone, one thing at a time", async () => {
+  const app = await openPhone();
+  await app.press("answer");
+  await app.press("changes");
+  expect(app.texts()).toContain(words.undoAtComputer);
+  await app.press("can act");
+  expect(app.texts()).not.toContain(words.undoAtComputer);
+  await app.press(en.commit.start);
+  expect(app.texts().join("\n")).toContain(en.commit.ownBranch);
+  await app.press(en.commit.withPr);
+  expect(app.texts().join("\n")).toContain("commit:Fix it:main:true");
+  await app.press(en.task.undoAll);
+  expect(app.texts().join("\n")).toContain("undo:all");
+  // The computer is at it
+  expect(app.texts()).toContain(en.commit.running);
+  expect(app.texts()).not.toContain(en.commit.start);
+});
+
+test("a computer that may only look offers neither", async () => {
+  const app = await openPhone();
+  await app.press("answer");
+  await app.press("can act");
+  await app.press("only look");
+  await app.press("changes");
+  expect(app.texts()).toContain(words.onlyLooking);
+  expect(app.texts()).not.toContain(en.commit.start);
+  expect(app.texts()).not.toContain(en.task.undoAll);
 });

@@ -1293,7 +1293,8 @@
     "imageType": "电脑只接收 PNG、JPEG、WebP 和 GIF 图片。请移除其他图片后再试。",
     "modelGone": "电脑上已经没有这个模型了，请换一个。",
     "permissionLocked": "「只看不改」是在电脑上设的，请到电脑上改。",
-    "unsupported": "电脑上的 Stoa 版本太旧，还不支持这个操作。请先在电脑上更新。"
+    "unsupported": "电脑上的 Stoa 版本太旧，还不支持这个操作。请先在电脑上更新。",
+    "notOffered": "电脑上已经不提供这个文件夹了，请重新选。"
   },
   "queue": {
     "title": "等着发出的消息：{{count}} 条",
@@ -1317,7 +1318,7 @@
     "allow": "允许"
   },
   "workSheet": {
-    "undoAtComputer": "要撤销改动，请到电脑上操作。",
+    "undoAtComputer": "要撤销或提交改动，请到电脑上操作。",
     "changes": "改动",
     "loading": "正在从电脑读取…",
     "offline": "电脑没有连上，连上后会自动显示。",
@@ -1325,7 +1326,8 @@
     "tooLong": "内容太长，请在电脑上查看。",
     "clipped": "改动较长，后面的部分请在电脑上查看。",
     "noDiff": "没有可显示的改动内容。",
-    "onlyChanged": "这里只能打开助手改过的文件。"
+    "onlyChanged": "这里只能打开助手改过的文件。",
+    "onlyLooking": "电脑上设成了只看不改，所以这里不能撤销或提交。"
   },
   "time": {
     "now": "刚刚",
@@ -1386,5 +1388,66 @@
     "suggestFix": "找出 {{project}} 里最该先修的一个问题，说说怎么修",
     "foundSubscription": "找到了这台电脑上登录的 {{name}}，直接说要做什么就行",
     "looking": "正在看这台电脑上登录了哪些订阅…"
+  },
+  "terminal": {
+    "goOn": "接着终端里的对话聊",
+    "title": "终端里的对话",
+    "desc": "选一个，在 Stoa 里接着聊。它原来的内容会一起带过来。",
+    "filter": "按标题或文件夹查找",
+    "untitled": "没有标题",
+    "opening": "正在打开…",
+    "loading": "正在读取…",
+    "none": "没有找到对话",
+    "listFailed": "没有读到终端里的对话，请再试一次。",
+    "gone": "没有找到这个对话，请重新打开列表。",
+    "empty": "里面没有内容",
+    "failed": "没能打开这个对话：{{error}}",
+    "onlyNewest": "对话很长，这里只显示最近 {{count}} 条；助手仍记得全部内容。",
+    "maybeOpen": "如果终端里还开着这个对话，请先退出，免得两边同时改。",
+    "wentOn": "终端里后来说的内容没能对上，这里没有显示；助手记得。"
+  },
+  "commit": {
+    "start": "提交…",
+    "message": "提交说明",
+    "defaultMessage": "更新文件",
+    "what": "提交 {{count}} 个文件到 {{branch}}，按文件现在的内容。",
+    "ownBranch": "开 PR 时会先建一个新分支，并切换过去。",
+    "only": "提交",
+    "withPr": "提交并开 PR",
+    "running": "正在处理…",
+    "done": "已提交 {{hash}}，在 {{branch}} 分支",
+    "prOpened": "已提交，并开好了 PR",
+    "prFailed": "已提交，但没能开 PR：{{error}}",
+    "showPr": "查看 PR",
+    "retryPr": "再试一次",
+    "failed": "没有提交成功：{{error}}",
+    "nothing": "没有要提交的改动了",
+    "nothingToUndo": "没有可以撤销的改动了",
+    "branchChanged": "现在的分支是 {{branch}}，请看过后再提交。",
+    "folderBusy": "有对话正在改这个文件夹，等它完成后再提交。",
+    "stillRunning": "上一次提交还没有完成。"
+  },
+  "push": {
+    "label": "锁屏时也提醒手机",
+    "desc": "在手机上装 Bark 或 ntfy，把它给的推送地址填在这里。只会发「等你处理」这类话，不带对话内容。",
+    "placeholder": "https://api.day.app/…",
+    "save": "保存",
+    "remove": "去掉",
+    "tryIt": "发一条试试",
+    "invalid": "请填以 https:// 开头的完整地址。",
+    "saved": "已保存，发到 {{host}}",
+    "notSaved": "没能存进钥匙串，重启后需要再填一次。",
+    "sent": "已发出，请看看手机。",
+    "sendFailed": "没有发出去：{{error}}",
+    "waiting": "等你处理",
+    "done": "做完了",
+    "failed": "没做完，出错了",
+    "test": "提醒已经设置好",
+    "notRemoved": "没有从钥匙串里删掉，重启后会再次出现。请再试一次。"
+  },
+  "phoneFolder": {
+    "choose": "在哪个文件夹里做",
+    "none": "选文件夹",
+    "gone": "电脑上已经没有这个文件夹了。请新建对话，再选一个。"
   }
 }

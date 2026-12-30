@@ -21,6 +21,8 @@ export interface CommandPaletteProps {
   onOpenModels: () => void;
   onToggleWeb: () => void;
   onOpenSettings: () => void;
+  hasTerminal: () => boolean;
+  onOpenTerminal: () => void;
   onClose: () => void;
 }
 
@@ -107,6 +109,20 @@ export function CommandPalette(props: CommandPaletteProps) {
         props.onClose();
       },
     },
+    ...(props.hasTerminal()
+      ? [
+          {
+            id: "terminal",
+            icon: "terminal" as const,
+            label: L("terminal.goOn"),
+            shortcut: "",
+            run: () => {
+              props.onClose();
+              props.onOpenTerminal();
+            },
+          },
+        ]
+      : []),
     {
       id: "models",
       icon: "cpu",

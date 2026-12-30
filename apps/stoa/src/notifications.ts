@@ -8,6 +8,8 @@ import {
 } from "nsh";
 import { Window } from "nsh/desktop";
 import { isDesktopPlatform } from "./platform";
+import { idleMs } from "./idle";
+import { pushAddress, sendPush } from "./push";
 import type { AppStore } from "./store/useAppStore";
 
 export type NotificationCategory = "reply" | "approval" | "error" | "task" | "system";
@@ -32,7 +34,7 @@ export interface PushNotificationInput {
 /** Finished work, a step that needs a yes, or a question to the user. */
 export type AlertKind = "done" | "approval" | "question";
 
-export type AlertSettings = Pick<AppStore, "notifyDone" | "notifyApproval" | "notifyQuestion">;
+export type AlertSettings = Pick<AppStore, "notifyDone" | "notifyApproval" | "notifyQuestion" | "locale">;
 
 export interface AlertInput {
   kind: AlertKind;
@@ -245,6 +247,22 @@ export function wantsOsAlert(
   return wanted && !(view.inFront && view.onScreen);
 }
 
+/** Whoever sits in front of Stoa answers or touches something within this time. */
+const AWAY_MS = 60_000;
+
+/** Whether a phone is told after all, a while after Stoa's window showed it to nobody. */
+export const isMissed = (kind: AlertKind, isRead: boolean, idle: number | null): boolean =>
+  kind === "done" ? idle !== null && idle >= AWAY_MS : !isRead && (idle === null || idle >= AWAY_MS);
+
+/** The window was in front, but its user may have left the desk. */
+async function pushIfMissed(settings: AlertSettings, input: AlertInput, id: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, AWAY_MS));
+  const isRead = appNotifications().find((n) => n.id === id)?.read ?? true;
+  if (isMissed(input.kind, isRead, await idleMs())) {
+    await sendPush(settings.locale(), input.kind, Boolean(input.failed));
+  }
+}
+
 async function showOsAlert(item: AppNotificationItem): Promise<void> {
   try {
     let permission = await refreshNotificationPermission();
@@ -273,7 +291,12 @@ export function notifyUser(settings: AlertSettings, input: AlertInput): AppNotif
   // A request stays unread until it is answered; a result the user is looking at is read already
   const read = input.kind === "done" && view.inFront && view.onScreen;
   const item = addEntry({ ...input, category }, read);
-  if (wantsOsAlert(input.kind, settings, view)) void showOsAlert(item);
+  if (wantsOsAlert(input.kind, settings, view)) {
+    void showOsAlert(item);
+    void sendPush(settings.locale(), input.kind, Boolean(input.failed));
+  } else if (pushAddress() && wantsOsAlert(input.kind, settings, { inFront: false, onScreen: false })) {
+    void pushIfMissed(settings, input, item.id);
+  }
   return item;
 }
 

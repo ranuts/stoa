@@ -6,6 +6,7 @@ import {
   formatNotificationRelativeTime,
   hydrateNotifications,
   inferNoticeCategory,
+  isMissed,
   markAllNotificationsRead,
   markNotificationRead,
   notifyUser,
@@ -13,10 +14,12 @@ import {
   unreadNotificationCount,
   wantsOsAlert,
 } from "./notifications";
+import type { Locale } from "./i18n";
 import type { DoneAlert } from "./storage";
 
 function alertSettings(done: DoneAlert, approval = true, question = true) {
   return {
+    locale: signal<Locale>("en"),
     notifyDone: signal<DoneAlert>(done),
     notifyApproval: signal(approval),
     notifyQuestion: signal(question),
@@ -44,6 +47,14 @@ describe("When the system shows an alert", () => {
     expect(wantsOsAlert("approval", alertSettings("always", false, true), AWAY)).toBe(false);
     expect(wantsOsAlert("question", alertSettings("always", false, true), AWAY)).toBe(true);
     expect(wantsOsAlert("question", alertSettings("always", true, false), AWAY)).toBe(false);
+  });
+
+  test("a phone is told later only when nobody is at the desk, and not about what was answered", () => {
+    const [atDesk, away] = [1000, 90_000];
+    expect(["done" as const, "approval" as const].map((k) => isMissed(k, false, away))).toEqual([true, true]);
+    expect(["done" as const, "approval" as const].map((k) => isMissed(k, false, atDesk))).toEqual([false, false]);
+    expect([isMissed("question", true, away), isMissed("done", true, away)]).toEqual([false, true]);
+    expect([isMissed("question", false, null), isMissed("done", false, null)]).toEqual([true, false]);
   });
 
   test("the list gets the entry even when every alert is off", () => {

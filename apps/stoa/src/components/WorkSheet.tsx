@@ -1,18 +1,27 @@
-import { Clipboard, computed, safeArea, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, computed, keyboardFrame, safeArea, Scroll, signal, Text, View, type JSX } from "nsh";
+import type { CommitRequest } from "../commit-request";
 import type { WorkSheetController } from "../controllers/work-sheet";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem } from "../types";
 import { ArtifactPreview, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
+import { CommitPanel } from "./task/CommitPanel";
 import { DiffLines } from "./task/DiffLines";
 import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
+import type { DiffComments } from "./workspace/LineComment";
+import { clearComments, commentsMessage, fileComments, reviewOf, sentReviewLines } from "./workspace/review";
 
-/** A phone's page for what a reply changed or made; reading only. */
+/** A phone's page for what a reply changed or made, and for what is to become of it. */
 export function WorkSheet(props: {
   locale: () => Locale;
   sheet: WorkSheetController;
   onNotice: (msg: string) => void;
+  /** The first commit message for the reply. */
+  suggested?: () => string;
+  onUndo?: (path?: string) => void;
+  onCommit?: (wanted: CommitRequest) => void;
+  onSendComments?: (text: string) => void;
 }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const { sheet } = props;
@@ -50,7 +59,7 @@ export function WorkSheet(props: {
           role="dialog"
           focusable={false}
           accessibilityLabel={title()}
-          style={{ paddingBottom: safeArea().bottom }}
+          style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
           onPress={() => {}}
         >
           <View
@@ -76,7 +85,17 @@ export function WorkSheet(props: {
             </View>
           </View>
           <If when={sheet.status() === "ready"} else={<Waiting L={L} sheet={sheet} />}>
-            <If when={artifactView()} else={<Changes locale={props.locale} L={L} sheet={sheet} />}>
+            <If when={artifactView()} else={
+                <Changes
+                  locale={props.locale}
+                  L={L}
+                  sheet={sheet}
+                  suggested={props.suggested ?? (() => "")}
+                  onUndo={props.onUndo}
+                  onCommit={props.onCommit}
+                  onSendComments={props.onSendComments}
+                />
+              }>
               <If when={artifact()} else={<Note text={L(made() ? "workSheet.tooLong" : "workSheet.failed")} />}>
                 {(art) => <Artifact L={L} artifact={art} onNotice={props.onNotice} />}
               </If>
@@ -120,8 +139,46 @@ function Waiting(props: { L: Translate; sheet: WorkSheetController }) {
   );
 }
 
-function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetController }) {
+function Changes(props: {
+  locale: () => Locale;
+  L: Translate;
+  sheet: WorkSheetController;
+  suggested: () => string;
+  onUndo?: (path?: string) => void;
+  onCommit?: (wanted: CommitRequest) => void;
+  onSendComments?: (text: string) => void;
+}) {
   const { L, sheet } = props;
+  const actions = () => (sheet.isLocked() ? null : sheet.actions());
+  const canUndo = (path: string) => Boolean(props.onUndo) && (actions()?.undoable.includes(path) ?? false);
+  const sessionId = () => sheet.reply()?.sessionId ?? "";
+  /** A thread can have comments on several replies, and each page sends its own. */
+  const isHere = (key: string) => key.startsWith(`${sheet.reply()?.messageId ?? ""}:`);
+  const comments = computed(() => reviewOf(sessionId()).comments.filter((c) => isHere(c.key)));
+  const commentsOn = (file: () => { path: string; diff: string }): DiffComments | undefined =>
+    props.onSendComments
+      ? fileComments(sessionId(), file().path, () =>
+          sentReviewLines(sheet.reply()?.messageId ?? "", file().path, file().diff),
+        )
+      : undefined;
+  const send = () => {
+    const text = commentsMessage(comments(), new Map(), props.locale());
+    clearComments(sessionId());
+    props.onSendComments?.(text);
+    sheet.close();
+  };
+  const button = (label: string, onPress: () => void) => (
+    <View
+      role="button"
+      accessibilityState={{ disabled: sheet.isBusy() }}
+      class="h-11 px-4 rounded-lg items-center justify-center active:bg-muted transition-colors"
+      onPress={() => {
+        if (!sheet.isBusy()) onPress();
+      }}
+    >
+      <Text class="text-sm text-foreground">{label}</Text>
+    </View>
+  );
   const files = () => sheet.work()?.files ?? [];
   const askedPath = () => {
     const v = sheet.view();
@@ -131,6 +188,7 @@ function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetCo
   const toggled = signal<Record<string, boolean>>({});
   const isOpen = (path: string) => toggled()[path] ?? (path === askedPath() || files().length === 1);
   return (
+    <View class="flex-1 flex-col">
     <Scroll class="flex-1" contentClass="px-3 pb-6 flex-col gap-2">
       <Each of={files()} key={(f) => f.path}>
         {(file) => {
@@ -155,11 +213,14 @@ function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetCo
                     </Text>
                   </If>
                 </View>
+                <If when={files().length > 1 && canUndo(file().path)}>
+                  {button(L("common.undo"), () => props.onUndo?.(file().path))}
+                </If>
               </View>
               <If when={isOpen(file().path)}>
                 <View class="border-t border-border px-1 py-2 flex-col">
                   <If when={file().diff}>
-                    <DiffLines text={() => file().diff} locale={props.locale} />
+                    <DiffLines text={() => file().diff} locale={props.locale} comments={commentsOn(file)} />
                   </If>
                   <If when={file().isClipped || !file().diff}>
                     <Text class="px-2 pt-1 text-xs leading-5 text-muted-foreground">
@@ -172,8 +233,46 @@ function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetCo
           );
         }}
       </Each>
-      <Text class="pt-2 text-xs leading-5 text-muted-foreground text-center">{L("workSheet.undoAtComputer")}</Text>
+      <If
+        when={actions()}
+        else={
+          <Text class="pt-2 text-xs leading-5 text-muted-foreground text-center">
+            {L(sheet.isLocked() ? "workSheet.onlyLooking" : "workSheet.undoAtComputer")}
+          </Text>
+        }
+      >
+        <View class="pt-2 -mx-1 flex-col">
+          <CommitPanel
+            locale={props.locale}
+            actions={actions}
+            suggested={props.suggested}
+            busy={sheet.isBusy}
+            large
+            onCommit={(wanted) => props.onCommit?.(wanted)}
+            aside={() => (
+              <If when={(actions()?.undoable.length ?? 0) > 0}>
+                {button(L(files().length === 1 ? "common.undo" : "task.undoAll"), () => props.onUndo?.())}
+              </If>
+            )}
+          />
+        </View>
+      </If>
     </Scroll>
+    <If when={comments().length > 0}>
+      <View class="px-4 pt-2 pb-2 border-t border-border flex-row items-center gap-2">
+        <Text class="flex-1 min-w-0 text-sm text-muted-foreground">
+          {L("changes.commentCount", { count: comments().length })}
+        </Text>
+        <View
+          role="button"
+          class="h-11 px-5 rounded-xl bg-primary items-center justify-center active:opacity-85"
+          onPress={send}
+        >
+          <Text class="text-sm font-medium text-primary-foreground">{L("changes.commentSend")}</Text>
+        </View>
+      </View>
+    </If>
+    </View>
   );
 }
 

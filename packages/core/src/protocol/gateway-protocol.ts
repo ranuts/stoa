@@ -1,4 +1,4 @@
-import type { ArtifactItem, DeliverableFile, ImageAttachment, MessageWork } from "../types";
+import type { ArtifactItem, CommitDone, DeliverableFile, ImageAttachment, MessageWork } from "../types";
 import type { StreamedText } from "./streamed-text";
 
 /**
@@ -68,6 +68,8 @@ export type CommandRefusal =
   | "images_too_large"
   | "image_type"
   | "model_gone"
+  /** The folder or conversation is not one the desktop offered. */
+  | "not_offered"
   | "permission_locked"
   /** A newer phone app asks for something this desktop does not know. */
   | "unsupported";
@@ -130,6 +132,58 @@ export interface RemoteDailyUsage {
   estimatedLocalSavedUsd: number;
 }
 
+/** A conversation held with a command-line program outside Stoa. */
+export interface TerminalSession {
+  /** The thread it is, or becomes once it is opened. */
+  id: string;
+  /** The program's name. */
+  program: string;
+  title: string;
+  folder: string;
+  updatedAt: number;
+}
+
+/** What came of something a phone had the computer do. */
+export interface PhoneReport {
+  id: string;
+  /** The thread or the reply it was asked for. */
+  about: string;
+  /** Empty when there is nothing to say. */
+  text: string;
+}
+
+export interface TerminalSessionList {
+  state: "idle" | "loading" | "ready" | "failed";
+  list: TerminalSession[];
+}
+
+/** The files of a reply that are not committed yet, and where a commit of them would go. */
+export interface CommitOffer {
+  /** Within the project. */
+  files: string[];
+  branch: string;
+  /** It is the project's main branch, so a pull request needs another one. */
+  isMain: boolean;
+  canOpenPr: boolean;
+}
+
+/** What can be done with the changes of one reply. */
+export interface WorkActions {
+  /** The files that can be put back as they were. */
+  undoable: string[];
+  offer: CommitOffer | null;
+  done: CommitDone | null;
+}
+
+/** What a phone shows of the separate copy a thread works in. */
+export interface RemoteWorkCopy {
+  /** How many files it changed; left out while that is not known. */
+  changed?: number;
+  conflicts?: string[];
+  unmarked?: string[];
+  ignored?: string[];
+}
+
 export interface RemoteDesktopSnapshot {
   /** Names one version of `sessions` across restarts of the desktop. */
   sessionsRev: string;
@@ -143,6 +197,14 @@ export interface RemoteDesktopSnapshot {
   dailyUsage?: RemoteDailyUsage;
   hostCapabilities?: DesktopHostCapabilities;
   workspaceDir: string;
+  /** Folders a phone may choose for a thread, the one used last first. */
+  folders?: string[];
+  /** Sent for a while after a phone asked for it. */
+  terminalSessions?: TerminalSessionList;
+  /** By reply, for those whose work a phone opened. */
+  workActions?: Record<string, WorkActions>;
+  /** What came of the last things phones had the computer do. */
+  reports?: PhoneReport[];
   /** Stoa's own, for API and local models. */
   permissionMode?: "readonly" | "ask" | "auto";
   /** Read-only was set at the computer, so a phone cannot lift it. */
@@ -180,6 +242,8 @@ export interface RemoteDesktopSnapshot {
     id: string;
     title: string;
     updatedAt?: number;
+    workspaceDir?: string;
+    workCopy?: RemoteWorkCopy;
     /** False while only the title is sent; `load_session` asks for the messages. */
     loaded?: boolean;
     loadFailed?: boolean;
@@ -216,7 +280,15 @@ export interface RemoteDesktopSnapshot {
 }
 
 export type RemoteIncomingCommand =
-  | { type: "prompt"; sessionId?: string; text: string; images?: ImageAttachment[]; requestId?: string }
+  | {
+      type: "prompt";
+      sessionId?: string;
+      text: string;
+      images?: ImageAttachment[];
+      requestId?: string;
+      /** Where a new thread works. */
+      folder?: string;
+    }
   | {
       type: "approval";
       approvalId: string;
@@ -229,6 +301,14 @@ export type RemoteIncomingCommand =
   | { type: "remove_queued"; id: string }
   | { type: "load_session"; sessionId: string }
   | { type: "load_work"; sessionId: string; messageId: string }
+  | { type: "list_terminal_sessions" }
+  | { type: "open_terminal_session"; sessionId: string }
+  /** Without a path everything the reply changed. */
+  | { type: "undo_work"; sessionId: string; messageId: string; path?: string }
+  | { type: "merge_copy"; sessionId: string }
+  | { type: "discard_copy"; sessionId: string }
+  /** `branch` is the one the user agreed to. */
+  | { type: "commit_work"; sessionId: string; messageId: string; message: string; branch: string; opensPr: boolean }
   | { type: "select_model"; modelId: string }
   | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }

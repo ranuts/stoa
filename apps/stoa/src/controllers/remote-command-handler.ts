@@ -1,14 +1,18 @@
 import { batch } from "nsh";
 import { createPromptMemory } from "@stoa/core/protocol";
-import { parseCliBaseUrl } from "../cli-backend";
+import { type CliAgentId, parseCliBaseUrl } from "../cli-backend";
 import type { RemoteIncomingCommand } from "../gateway";
 import { CLOUD_PROVIDERS, type CloudProviderId } from "../inference/cloud-presets";
 import type { ModelSpec } from "../inference/models";
+import { tr } from "../i18n";
 import { phoneCommandProblem } from "../remote-client";
 import { withOpenThread, withOpenWork } from "../remote-sessions";
 import { makeSession, nextId, type AppStore } from "../store/useAppStore";
-import { isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
-import type { ImageAttachment } from "../types";
+import { isPhoneFolder, isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
+import type { ReplyActions } from "./reply-actions";
+import { inFolder } from "./session-actions";
+import type { Say } from "./work-copy-actions";
+import type { ImageAttachment, Session } from "../types";
 
 export interface RemoteCommandContext {
   store: AppStore;
@@ -22,9 +26,32 @@ export interface RemoteCommandContext {
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   startLocalModel: (spec: ModelSpec) => void;
   activateCloudModel: (providerId: CloudProviderId, modelName: string) => void;
+  replyActions: ReplyActions;
+  mergeCopy: (sessionId: string, say: Say) => Promise<void>;
+  discardCopy: (sessionId: string, say: Say) => Promise<void>;
+  terminal: {
+    refresh: () => Promise<void>;
+    agentOf: (id: string) => CliAgentId | null;
+    open: (id: string, say: Say) => Promise<boolean>;
+  };
 }
 
+/** Several may come within one state that the phone gets. */
+const MAX_REPORTS = 8;
+
 const takenPrompts = createPromptMemory();
+
+/** Nothing was asked in it yet, so its folder can still be chosen. */
+const isBlank = (s: Session) => s.messagesLoaded !== false && s.messages.length === 0 && !s.workCopy;
+
+/** What `work` says last. */
+async function lastSaid(work: (say: Say) => Promise<unknown>): Promise<string> {
+  let said = "";
+  await work((text) => {
+    said = text;
+  });
+  return said;
+}
 
 /** Shows a phone's prompt in its thread with the reason why it did not run: the thread is what the phone sees. */
 async function refusePrompt(
@@ -59,6 +86,14 @@ async function refusePrompt(
  */
 export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCommandContext): void {
   const { store } = ctx;
+  /** Every request gets a report, an empty one when there is nothing to say: the phone waits for it. */
+  const report = (about: string, work: Promise<string>): void =>
+    void work
+      .catch((err) => (err instanceof Error ? err.message : String(err)))
+      .then((text) =>
+        store.phoneReports.update((list) => [...list, { id: nextId("report"), about, text }].slice(-MAX_REPORTS)),
+      );
+  const refused = async () => tr(store.locale(), "remoteProblem.permissionLocked");
   switch (cmd.type) {
     case "prompt": {
       const { sessionId, requestId } = cmd;
@@ -67,15 +102,26 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
         takenPrompts.add(requestId);
       }
       if (sessionId) ctx.keepDeletedSession(sessionId);
+      const { folder } = cmd;
+      const isFolderGone = folder !== undefined && !isPhoneFolder(store, folder);
+      const isNew = !store.sessions().some((s) => s.id === sessionId && !isBlank(s));
       batch(() => {
         if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
           store.sessions.update((list) => [{ ...makeSession(), id: sessionId }, ...list]);
+        }
+        if (folder && !isFolderGone) {
+          store.sessions.update((list) =>
+            list.map((s) => (s.id === sessionId && isBlank(s) ? inFolder(s, folder) : s)),
+          );
         }
         if (sessionId) {
           store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         }
       });
-      const problem = phoneCommandProblem(cmd.text, store.customSkills(), store.locale());
+      const problem =
+        isFolderGone && isNew
+          ? tr(store.locale(), "phoneFolder.gone")
+          : phoneCommandProblem(cmd.text, store.customSkills(), store.locale());
       if (problem) {
         void refusePrompt(ctx, sessionId ?? store.activeSession().id, cmd.text, cmd.images, problem);
         return;
@@ -118,7 +164,57 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
         store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
       });
-      void ctx.ensureMessagesLoaded(sessionId);
+      void ctx.replyActions.look(sessionId, messageId);
+      return;
+    }
+    case "undo_work":
+    case "commit_work": {
+      const { sessionId, messageId } = cmd;
+      if (isReadonlyLocked(store)) {
+        report(messageId, refused());
+        return;
+      }
+      const work =
+        cmd.type === "undo_work"
+          ? ctx.replyActions.undo(sessionId, messageId, cmd.path)
+          : ctx.replyActions.commit(sessionId, messageId, cmd);
+      report(
+        messageId,
+        work.finally(() =>
+          // It is sent once more: the phone shows what is left to do
+          store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId })),
+        ),
+      );
+      return;
+    }
+    case "merge_copy":
+    case "discard_copy": {
+      const { sessionId } = cmd;
+      const run = cmd.type === "merge_copy" ? ctx.mergeCopy : ctx.discardCopy;
+      report(sessionId, isReadonlyLocked(store) ? refused() : lastSaid((say) => run(sessionId, say)));
+      return;
+    }
+    case "list_terminal_sessions": {
+      store.isTerminalListWanted.set(true);
+      void ctx.terminal.refresh();
+      return;
+    }
+    case "open_terminal_session": {
+      const { sessionId } = cmd;
+      const agent = ctx.terminal.agentOf(sessionId);
+      // Its program answers from then on, which may do more than the computer allows a phone
+      if (agent && !mayPhoneChoose(store, agent)) {
+        report(sessionId, refused());
+        return;
+      }
+      report(
+        sessionId,
+        lastSaid(async (say) => {
+          if (await ctx.terminal.open(sessionId, say)) {
+            store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
+          }
+        }),
+      );
       return;
     }
     case "set_permission": {

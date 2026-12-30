@@ -667,6 +667,34 @@ describe("prompts from a phone", () => {
     expect((await prompts()).map((p) => p.mode)).toEqual(["readonly", "ask"]);
   });
 
+  test("what changes the computer's files is checked, and refused while it may only look", async () => {
+    const { command, prompts, send } = await pair();
+    const reply = { sessionId: "s", messageId: "m" };
+    const commit = { type: "commit_work", ...reply, message: "fix", branch: "main", opensPr: true };
+    const all = [{ type: "undo_work", ...reply, path: "a.ts" }, commit, { type: "merge_copy", sessionId: "s" }, { type: "discard_copy", sessionId: "s" }];
+    for (const cmd of all) expect((await command(cmd)).ok).toBe(true);
+    expect((await prompts()).map((p) => p.__stoa_remote)).toEqual(all.map((c) => c.type));
+    expect((await command({ ...commit, message: "a".repeat(4001) })).code).toBe("too_long");
+    for (const bad of [{ ...commit, branch: "" }, { ...commit, message: " " }, { type: "undo_work", sessionId: "s" }, { type: "undo_work", ...reply, path: 1 }]) {
+      expect((await command(bad)).ok).toBe(false);
+    }
+    send({ type: "state", snapshot: { sessions: [], permissionLocked: true } } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+    for (const cmd of all) expect((await command(cmd)).code).toBe("permission_locked");
+    expect((await prompts()).length).toBe(all.length);
+  });
+
+  test("a prompt names only a folder the computer offers", async () => {
+    const { command, prompts, send } = await pair();
+    const prompt = (folder: unknown) => command({ type: "prompt", text: "hi", sessionId: "s", folder });
+    expect((await prompt("/work")).code).toBe("not_offered");
+    send({ type: "state", snapshot: { sessions: [], folders: ["/work"] } } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+    expect((await prompt("/work")).ok).toBe(true);
+    expect((await prompt("/etc")).code).toBe("not_offered");
+    expect((await prompts()).map((p) => p.folder)).toEqual(["/work"]);
+  });
+
   test("a local model that is gone is refused", async () => {
     const { command, prompts, send } = await pair();
     const model = { id: "local:here", label: "Here", provider: "Local", kind: "local", active: false };

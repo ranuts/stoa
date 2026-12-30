@@ -66,6 +66,11 @@ export function leaveComputer(store: AppStore): void {
   store.remoteAvailableModels.set([]);
   store.remoteModelName.set("");
   store.remoteWorkspaceDir.set("");
+  store.remoteFolders.set(null);
+  store.remotePlaces.set({});
+  store.workActions.set({});
+  store.terminalSessions.set({ state: "idle", list: [] });
+  store.awaitedReports.set([]);
   store.remoteRttMs.set(null);
   store.runningIds.set([]);
   store.queued.set([]);

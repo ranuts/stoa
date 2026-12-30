@@ -48,6 +48,14 @@ export interface AcpAgentCapabilities {
   };
 }
 
+/** One conversation in the answer to `session/list`. */
+export interface AcpSessionInfo {
+  sessionId: string;
+  cwd: string;
+  title?: string;
+  updatedAt?: string;
+}
+
 export interface AcpInitializeResult {
   protocolVersion: number;
   agentCapabilities?: AcpAgentCapabilities;
@@ -261,6 +269,12 @@ function extractTextFromContentField(raw: unknown): string {
     if (typeof obj.output === "string") return obj.output;
   }
   return "";
+}
+
+/** The words of a `user_message_chunk`; a picture is only named. */
+export function acpUserText(update: Record<string, unknown>): string {
+  const content = update.content as { type?: unknown } | undefined;
+  return content?.type === "image" ? "[image]" : extractTextFromContentField(content);
 }
 
 /** The changes among a step's content (`{ type: "diff", path, oldText, newText }`). */

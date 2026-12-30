@@ -22,6 +22,9 @@ export interface SidebarProps {
   unreadNotifications?: () => number;
   onOpenNotifications?: () => void;
   onOpenSearch: () => void;
+  /** Lists the conversations of the terminal; left out where there are none to ask for. */
+  onOpenTerminal?: () => void;
+  hasTerminal?: () => boolean;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -215,6 +218,18 @@ export function Sidebar(props: SidebarProps) {
           </View>
         </View>
 
+        <If when={Boolean(props.onOpenTerminal) && Boolean(props.hasTerminal?.())}>
+          <View
+            role="button"
+            class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center gap-2.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={() => props.onOpenTerminal?.()}
+          >
+            <Icon name="terminal" size={14} tone="muted" />
+            <Text class="flex-1 min-w-0 text-sm text-sidebar-foreground/85" style={{ numberOfLines: 1 }}>
+              {tr(props.locale?.() ?? "en", "terminal.title")}
+            </Text>
+          </View>
+        </If>
       </View>
 
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}

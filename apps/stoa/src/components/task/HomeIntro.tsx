@@ -52,6 +52,8 @@ export function HomeIntro(props: {
   project: () => string;
   /** What to offer without a folder. */
   starters: () => Array<{ icon: IconName; label: string; prompt: string }>;
+  hasTerminal?: () => boolean;
+  onOpenTerminal?: () => void;
   onSelect: (id: string) => void;
   onSuggest: (prompt: string) => void;
 }) {
@@ -75,6 +77,19 @@ export function HomeIntro(props: {
       forProject("terminal", "home.suggestFix"),
     ];
   });
+
+  const row = (icon: IconName, label: () => string, onPress: () => void) => (
+    <View
+      role="button"
+      class={`${isPhone ? "h-11" : "h-9"} px-2 -mx-1 rounded-lg active:bg-muted flex-row items-center gap-2.5 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
+      onPress={onPress}
+    >
+      <Icon name={icon} size={14} tone="muted" />
+      <Text class="flex-1 min-w-0 text-sm text-foreground/85" style={{ numberOfLines: 1 }}>
+        {label()}
+      </Text>
+    </View>
+  );
 
   return (
     <Enter delay={60} class="pt-3 flex-col gap-5">
@@ -131,19 +146,11 @@ export function HomeIntro(props: {
         <View class="flex-col gap-1">
           <Text class="px-1 text-xs font-medium text-muted-foreground">{L("home.canDo")}</Text>
           <Each of={suggestions()} key={(c) => c.label}>
-            {(chip) => (
-              <View
-                role="button"
-                class={`${isPhone ? "h-11" : "h-9"} px-2 -mx-1 rounded-lg active:bg-muted flex-row items-center gap-2.5 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
-                onPress={() => props.onSuggest(chip().prompt)}
-              >
-                <Icon name={chip().icon} size={14} tone="muted" />
-                <Text class="flex-1 min-w-0 text-sm text-foreground/85" style={{ numberOfLines: 1 }}>
-                  {chip().label}
-                </Text>
-              </View>
-            )}
+            {(chip) => row(chip().icon, () => chip().label, () => props.onSuggest(chip().prompt))}
           </Each>
+          <If when={props.hasTerminal?.()}>
+            {row("terminal", () => L("terminal.goOn"), () => props.onOpenTerminal?.())}
+          </If>
         </View>
       </If>
     </Enter>

@@ -61,6 +61,8 @@ function App() {
           onOpenModels={nothing}
           onToggleWeb={nothing}
           onOpenSettings={nothing}
+          hasTerminal={() => true}
+          onOpenTerminal={() => log.set("terminal")}
           onClose={() => open.set(false)}
         />
       </If>

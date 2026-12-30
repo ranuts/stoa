@@ -41,13 +41,19 @@ import { QuestionCard } from "./src/components/task/QuestionCard";
 import { HomeIntro } from "./src/components/task/HomeIntro";
 import { Enter } from "./src/components/ui/Enter";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
+import { WorkCopyBar } from "./src/components/task/WorkCopyBar";
+import { TerminalSessions } from "./src/components/TerminalSessions";
 import { WorkSheet } from "./src/components/WorkSheet";
+import { suggestedMessage } from "./src/commit-request";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
-import { closeActionMenu, isActionMenuOpen } from "./src/components/ui/ActionMenu";
+import { closeActionMenu, isActionMenuOpen, openActionMenu } from "./src/components/ui/ActionMenu";
+import { createComputerRequests } from "./src/controllers/computer-requests";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import { createModalQueues } from "./src/controllers/modal-queues";
 import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
+import { createReplyActions } from "./src/controllers/reply-actions";
+import { createTerminalSessions } from "./src/controllers/terminal-sessions";
 import { dispatchRemoteCommand } from "./src/controllers/remote-command-handler";
 import {
   deleteSessionsWithUndo,
@@ -72,6 +78,7 @@ import { createWorkSheet } from "./src/controllers/work-sheet";
 import { detectedCliAgents, isInsideHome, type DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import {
+  askComputer,
   formatDisplayRemoteHost,
   requestRemoteWork,
   selectRemoteDesktopModel,
@@ -226,11 +233,14 @@ function App() {
   const settingsDetailOpen = signal(false);
   const mobileAutoExpandManualPair = signal(false);
   const remoteModelSheetOpen = signal(false);
+  const terminalListOpen = signal(false);
+  const openingTerminalId = signal<string | null>(null);
   /** On a phone these cover the chat, so a request behind them is not seen. */
   const phoneOverlays = () => [
     computerPageOpen,
     notificationsOpen,
     remoteModelSheetOpen,
+    terminalListOpen,
     remoteBridge.remoteScreenOpen,
     store.searchOpen,
     store.sidebarOpen,
@@ -294,6 +304,10 @@ function App() {
       if (workSheet.close()) return true;
       if (activeSourcesPanel()) {
         activeSourcesPanel.set(null);
+        return true;
+      }
+      if (terminalListOpen()) {
+        terminalListOpen.set(false);
         return true;
       }
       if (remoteModelSheetOpen()) {
@@ -465,6 +479,10 @@ function App() {
         setPermissionMode,
         startLocalModel: (spec) => void actions.handleStartModel(spec),
         activateCloudModel,
+        replyActions,
+        mergeCopy: turns.mergeCopy,
+        discardCopy: turns.discardCopy,
+        terminal,
       }),
   });
 
@@ -512,6 +530,56 @@ function App() {
     },
   });
   const { sendPrompt, handleRegenerate, handleSwitchVersion, abortTurn } = turns;
+
+  const replyActions = createReplyActions({
+    store,
+    ensureMessagesLoaded: turns.ensureMessagesLoaded,
+    updateSession,
+    isFolderTaken: turns.isFolderTaken,
+  });
+  const terminal = createTerminalSessions({
+    store,
+    showNotice,
+    ensureMessagesLoaded: turns.ensureMessagesLoaded,
+    useProgram: (agent) => {
+      // The model that was picked for it stays
+      if (store.cliPermission()?.id === agent) return;
+      const cli = store.readyClis().find((c) => c.id === agent);
+      if (cli) useCli(cli);
+    },
+  });
+  const computer = createComputerRequests({
+    store,
+    showNotice,
+    send: askComputer,
+    onOpened: (id) => {
+      // Closed meanwhile, the list is not to change the page any more
+      if (!terminalListOpen()) return;
+      terminalListOpen.set(false);
+      selectSession(id);
+    },
+  });
+  /** A computer with an older version does not name its folders, and cannot list these either. */
+  const hasTerminal = () =>
+    desktop ? store.readyClis().length > 0 : paired() && store.remoteConnected() && store.remoteFolders() !== null;
+  const openTerminalList = () => {
+    terminalListOpen.set(true);
+    if (desktop) void terminal.refresh();
+    else computer.listTerminal();
+  };
+  const openTerminalSession = async (id: string) => {
+    if (!desktop) {
+      computer.openTerminal(id);
+      return;
+    }
+    openingTerminalId.set(id);
+    const isThere = await terminal.open(id);
+    openingTerminalId.set(null);
+    // Closed meanwhile, the list is not to change the page any more
+    if (!isThere || !terminalListOpen()) return;
+    terminalListOpen.set(false);
+    selectSession(id);
+  };
 
   const { saveNow } = registerAppLifecycle({
     desktop,
@@ -1115,6 +1183,7 @@ function App() {
       isGenerating={() => store.isOpenRunning() || store.startingIds().includes(store.activeSessionId())}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
+      isCovered={() => mobile && (store.overlayActive() || isActionMenuOpen())}
       contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();
@@ -1156,6 +1225,74 @@ function App() {
       }}
       onStop={() => abortTurn(store.activeSession().id)}
     />
+  );
+
+  const sendResolvePrompt = (id: string, conflicts: string[] = [], unmarked: string[] = []) =>
+    void sendPrompt(
+      tr(store.locale(), "workCopy.resolvePrompt", { files: conflicts.filter((f) => !unmarked.includes(f)).join(", ") }),
+      id,
+      [],
+    );
+
+  const phoneCopy = () => (paired() ? (store.remotePlaces()[store.activeSessionId()]?.copy ?? null) : null);
+  const renderPhoneCopy = () => (
+    <WorkCopyBar
+      locale={store.locale}
+      sessionId={store.activeSessionId}
+      copy={phoneCopy}
+      busy={() =>
+        store.isOpenRunning() ||
+        !store.remoteConnected() ||
+        store.remotePermissionLocked() ||
+        store.awaitedReports().includes(store.activeSessionId())
+      }
+      large
+      onMerge={() => {
+        const sessionId = store.activeSessionId();
+        computer.ask(sessionId, { type: "merge_copy", sessionId });
+      }}
+      onDiscard={() => {
+        const sessionId = store.activeSessionId();
+        computer.ask(sessionId, { type: "discard_copy", sessionId });
+      }}
+      onResolve={() => sendResolvePrompt(store.activeSessionId(), phoneCopy()?.conflicts, phoneCopy()?.unmarked)}
+    />
+  );
+
+  const folderName = (path: string) => path.split(/[/\\]/).filter(Boolean).pop() ?? "";
+  const phonePlace = () => store.remotePlaces()[store.activeSessionId()];
+  /** Where a new conversation started on this phone will work. */
+  const phoneFolder = () =>
+    paired() ? phonePlace()?.chosen || phonePlace()?.folder || store.remoteWorkspaceDir() : "";
+  const choosePhoneFolder = () => {
+    const id = store.activeSessionId();
+    openActionMenu({
+      title: tr(store.locale(), "phoneFolder.choose"),
+      items: (store.remoteFolders() ?? []).map((folder) => ({
+        id: folder,
+        label: folderName(folder),
+        note: folder,
+        icon: "folder",
+        checked: folder === phoneFolder(),
+        onSelect: () => store.remotePlaces.update((all) => ({ ...all, [id]: { ...(all[id] ?? { folder: "", copy: null }), chosen: folder } })),
+      })),
+    });
+  };
+  const renderPhoneFolder = () => (
+    <If when={paired() && (store.remoteFolders()?.length ?? 0) > 0}>
+      <View
+        role="button"
+        accessibilityLabel={`${tr(store.locale(), "phoneFolder.choose")}: ${folderName(phoneFolder())}`}
+        class="self-start max-w-full h-11 px-3 rounded-xl active:bg-muted flex-row items-center gap-1.5"
+        onPress={choosePhoneFolder}
+      >
+        <Icon name="folder" size={14} tone="muted" />
+        <Text class="shrink min-w-0 text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {folderName(phoneFolder()) || tr(store.locale(), "phoneFolder.none")}
+        </Text>
+        <Icon name="chevron-down" size={12} tone="muted" />
+      </View>
+    </If>
   );
 
   const renderPhoneAsk = () => (
@@ -1338,6 +1475,9 @@ function App() {
             onOpenFile: openWorkspaceFile,
             onToggleSources: toggleSources,
             onNotice: showNotice,
+            onLookAtWork: (id) => void replyActions.look(store.activeSessionId(), id),
+            workActions: (id) => store.workActions()[id] ?? null,
+            onCommit: async (id, wanted) => showNotice(await replyActions.commit(store.activeSessionId(), id, wanted)),
           }}
           speakingMsgId={speakingMsgId}
           notificationsOpen={notificationsOpen}
@@ -1359,16 +1499,12 @@ function App() {
           }}
           lookingForModel={() => isScanningClis() && detectedCliAgents() === null}
           onFocusComposer={focusComposer}
+          hasTerminal={hasTerminal}
+          onOpenTerminal={openTerminalList}
           onOpenSettings={() => toggleDrawer("general")}
           onMergeCopy={(id) => void turns.mergeCopy(id)}
           onDiscardCopy={(id) => void turns.discardCopy(id)}
-          onResolveConflicts={({ id, workCopy }) =>
-            void sendPrompt(
-              tr(store.locale(), "workCopy.resolvePrompt", { files: (workCopy?.conflicts ?? []).filter((f) => !workCopy?.unmarked?.includes(f)).join(", ") }),
-              id,
-              [],
-            )
-          }
+          onResolveConflicts={({ id, workCopy }) => sendResolvePrompt(id, workCopy?.conflicts, workCopy?.unmarked)}
           onToggleFiles={toggleWorkspacePanel}
           onNotice={showNotice}
         />
@@ -1411,6 +1547,8 @@ function App() {
           onOpenComputer={mobile ? () => { store.sidebarOpen.set(false); openDrawer("network"); } : undefined}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={mobile ? () => { store.sidebarOpen.set(false); notificationsOpen.set(true); } : undefined}
+          hasTerminal={hasTerminal}
+          onOpenTerminal={mobile ? () => { store.sidebarOpen.set(false); openTerminalList(); } : undefined}
           onOpenSearch={() => {
             batch(() => {
               if (mobile) store.sidebarOpen.set(false);
@@ -1549,6 +1687,7 @@ function App() {
               />
               <View class="px-3 pb-3 pt-2">
                 {renderPhoneAsk()}
+                {renderPhoneCopy()}
                 {renderComposer("up")}
               </View>
             </View>
@@ -1575,7 +1714,7 @@ function App() {
                 sessions={store.sessions}
                 activity={store.taskActivity}
                 titleOf={(s) => titleOf(s, store.t())}
-                project={() => ""}
+                project={() => folderName(phoneFolder())}
                 starters={() => store.t().starterChips}
                 onSelect={selectSession}
                 onSuggest={(prompt) => {
@@ -1594,6 +1733,7 @@ function App() {
             >
               <View class="px-3 pb-3 pt-1.5">
                 {renderPhoneAsk()}
+                {renderPhoneFolder()}
                 {renderComposer("up")}
               </View>
             </If>
@@ -1610,7 +1750,34 @@ function App() {
         sources={() => activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}
         onClose={() => activeSourcesPanel.set(null)}
       />
-      <WorkSheet locale={store.locale} sheet={workSheet} onNotice={showNotice} />
+      <WorkSheet
+        locale={store.locale}
+        sheet={workSheet}
+        onNotice={showNotice}
+        suggested={() => {
+          const { messages } = store.activeSession();
+          const at = messages.findIndex((m) => m.id === workSheet.reply()?.messageId);
+          return suggestedMessage(messages.slice(0, Math.max(at, 0)).findLast((m) => m.role === "user")?.content);
+        }}
+        onUndo={(path) => {
+          const reply = workSheet.reply();
+          if (reply) computer.ask(reply.messageId, { type: "undo_work", ...reply, ...(path ? { path } : {}) });
+        }}
+        onCommit={(wanted) => {
+          const reply = workSheet.reply();
+          if (reply) computer.ask(reply.messageId, { type: "commit_work", ...reply, ...wanted });
+        }}
+        onSendComments={(text) => void sendPrompt(text, store.activeSession().id, [])}
+      />
+      <TerminalSessions
+        locale={store.locale}
+        open={terminalListOpen}
+        sessions={store.terminalSessions}
+        openingId={desktop ? openingTerminalId : computer.openingId}
+        onPick={(id) => void openTerminalSession(id)}
+        onRetry={openTerminalList}
+        onClose={() => terminalListOpen.set(false)}
+      />
 
       {/* Right Workspace & Artifacts Dock */}
       <If when={desktop && store.workspacePanelOpen()}>
@@ -1712,6 +1879,8 @@ function App() {
           const s = openOrCreateEmptyThread(store);
           void sendPrompt(text, s.id, []);
         }}
+        hasTerminal={hasTerminal}
+        onOpenTerminal={openTerminalList}
         focusComposer={focusComposer}
         updateSession={updateSession}
         showNotice={showNotice}

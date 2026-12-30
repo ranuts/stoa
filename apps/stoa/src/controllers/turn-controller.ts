@@ -542,6 +542,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const showsNow = !store.runningIds().includes(target.id) || target.messages.length === 0;
     const label = requestLabel(text, images);
     const queuedText = label.slice(0, 200);
+    const place = store.remotePlaces()[target.id];
+    const shown = place?.folder || store.remoteWorkspaceDir();
+    // The computer says so when one that was picked is gone
+    const folder =
+      target.messages.length === 0 ? (place?.chosen ?? store.remoteFolders()?.find((f) => f === shown)) : undefined;
     const optQueueId = !showsNow ? nextId("opt-q") : "";
     // The computer's threads are about to replace the list, and it does not have this one yet
     if (!store.localThreadsStash() && target.messages.length === 0) {
@@ -564,7 +569,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       ]);
     }
     try {
-      await sendRemotePrompt(remoteCfg, text, target.id, images);
+      await sendRemotePrompt(remoteCfg, text, target.id, images, folder);
       if (optQueueId) {
         // Drop optimistic placeholder once desktop has had time to push either st.queued or st.sessions
         setTimeout(() => {
@@ -1038,6 +1043,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
     handleRegenerate,
     handleSwitchVersion,
     abortTurn,
+    /** Whether a reply changes files in there, or a copy is being merged into it. */
+    isFolderTaken,
     mergeCopy: copies.merge,
     discardCopy: copies.discard,
     editQueued,

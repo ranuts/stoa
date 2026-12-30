@@ -17,6 +17,7 @@ import {
   type ConnectedMobilePeer,
   type RemoteAvailableModel,
 } from "../gateway";
+import type { PhoneReport, RemoteWorkCopy, TerminalSessionList, WorkActions } from "@stoa/core/protocol";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
@@ -339,6 +340,20 @@ export function createAppStore(mobile: boolean) {
   const remoteOpenWorks = signal<OpenWork[]>([]);
   /** Threads whose request was accepted but has no message yet, e.g. while their model starts. */
   const startingIds = signal<readonly string[]>([]);
+  /** Conversations held with command-line programs outside Stoa: this computer's, or the paired one's. */
+  const terminalSessions = signal<TerminalSessionList>({ state: "idle", list: [] });
+  /** A phone is looking at them. */
+  const isTerminalListWanted = signal(false);
+  /** What phones are told about the last things they had this computer do. */
+  const phoneReports = signal<PhoneReport[]>([]);
+  /** What can be done with the changes that are looked at, by reply. */
+  const workActions = signal<Record<string, WorkActions>>({});
+  /** On a phone: the threads and replies it had the computer do something with, until it is told what came of it. */
+  const awaitedReports = signal<string[]>([]);
+  /** On a phone: where the computer's threads work, and where a new one is to. */
+  const remotePlaces = signal<Record<string, RemotePlace>>({});
+  /** Folders of the computer to choose from; null while it is a version that cannot be asked for one. */
+  const remoteFolders = signal<string[] | null>(null);
   /** On a phone: what is missing of the computer's threads, by thread. */
   const remoteCuts = signal<Record<string, RemoteCut>>({});
   /** A phone command failed, so what the phone shows may not be what the desktop has. */
@@ -588,6 +603,13 @@ export function createAppStore(mobile: boolean) {
     remoteThreadIds,
     remoteOpenWorks,
     remoteCuts,
+    terminalSessions,
+    phoneReports,
+    remotePlaces,
+    awaitedReports,
+    workActions,
+    remoteFolders,
+    isTerminalListWanted,
     startingIds,
     remoteStateStale,
     approvals,
@@ -611,6 +633,14 @@ export function createAppStore(mobile: boolean) {
 export type AppStore = ReturnType<typeof createAppStore>;
 
 /** What the computer did not send of a thread. */
+/** Where a thread of the computer works, as a phone knows it. */
+export interface RemotePlace {
+  folder: string;
+  copy: RemoteWorkCopy | null;
+  /** Picked on this phone; it goes along with the first request. */
+  chosen?: string;
+}
+
 export interface RemoteCut {
   /** Older messages that are only on the computer. */
   omitted: number;

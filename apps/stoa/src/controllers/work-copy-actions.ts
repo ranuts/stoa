@@ -20,6 +20,9 @@ export interface WorkCopyHooks {
   workCopies?: WorkCopies;
 }
 
+/** Tells whoever asked for it what came of it: the window, or a phone. */
+export type Say = (text: string) => void;
+
 /** The copies in which threads change files while another one works in the same folder. */
 export function createWorkCopyActions(hooks: WorkCopyHooks) {
   const { store, showNotice, ownThread, updateOwn } = hooks;
@@ -114,39 +117,42 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   }
 
   /** Runs `work` while neither the thread nor its project may change otherwise. */
-  async function whileFree(id: string, needsProject: boolean, work: (copy: WorkCopy) => Promise<void>): Promise<void> {
+  async function whileFree(id: string, needsProject: boolean, say: Say, work: (copy: WorkCopy) => Promise<void>): Promise<void> {
     const copy = ownThread(id)?.workCopy;
-    if (!copy || busy.has(id)) return;
+    if (!copy || busy.has(id)) {
+      say(L(copy ? "workCopy.projectBusy" : "workCopy.gone"));
+      return;
+    }
     if (hooks.isAnswering(id)) {
-      showNotice(L("workCopy.stillAnswering"));
+      say(L("workCopy.stillAnswering"));
       return;
     }
     if (needsProject && (hooks.isFolderTaken(copy.repo) || [...busy.values()].includes(copy.repo))) {
-      showNotice(L("workCopy.projectBusy"));
+      say(L("workCopy.projectBusy"));
       return;
     }
     busy.set(id, needsProject ? copy.repo : "");
     try {
       await work(copy);
     } catch (err) {
-      showNotice(L("workCopy.failed", { error: reasonOf(err) }));
+      say(L("workCopy.failed", { error: reasonOf(err) }));
     } finally {
       busy.delete(id);
       hooks.onFree();
     }
   }
 
-  const merge = (id: string): Promise<void> =>
-    whileFree(id, true, async (copy) => {
-      if (!(await hooks.ensureMessagesLoaded(id))) return;
+  const merge = (id: string, say: Say = showNotice): Promise<void> =>
+    whileFree(id, true, say, async (copy) => {
+      if (!(await hooks.ensureMessagesLoaded(id))) throw new Error(L("notices.threadReadFailed"));
       const result = await git.mergeWorkCopy(copy, id);
       if (result.state === "unresolved") {
-        showNotice(L("workCopy.unresolved", { files: result.files.join(", ") }));
+        say(L("workCopy.unresolved", { files: result.files.join(", ") }));
         return;
       }
       if (result.state === "conflict") {
         updateOwn(id, (s) => ({ ...s, workCopy: { ...result.copy, changed: s.workCopy?.changed } }));
-        showNotice(L("workCopy.conflict", { count: result.files.length }));
+        say(L("workCopy.conflict", { count: result.files.length }));
         return;
       }
       // Merged is merged, whatever fails from here on
@@ -159,16 +165,16 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       if (ignored.length > 0) updateOwn(id, (s) => ({ ...s, workCopy: { ...merged, ignored } }));
       else await finish(id, copy);
       if (store.workspaceDir() === copy.project) await hooks.refreshWorkspaceFiles?.(copy.project);
-      showNotice(L("workCopy.merged", { count: result.files.length }));
+      say(L("workCopy.merged", { count: result.files.length }));
     });
 
-  const discard = (id: string): Promise<void> =>
-    whileFree(id, false, async (copy) => {
-      if (!(await hooks.ensureMessagesLoaded(id))) return;
+  const discard = (id: string, say: Say = showNotice): Promise<void> =>
+    whileFree(id, false, say, async (copy) => {
+      if (!(await hooks.ensureMessagesLoaded(id))) throw new Error(L("notices.threadReadFailed"));
       updateOwn(id, (s) => ({ ...s, messages: s.messages.map((m) => leaveCopy(m, copy, "discarded")) }));
       await finish(id, copy);
       await dropBackupsIn(id, copy.root);
-      showNotice(L("workCopy.discarded"));
+      say(L("workCopy.discarded"));
     });
 
   return {

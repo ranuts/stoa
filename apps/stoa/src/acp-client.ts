@@ -19,6 +19,7 @@ import {
   type AcpNormalizedToolEvent,
   type AcpPermissionRequestParams,
   type AcpPromptResult,
+  type AcpSessionInfo,
   type AcpSessionNewResult,
 } from "@stoa/core/protocol";
 import { assessToolRisk } from "./harness/hitl";
@@ -79,6 +80,8 @@ const OWN_MODE_TTL_MS = 60_000;
 /** A session opened ahead has the settings of that moment, so an old one is not used. */
 const SPARE_SESSION_TTL_MS = 5 * 60_000;
 const OWN_MODE_TIMEOUT_MS = 10_000;
+/** Reading a long conversation from disk. */
+const REPLAY_TIMEOUT_MS = 60_000;
 interface OpenedSession {
   session: AcpSessionNewResult;
   resumed: boolean;
@@ -165,6 +168,8 @@ export class AcpClient {
   /** By session, the mode in effect: an agent may run another one than it was asked for. */
   private readonly sessionModes = new Map<string, string>();
   private pendingAsks = 0;
+  /** Gets the messages of an old conversation while that is read. */
+  private replay: ((update: Record<string, unknown>) => void) | null = null;
   private modeChange: Promise<void> = Promise.resolve();
   private lastKnownConfigOptions: AcpConfigOption[] | undefined;
   private readonly onDispose?: () => void;
@@ -201,6 +206,10 @@ export class AcpClient {
     if (this.closed || this.isClaimed) return false;
     this.isClaimed = true;
     return true;
+  }
+
+  get isBusy(): boolean {
+    return this.isClaimed;
   }
 
   get isAlive(): boolean {
@@ -299,6 +308,10 @@ export class AcpClient {
         const update = parsed.params.update;
         if (!update || typeof update !== "object") return;
         const updObj = update as Record<string, unknown>;
+        if (this.replay) {
+          this.replay(updObj);
+          return;
+        }
         if (updObj.sessionUpdate === "current_mode_update" && typeof updObj.currentModeId === "string") {
           this.sessionModes.set(sid, updObj.currentModeId);
         }
@@ -462,6 +475,31 @@ export class AcpClient {
     return this.initPromise;
   }
 
+  private get canLoad(): boolean {
+    return Boolean(this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.load);
+  }
+
+  /** The conversations the program has had, newest first; null when it cannot list them or open them again. */
+  async listSessions(): Promise<AcpSessionInfo[] | null> {
+    await this.initialize();
+    if (!this.capabilities?.sessionCapabilities?.list || !this.canLoad) return null;
+    const { sessions } = await this.request<{ sessions?: unknown }>("session/list", {});
+    return (Array.isArray(sessions) ? sessions : []).filter(
+      (s): s is AcpSessionInfo => typeof s?.sessionId === "string" && typeof s?.cwd === "string",
+    );
+  }
+
+  /** Reads an old conversation, message by message. The client can do nothing else meanwhile. */
+  async replaySession(sessionId: string, cwd: string, onUpdate: (update: Record<string, unknown>) => void): Promise<void> {
+    await this.initialize();
+    this.replay = onUpdate;
+    try {
+      await this.request("session/load", { sessionId, cwd, mcpServers: [] }, REPLAY_TIMEOUT_MS);
+    } finally {
+      this.replay = null;
+    }
+  }
+
   /** Opens the session of a turn that is likely to come, so that the turn does not wait for it. */
   async prepareSession(cwd: string, resumeSessionId = ""): Promise<void> {
     await this.initialize();
@@ -508,10 +546,7 @@ export class AcpClient {
     if (resumeSessionId && this.knownSessions.has(resumeSessionId)) {
       return { session: this.knownSessions.get(resumeSessionId)!, resumed: true };
     }
-    const canLoad = Boolean(
-      this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.load,
-    );
-    if (resumeSessionId && canLoad) {
+    if (resumeSessionId && this.canLoad) {
       try {
         const res = (await this.request("session/load", {
           sessionId: resumeSessionId,
@@ -911,6 +946,23 @@ export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec, n = 1): Pr
   return createPromise;
 }
 
+/** Closes the clients that know a conversation, which went on elsewhere: what they know of it is old. */
+export function forgetAcpSession(sessionId: string): void {
+  for (const client of [...activeClients.values()]) {
+    if (client.knownSessions.has(sessionId) && !client.isBusy) client.close();
+  }
+}
+
+/** Runs a client of its own for one task. */
+export async function withAcpClient<T>(spec: AcpServerLaunchSpec, use: (client: AcpClient) => Promise<T>): Promise<T> {
+  const client = new AcpClient(spec, await userProgramEnv());
+  try {
+    return await use(client);
+  } finally {
+    client.close();
+  }
+}
+
 export function shutdownAllAcpClients(): void {
   for (const client of Array.from(activeClients.values())) {
     client.close();
@@ -949,8 +1001,7 @@ export async function probeAcpServer(
   models: AcpModelInfo[];
   capabilities?: AcpAgentCapabilities;
 }> {
-  const programEnv = await userProgramEnv();
-  const client = new AcpClient(spec, programEnv);
+  const client = new AcpClient(spec, await userProgramEnv());
   try {
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(

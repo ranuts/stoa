@@ -66,6 +66,15 @@ export function reviewLines(file: ChangedFile): ReviewLine[] {
   });
 }
 
+/** The same for a diff that a computer sent as text; where the lines are in the file is not known then. */
+export function sentReviewLines(messageId: string, path: string, diff: string): ReviewLine[] {
+  return diff.split("\n").map((text, i) => ({
+    text,
+    key: text.startsWith("  … (") ? null : `${messageId}:${path}:${i}`,
+    number: null,
+  }));
+}
+
 /** What the files' diffs depend on, cheap enough to look at on every streamed word. */
 export function writesKey(session: Session | null): string {
   return (session?.messages ?? [])

@@ -108,6 +108,8 @@ export interface ComposerProps {
   canSend: () => boolean;
   popoverPlacement?: "up" | "down";
   focusNonce?: () => number;
+  /** Something lies over it, so a phone's keyboard has to go. */
+  isCovered?: () => boolean;
   contextPercent?: () => number;
   onCompactContext?: () => void;
   promptHistory?: () => string[];
@@ -242,6 +244,10 @@ export function Composer(props: ComposerProps) {
       }, 30);
       cleanup(() => clearTimeout(t));
     }
+  });
+
+  effect(() => {
+    if (props.isCovered?.()) inputRef?.blur();
   });
 
   // Esc cancels and Enter finishes while immersive Recording Bar is active

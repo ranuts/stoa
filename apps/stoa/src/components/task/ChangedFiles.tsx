@@ -1,4 +1,6 @@
-import { computed, signal, Text, View } from "nsh";
+import type { WorkActions } from "@stoa/core/protocol";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { suggestedMessage, type CommitRequest } from "../../commit-request";
 import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, isWriteUndone, undoFileWrite } from "../../harness/hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, fileEdits, type ChangedFile } from "../../task-state";
@@ -6,6 +8,7 @@ import type { ChatMessage, ToolCallRecord } from "../../types";
 import { Icon } from "../Icon";
 import { Enter } from "../ui/Enter";
 import { pathInWorkspace } from "../workspace/path";
+import { CommitPanel } from "./CommitPanel";
 import { DiffLines } from "./DiffLines";
 import { ResultHeader } from "./ResultHeader";
 
@@ -65,6 +68,11 @@ export function ChangedFiles(props: {
   isNew?: boolean;
   onOpenFile: (path: string) => void;
   onNotice: (msg: string) => void;
+  /** What the user asked for, from which the commit message is made. */
+  request?: () => string | undefined;
+  onLook?: () => void;
+  workActions?: () => WorkActions | null;
+  onCommit?: (wanted: CommitRequest) => Promise<void>;
 }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const files = computed(() => changedFiles(props.reply()));
@@ -78,6 +86,18 @@ export function ChangedFiles(props: {
   const isTooLarge = (f: ChangedFile) => f.writes.some((w) => isTooLargeToUndo(w.id));
   const undoable = () => files().filter(canUndo);
   const shownPath = (path: string) => (props.folder?.() ? pathInWorkspace(path, props.folder?.() ?? "") : path);
+  // An old reply is only looked at when it is opened: the answer takes a few calls of git
+  effect(() => {
+    if (!props.isNew && !showsFiles()) return;
+    props.folder?.();
+    undoneCount();
+    untracked(() => props.onLook?.());
+  });
+  const isCommitting = signal(false);
+  const commit = (wanted: CommitRequest) => {
+    isCommitting.set(true);
+    void props.onCommit?.(wanted).finally(() => isCommitting.set(false));
+  };
   const isOpen = (path: string) => openPath() === path || (openPath() === null && files()[0]?.path === path);
 
   const undo = async (targets: ChangedFile[]) => {
@@ -111,6 +131,15 @@ export function ChangedFiles(props: {
           isNew={props.isNew}
           onPress={() => showsFiles.update((v) => !v)}
         />
+        <If when={props.isNew || showsFiles()}>
+          <CommitPanel
+            locale={props.locale}
+            actions={() => props.workActions?.() ?? null}
+            suggested={() => suggestedMessage(props.request?.())}
+            busy={isCommitting}
+            onCommit={commit}
+          />
+        </If>
         <If when={showsFiles()}>
         <If when={undoable().length > 0}>
           <View class="px-3 pb-2.5 flex-row items-center justify-end gap-1">

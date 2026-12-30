@@ -54,6 +54,9 @@ export interface TaskWorkbenchProps {
   /** It is still being checked which subscriptions this computer is signed in to. */
   lookingForModel?: () => boolean;
   onFocusComposer?: () => void;
+  /** Whether there may be conversations held in the terminal to go on with. */
+  hasTerminal?: () => boolean;
+  onOpenTerminal?: () => void;
   onOpenSettings: () => void;
   /** What a conversation changed in its own copy of the folder. */
   onMergeCopy: (id: string) => void;
@@ -453,6 +456,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                   <View class="px-8 pb-5 pt-2">
                     <WorkCopyBar
                       locale={store.locale}
+                      sessionId={() => session().id}
                       copy={() => session().workCopy ?? null}
                       busy={() => state() !== "done"}
                       onMerge={() => props.onMergeCopy(session().id)}
@@ -525,6 +529,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                       titleOf={titleOf}
                       project={() => lastPart(store.workspaceDir())}
                       starters={() => store.t().starterChips}
+                      hasTerminal={props.hasTerminal}
+                      onOpenTerminal={props.onOpenTerminal}
                       onSelect={props.onSelect}
                       onSuggest={(prompt) => {
                         store.draft.set(prompt);

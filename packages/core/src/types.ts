@@ -226,6 +226,16 @@ export interface ChatMessage {
   errorFix?: "settings";
   /** Why the files this reply changed are not in the conversation's folder. */
   filesElsewhere?: "discarded" | "original";
+  /** What this reply changed was committed from its result. */
+  commit?: CommitDone;
+}
+
+export interface CommitDone {
+  hash: string;
+  branch: string;
+  prUrl?: string;
+  /** Why there is no pull request although one was asked for. */
+  prError?: string;
 }
 
 export interface PresetProfile {

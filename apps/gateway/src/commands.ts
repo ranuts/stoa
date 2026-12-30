@@ -9,6 +9,7 @@ const clippedId = (v: unknown, max: number) => (typeof v === "string" ? v.slice(
 
 const MAX_PROMPT_CHARS = 32_000;
 const MAX_ANSWER_CHARS = 8000;
+const MAX_COMMIT_CHARS = 4000;
 const MAX_REMOTE_IMAGES = 4;
 const MAX_SINGLE_IMAGE_CHARS = 2 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_CHARS = 6 * 1024 * 1024;
@@ -20,9 +21,14 @@ const REFUSAL_ERRORS: Partial<Record<CommandRefusal, string>> = {
   images_too_large: "The images are too large.",
   image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
   model_gone: "This model is no longer on the desktop.",
+  not_offered: "This folder is no longer offered by the desktop.",
   unsupported: "This version of Stoa on the computer cannot do that. Update it there.",
   permission_locked: "This was set at the computer and can only be changed there.",
 };
+
+/** Only a folder the desktop named: a phone does not get to point it anywhere else. */
+const readFolder = (raw: unknown): string | null =>
+  typeof raw === "string" && latestState()?.folders?.includes(raw) ? raw : null;
 
 /** All images or none: a prompt about a picture that is missing makes no sense. */
 function readImages(raw: unknown): ImageAttachment[] | CommandRefusal | null {
@@ -64,11 +70,14 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
     const images = readImages(cmd.images);
     if (images === null || typeof images === "string") return images;
     if (!text && images.length === 0) return null;
+    const folder = readFolder(cmd.folder);
+    if (cmd.folder !== undefined && !folder) return "not_offered";
     return {
       __stoa_remote: type,
       sessionId,
       text,
       ...(images.length > 0 ? { images } : {}),
+      ...(folder ? { folder } : {}),
     };
   }
   if (type === "answer") {
@@ -95,6 +104,26 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
     if (!approvalId) return null;
     const feedback = typeof cmd.feedback === "string" ? cmd.feedback.slice(0, 2000) : undefined;
     return { __stoa_remote: type, approvalId, decision, feedback };
+  }
+  if (type === "list_terminal_sessions") return { __stoa_remote: type };
+  if (type === "open_terminal_session") return sessionId ? { __stoa_remote: type, sessionId } : null;
+  if (type === "undo_work" || type === "commit_work" || type === "merge_copy" || type === "discard_copy") {
+    if (!sessionId) return null;
+    // Whoever only lets the computer look does not want its files changed from a phone either
+    if (latestState()?.permissionLocked) return "permission_locked";
+    if (type === "merge_copy" || type === "discard_copy") return { __stoa_remote: type, sessionId };
+    const messageId = clippedId(cmd.messageId, 128);
+    if (!messageId) return null;
+    if (type === "undo_work") {
+      if (cmd.path !== undefined && (typeof cmd.path !== "string" || !cmd.path)) return null;
+      return { __stoa_remote: type, sessionId, messageId, ...(cmd.path ? { path: cmd.path } : {}) };
+    }
+    const text = String(cmd.message || "").trim();
+    const branch = clippedText(cmd.branch, 250);
+    if (text.length > MAX_COMMIT_CHARS) return "too_long";
+    return text && branch
+      ? { __stoa_remote: type, sessionId, messageId, text, branch, opensPr: cmd.opensPr === true }
+      : null;
   }
   if (type === "select_model") {
     const modelId = clippedText(cmd.modelId, 160);

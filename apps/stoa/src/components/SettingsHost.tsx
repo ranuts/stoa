@@ -1,3 +1,4 @@
+import { pushAddress } from "../push";
 import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
@@ -449,6 +450,7 @@ export function SettingsHost(props: SettingsHostProps) {
           batch(() => {
             store.cloudProviderKeys.set({});
             store.searchApiKey.set("");
+            pushAddress.set("");
             store.cloudConfig.set({ ...store.cloudConfig(), apiKey: "" });
             store.customRelayUrl.set("");
             store.gmailSession.set(null);

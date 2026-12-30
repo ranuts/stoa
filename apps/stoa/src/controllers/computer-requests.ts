@@ -1,0 +1,88 @@
+import { cleanup, effect, signal, untracked } from "nsh";
+import { tr } from "../i18n";
+import type { askComputer } from "../remote-client";
+import type { AppStore } from "../store/useAppStore";
+
+/** Hooks of a project may run its tests before a commit. */
+const REPORT_TIMEOUT_MS = 10 * 60_000;
+const OPEN_TIMEOUT_MS = 60_000;
+/** The computer answers through its next state, so silence is the only sign of a lost request. */
+const LIST_TIMEOUT_MS = 20_000;
+
+type Command = Parameters<typeof askComputer>[1];
+
+/** What a paired phone has the computer do to its own threads and files. */
+export function createComputerRequests(opts: {
+  store: AppStore;
+  showNotice: (msg: string) => void;
+  /** A conversation of the terminal is a thread now. */
+  onOpened: (id: string) => void;
+  send: typeof askComputer;
+}) {
+  const { store } = opts;
+  const openingId = signal<string | null>(null);
+
+  const forget = (about: string) => store.awaitedReports.update((all) => all.filter((a) => a !== about));
+
+  /** `about` is the thread or reply, to which the computer's report belongs. */
+  function ask(about: string, command: Command): void {
+    const cfg = store.remoteDesktop();
+    if (!cfg) return;
+    store.awaitedReports.update((all) => [...all.filter((a) => a !== about), about]);
+    void opts.send(cfg, command).catch((err) => {
+      forget(about);
+      opts.showNotice(err instanceof Error ? err.message : String(err));
+    });
+  }
+
+  effect(() => {
+    if (store.awaitedReports().length === 0) return;
+    const timer = setTimeout(() => store.awaitedReports.set([]), REPORT_TIMEOUT_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+  effect(() => {
+    const id = openingId();
+    if (id === null) return;
+    const isThere = store.sessions().some((s) => s.id === id);
+    // Told why not, it is no longer awaited
+    if (!isThere && store.awaitedReports().includes(id)) return;
+    untracked(() => {
+      openingId.set(null);
+      if (isThere) opts.onOpened(id);
+    });
+  });
+  effect(() => {
+    const id = openingId();
+    if (id === null) return;
+    const timer = setTimeout(() => {
+      forget(id);
+      opts.showNotice(tr(store.locale(), "terminal.listFailed"));
+    }, OPEN_TIMEOUT_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+  effect(() => {
+    if (store.remoteDesktop() === null || store.terminalSessions().state !== "loading") return;
+    const timer = setTimeout(
+      () => store.terminalSessions.update((now) => ({ ...now, state: "failed" })),
+      LIST_TIMEOUT_MS,
+    );
+    cleanup(() => clearTimeout(timer));
+  });
+
+  return {
+    ask,
+    openingId,
+    listTerminal: (): void => {
+      const cfg = store.remoteDesktop();
+      if (!cfg) return;
+      store.terminalSessions.update((now) => ({ ...now, state: "loading" }));
+      void opts.send(cfg, { type: "list_terminal_sessions" }).catch(() =>
+        store.terminalSessions.update((now) => ({ ...now, state: "failed" })),
+      );
+    },
+    openTerminal: (id: string): void => {
+      ask(id, { type: "open_terminal_session", sessionId: id });
+      openingId.set(id);
+    },
+  };
+}
