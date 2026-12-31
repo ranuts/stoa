@@ -65,8 +65,8 @@ const MAX_CHECKED_COMMAND_CHARS = 4000;
 
 function isHighRiskCommand(cmd: string): boolean {
   if (cmd.length > MAX_CHECKED_COMMAND_CHARS || HIGH_RISK_SHELL_RE.test(cmd)) return true;
-  // The shell runs `'rm'` and `\rm` like `rm`
-  const unquoted = cmd.replace(/(["'])([\w./-]+)\1/g, "$2").replace(/\\(?=[a-z])/gi, "");
+  // The shell runs `'rm'`, `r''m`, and `\rm` like `rm`
+  const unquoted = cmd.replace(/(["'])([\w./-]*)\1/g, "$2").replace(/\\(?=[a-z])/gi, "");
   return unquoted !== cmd && HIGH_RISK_SHELL_RE.test(unquoted);
 }
 
@@ -151,13 +151,101 @@ const INTERPRETER = `(?:${SHELL}|python[\\d.]*|node|bun|deno|ruby|perl|php)`;
 const SHELL_CODE_ARG_RE = new RegExp(`\\b${SHELL}\\b[^;&|\\n]*\\s-\\w*c\\s*\\$?$|\\benv\\b[^;&|\\n]*\\s(?:-\\w*S|--split-string)[\\s=]*$`);
 const INTERPRETER_RE = new RegExp(`\\b${INTERPRETER}\\b`);
 // `… | sh`, `… | python3 -` and `sh <<< …`: the text is run, not shown
+// Uses `[ \t]` (never `\s` across newlines) and is gated by a quick syntax pre-check so hostile inputs never backtrack.
+const RUNS_ITS_INPUT_HINT_RE = /\||<<<|[<>]\(/;
 const RUNS_ITS_INPUT_RE = new RegExp(
-  `\\|&?\\s*(?:[({]\\s*)?(?:[\\w./=-]+\\s+){0,4}?(?:[\\w./-]*/)?${INTERPRETER}(?:\\s+-(?!\\w*[cepr]\\b)\\S*)*(?:\\s+/dev/stdin)?\\s*(?=$|[;&|)<>\\n])|\\b${INTERPRETER}\\b[^;&|\\n]*<<<|(?:\\b(?:${SHELL}|source)|(?:^|[;&|\\n])\\s*\\.)(?:\\s+-\\S+)*\\s+<\\(|\\|&?\\s*[({][^)}\\n]*[\\s;&]${SHELL}\\s*[;)}]|>\\(\\s*${SHELL}\\b`,
+  `\\|&?[ \\t]*(?:[({][ \\t]*)?(?:[\\w./=-]+[ \\t]+){0,4}?(?:[\\w./-]*/)?${INTERPRETER}(?:[ \\t]+-(?!\\w*[cepr]\\b)\\S*)*(?:[ \\t]+/dev/stdin)?[ \\t]*(?=$|[;&|)<>\\n])|\\b${INTERPRETER}\\b[^;&|\\n]*<<<|(?:\\b(?:${SHELL}|source)|(?:^|[;&|\\n])[ \\t]*\\.)(?:[ \\t]+-\\S+)*[ \\t]+<\\(|\\|&?[ \\t]*[({][^)}\\n]*[ \\t;&]${SHELL}[ \\t]*[;)}]|>\\([ \\t]*${SHELL}\\b`,
 );
 const SCRIPT_CODE_ARG_RE = /\b(?:python[\d.]*|node|bun|deno|ruby|perl|php)\b[^;&|\n]*\s-\w*[cepr]\s*$/;
 const HEREDOC_RE = /^([^\n]*?)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*$/gm;
 
-const SUBSTITUTION_RE = /\$\(([^()]*)\)|`([^`]*)`/g;
+const MAX_SUBSTITUTION_DEPTH = 8;
+
+/**
+ * Extracts arbitrarily nested `$(...)` and `` `...` `` command substitutions with balanced-paren
+ * lexing (handling quotes and backslash escapes). Marks `unbalanced = true` on unclosed or deeply
+ * nested substitutions so callers fail closed.
+ */
+function extractCommandSubstitutions(
+  input: string,
+  depth = 0,
+): { text: string; substitutions: string[]; unbalanced: boolean } {
+  if (!input.includes("$(") && !input.includes("`")) {
+    return { text: input, substitutions: [], unbalanced: false };
+  }
+  if (depth > MAX_SUBSTITUTION_DEPTH) {
+    return { text: "", substitutions: [], unbalanced: true };
+  }
+  const substitutions: string[] = [];
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (ch === "\\" && i + 1 < input.length) {
+      out += input.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && input[i + 1] === "(") {
+      let j = i + 2;
+      let parens = 1;
+      let inSingle = false;
+      let inDouble = false;
+      while (j < input.length && parens > 0) {
+        const c = input[j];
+        if (!inSingle && c === "\\" && j + 1 < input.length) {
+          j += 2;
+          continue;
+        }
+        if (!inDouble && c === "'") {
+          inSingle = !inSingle;
+          j++;
+          continue;
+        }
+        if (!inSingle && c === '"') {
+          inDouble = !inDouble;
+          j++;
+          continue;
+        }
+        if (!inSingle && !inDouble) {
+          if (c === "(") parens++;
+          else if (c === ")") parens--;
+        }
+        j++;
+      }
+      if (parens !== 0) return { text: out, substitutions, unbalanced: true };
+      const inner = input.slice(i + 2, j - 1);
+      substitutions.push(inner);
+      out += "$";
+      i = j;
+      continue;
+    }
+    if (ch === "`") {
+      let j = i + 1;
+      let closed = false;
+      while (j < input.length) {
+        if (input[j] === "\\" && j + 1 < input.length) {
+          j += 2;
+          continue;
+        }
+        if (input[j] === "`") {
+          closed = true;
+          j++;
+          break;
+        }
+        j++;
+      }
+      if (!closed) return { text: out, substitutions, unbalanced: true };
+      substitutions.push(input.slice(i + 1, j - 1));
+      out += "$";
+      i = j;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return { text: out, substitutions, unbalanced: false };
+}
 
 const STARTS_PROGRAMS_RE = /system|popen|exec|spawn|subprocess|\brun\b|\bcall\b|\$`|%x/i;
 
@@ -192,12 +280,16 @@ const isSpacedFileName = (text: string) =>
  * The command without the text it merely carries: quoted sentences and here-documents go,
  * quoted paths and code handed to another shell stay.
  */
-function withoutQuotedText(cmd: string): string {
-  const isRun = RUNS_ITS_INPUT_RE.test(cmd);
+function withoutQuotedText(cmd: string, depth = 0): string {
+  if (depth > MAX_SUBSTITUTION_DEPTH) throw new Error("nested substitutions too deep");
+  const isRun = RUNS_ITS_INPUT_HINT_RE.test(cmd) && RUNS_ITS_INPUT_RE.test(cmd);
   const noDocs = cmd.replace(HEREDOC_RE, (all, before: string, quote: string, _tag, after: string) => {
     if (isRun || INTERPRETER_RE.test(before)) return all;
-    // Without quotes around the tag the shell still runs what is in `$( )`
-    const run = quote ? [] : [...all.slice(before.length).matchAll(SUBSTITUTION_RE)].map((m) => m[1] ?? m[2]);
+    if (quote) return `${before}${after}`;
+    // Without quotes around the tag the shell still runs what is in `$( )` and backticks
+    const extracted = extractCommandSubstitutions(all.slice(before.length), depth);
+    if (extracted.unbalanced) throw new Error("unbalanced heredoc substitution");
+    const run = extracted.substitutions.map((code) => withoutQuotedText(code, depth + 1));
     return `${before}${after}${run.map((code) => `;${code};`).join("")}`;
   });
   return noDocs.replace(
@@ -223,17 +315,21 @@ function withoutQuotedText(cmd: string): string {
       if (!inner && /[^\s;&|<>()]/.test(around)) return "";
       const code = double === undefined ? inner : inner.replace(/\\(["\\$`])/g, "$1");
       const before = noDocs.slice(Math.max(0, at - 200), at);
-      if (isRun) return `;${withoutQuotedText(code)};`;
-      if (SHELL_CODE_ARG_RE.test(before)) return `;${withoutQuotedText(code)};`;
+      if (isRun) return `;${withoutQuotedText(code, depth + 1)};`;
+      if (SHELL_CODE_ARG_RE.test(before)) return `;${withoutQuotedText(code, depth + 1)};`;
       if (SCRIPT_CODE_ARG_RE.test(before)) return scriptWords(code);
       const substituted: string[] = [];
-      const text =
-        double === undefined
-          ? inner
-          : inner.replace(SUBSTITUTION_RE, (_m, a?: string, b?: string) => {
-              substituted.push(withoutQuotedText(a ?? b ?? ""));
-              return "$";
-            });
+      let text = inner;
+      if (double !== undefined) {
+        const extracted = extractCommandSubstitutions(inner, depth);
+        if (extracted.unbalanced) throw new Error("unbalanced quoted substitution");
+        text = extracted.text;
+        for (const sub of extracted.substitutions) {
+          substituted.push(withoutQuotedText(sub, depth + 1));
+        }
+        // Fail closed if any unescaped substitution marker still remains
+        if (/(?:^|[^\\])(?:\$\(|`)/.test(text)) throw new Error("residual command substitution");
+      }
       const isPath =
         !/[\s;&|()<>`]/.test(text) || /^[~$]|\//.test(text) || around.includes("/") || isSpacedFileName(text);
       const word = isPath ? text.replace(/[\s;&|()<>`]/g, KEPT_SPACE).replace(/(?<!\$)\{/g, KEPT_BRACE) : "";
@@ -285,6 +381,7 @@ function expandWord(word: string, budget: { left: number }): string[] {
  * when the braces make too many words to look at.
  */
 function asShellReads(cmd: string): string | null {
+  if (cmd.length > MAX_CHECKED_COMMAND_CHARS) return null;
   const budget = { left: MAX_BRACE_WORK };
   try {
     const read = withoutQuotedText(cmd)

@@ -11,7 +11,7 @@ import { taskHeading, taskStateOf, type TaskActivity } from "../../task-state";
 import { friendlyModelName } from "../../inference/model-names";
 import type { Session } from "../../types";
 import { Icon } from "../Icon";
-import { openActionMenu } from "../ui/ActionMenu";
+import { isActionMenuOpen, openActionMenu } from "../ui/ActionMenu";
 import { Enter, LiveDot } from "../ui/Enter";
 import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
@@ -19,7 +19,7 @@ import { TaskPage } from "./TaskPage";
 import { TaskSidebar } from "./TaskSidebar";
 import { TaskTitle } from "./TaskTitle";
 import { WorkCopyBar } from "./WorkCopyBar";
-import type { TurnActions } from "./TurnView";
+import { isInlineEditing, type TurnActions } from "./TurnView";
 
 /** Below this width the list and the files panel leave too little room for the conversation together. */
 const BOTH_SIDES_MIN_WIDTH = 1080;
@@ -37,6 +37,7 @@ export interface TaskWorkbenchProps {
   turnActions: TurnActions;
   speakingMsgId: () => string | null;
   notificationsOpen: () => boolean;
+  terminalListOpen?: () => boolean;
   unreadNotifications: () => number;
   onToggleNotifications: () => void;
   renderComposer: (placement: "up" | "down", task: TaskComposerOptions) => JSX.Element;
@@ -114,7 +115,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     store.shortcutsOpen() ||
     store.quickAskOpen() ||
     store.compareModalPrompt() !== null ||
-    props.notificationsOpen();
+    props.notificationsOpen() ||
+    (props.terminalListOpen?.() ?? false) ||
+    isActionMenuOpen() ||
+    store.pendingWebSetup() !== null ||
+    store.activePopover() !== null ||
+    isInlineEditing();
   const waitingElsewhere = () => {
     const id = activity().needsUserIds.find((other) => other !== session().id || isScheduledPage());
     return store.sessions().find((s) => s.id === id) ?? null;

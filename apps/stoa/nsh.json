@@ -44,6 +44,8 @@
     "homeDir": true,
     "clipboard": true,
     "picker": true,
+    "share": true,
+    "speech": true,
     "notifications": true,
     "windows": true,
     "webview": {
@@ -200,13 +202,13 @@
         "secondary-foreground": "#0f1115",
         "muted": "#edf0f4",
         "muted-foreground": "#61666b",
-        "accent": "#2b5cc8",
+        "accent": "#2554bc",
         "accent-foreground": "#ffffff",
         "destructive": "#c20f0f",
         "destructive-foreground": "#ffffff",
         "border": "#e5e9f0",
         "input": "#d9dfe8",
-        "ring": "#2b5cc8",
+        "ring": "#2554bc",
         "sidebar": "#f9fafb",
         "sidebar-foreground": "#0f1115",
         "sidebar-accent": "#ebeef2",
@@ -226,19 +228,31 @@
         "secondary-foreground": "#f5f6f7",
         "muted": "#2c2c2e",
         "muted-foreground": "#979da6",
-        "accent": "#5686fe",
+        "accent": "#6592ff",
         "accent-foreground": "#151517",
-        "destructive": "#f25a5a",
+        "destructive": "#f56868",
         "destructive-foreground": "#151517",
         "border": "#2c2c2e",
         "input": "#353638",
-        "ring": "#5686fe",
+        "ring": "#6592ff",
         "sidebar": "#1b1b1c",
         "sidebar-foreground": "#f5f6f7",
         "sidebar-accent": "#2c2c2e",
         "sidebar-accent-foreground": "#f5f6f7",
         "sidebar-border": "#262628"
       }
+    }
+  },
+  "dependencies": {
+    "nsh-extra": {
+      "version": "^0.11.1",
+      "features": [
+        "camera",
+        "photos",
+        "share",
+        "speech",
+        "push"
+      ]
     }
   }
 }

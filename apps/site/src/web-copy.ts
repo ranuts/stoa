@@ -96,6 +96,8 @@ export const WEB_COPY = {
     cmdPaletteLabel: "命令面板",
     filesSkipped: "没有添加 {names}。每次最多 6 个文件：PNG、JPEG、WebP、GIF 图片（4 MB 以内）或文本（300 KB 以内）",
     filesCut: "{names} 太长，只添加了前 40,000 个字符",
+    sysPromptPlaceholder: "你是一个简洁、准确的助手…",
+    streamingWait: "当前回答还在生成中，请等待完成或先点击停止",
   },
   en: {
     newChat: "New chat",
@@ -193,6 +195,8 @@ export const WEB_COPY = {
     cmdPaletteLabel: "Command Palette",
     filesSkipped: "Not added: {names}. Up to 6 files at once: PNG, JPEG, WebP or GIF images under 4 MB, or text under 300 KB",
     filesCut: "{names}: too long, only the first 40,000 characters were added",
+    sysPromptPlaceholder: "You are a concise, precise assistant...",
+    streamingWait: "Wait for this reply to finish or stop it first",
   },
 } as const;
 

@@ -11,6 +11,10 @@ export interface RfbFrame {
   width: number;
   height: number;
   bgra: Buffer;
+  /** Monotonic framebuffer revision; increments only when pixels or dimensions actually change. */
+  rev: number;
+  /** False when an incremental update timed out with zero dirty rects. */
+  changed: boolean;
 }
 
 export class RfbError extends Error {
@@ -182,11 +186,11 @@ export function encryptVncChallenge(password: string, challenge: Buffer): Buffer
   return Buffer.concat([encBlock(challenge.subarray(0, 8)), encBlock(challenge.subarray(8, 16))]);
 }
 
-/** Wraps a top-down 32-bit BGRA buffer in a 54-byte BMP header so macOS `sips` converts it directly to JPEG. */
-export function bgraToBmp(width: number, height: number, bgra: Buffer): Buffer {
+/** Builds the 54-byte top-down 32-bit BI_RGB BMP header for a BGRA framebuffer. */
+export function buildBmpHeader(width: number, height: number, bgraBytes: number): Buffer {
   const header = Buffer.alloc(54, 0);
   header.write("BM", 0, 2, "ascii");
-  header.writeUInt32LE(54 + bgra.length, 2);
+  header.writeUInt32LE(54 + bgraBytes, 2);
   header.writeUInt32LE(54, 10);
   header.writeUInt32LE(40, 14);
   header.writeInt32LE(width, 18);
@@ -195,8 +199,13 @@ export function bgraToBmp(width: number, height: number, bgra: Buffer): Buffer {
   header.writeUInt16LE(1, 26);
   header.writeUInt16LE(32, 28);
   header.writeUInt32LE(0, 30);
-  header.writeUInt32LE(bgra.length, 34);
-  return Buffer.concat([header, bgra]);
+  header.writeUInt32LE(bgraBytes, 34);
+  return header;
+}
+
+/** Wraps a top-down 32-bit BGRA buffer in a 54-byte BMP header so macOS `sips` converts it directly to JPEG. */
+export function bgraToBmp(width: number, height: number, bgra: Buffer): Buffer {
+  return Buffer.concat([buildBmpHeader(width, height, bgra.length), bgra]);
 }
 
 const RFB_SPECIAL_KEYSYMS: Record<string, number> = {
@@ -327,6 +336,7 @@ export class LocalRfbClient {
   private height = 0;
   private bgra: Buffer = Buffer.alloc(0);
   private hasFullFrame = false;
+  private frameRev = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private opQueue: Promise<void> = Promise.resolve();
   private readonly host = "127.0.0.1";
@@ -368,6 +378,7 @@ export class LocalRfbClient {
     this.socket = null;
     this.reader = null;
     this.hasFullFrame = false;
+    this.frameRev = 0;
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -463,13 +474,24 @@ export class LocalRfbClient {
         const primeBuf = await reader.readExact(keyLen, 3000);
         const peerPubBuf = await reader.readExact(keyLen, 3000);
         const prime = bytesToBigIntBE(primeBuf);
-        if (prime <= 2n) {
+        // Apple DH uses >=128-bit odd primes; reject trivial/degenerate moduli or peers.
+        if (prime < (1n << 120n) || (prime & 1n) === 0n) {
           throw new RfbError("protocol", "Invalid Apple DH prime");
         }
+        if (gen < 2n || gen >= prime - 1n) {
+          throw new RfbError("protocol", "Invalid Apple DH generator");
+        }
         const peerPub = bytesToBigIntBE(peerPubBuf);
+        if (peerPub <= 1n || peerPub >= prime - 1n) {
+          throw new RfbError("protocol", "Invalid Apple DH peer public key");
+        }
         const priv = bytesToBigIntBE(crypto.randomBytes(keyLen)) % (prime - 2n) + 1n;
+        const sharedNum = modPow(peerPub, priv, prime);
+        if (sharedNum <= 1n) {
+          throw new RfbError("protocol", "Degenerate Apple DH shared secret");
+        }
         const clientPub = bigIntToBytesBE(modPow(gen, priv, prime), keyLen);
-        const shared = bigIntToBytesBE(modPow(peerPub, priv, prime), keyLen);
+        const shared = bigIntToBytesBE(sharedNum, keyLen);
         const encCreds = encryptAppleDhCredentials(creds.username, creds.password, shared);
         sock.write(Buffer.concat([encCreds, clientPub]));
       } else if (chosen === SEC_VNC_AUTH) {
@@ -617,13 +639,15 @@ export class LocalRfbClient {
             throw err;
           });
           if (!typeBuf) {
-            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+            this.touchIdle();
+            return { width: this.width, height: this.height, bgra: this.bgra, rev: this.frameRev, changed: false };
           }
           const msgType = typeBuf[0];
           if (msgType === 0) {
             const hdr = await reader.readExact(3, 4000);
             const numRects = hdr.readUInt16BE(1);
             let resized = false;
+            let pixelDirty = false;
             for (let i = 0; i < numRects; i++) {
               const r = await reader.readExact(12, 4000);
               const rx = r.readUInt16BE(0);
@@ -638,6 +662,7 @@ export class LocalRfbClient {
                   this.bgra = Buffer.alloc(rw * rh * 4, 0);
                   this.hasFullFrame = false;
                   resized = true;
+                  pixelDirty = true;
                 }
               } else if (enc === ENCODING_RAW) {
                 const byteLen = rw * rh * 4;
@@ -646,6 +671,7 @@ export class LocalRfbClient {
                 }
                 const pixels = await reader.readExact(byteLen, 5000);
                 this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+                pixelDirty = true;
               } else if (enc === ENCODING_ZLIB) {
                 const byteLen = rw * rh * 4;
                 if (byteLen > 128 * 1024 * 1024) {
@@ -659,6 +685,7 @@ export class LocalRfbClient {
                 const compressed = await reader.readExact(compLen, 5000);
                 const pixels = await this.inflateZlib(compressed, byteLen);
                 this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+                pixelDirty = true;
               } else {
                 throw new RfbError("protocol", `Unsupported RFB encoding: ${enc}`);
               }
@@ -673,9 +700,18 @@ export class LocalRfbClient {
               sock.write(fullReq);
               continue;
             }
+            const changed = !this.hasFullFrame || pixelDirty;
+            if (changed) this.frameRev++;
             this.hasFullFrame = true;
             this.touchIdle();
-            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+            // Always return the internal buffer view (zero-copy); caller skips re-encoding when !changed and cache matches.
+            return {
+              width: this.width,
+              height: this.height,
+              bgra: this.bgra,
+              rev: this.frameRev,
+              changed,
+            };
           } else if (msgType === 1) {
             // SetColourMapEntries
             const hdr = await reader.readExact(5, 3000);
@@ -692,7 +728,7 @@ export class LocalRfbClient {
             throw new RfbError("protocol", `Unknown RFB server message type: ${msgType}`);
           }
         }
-        return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+        return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
       } catch (err) {
         this.disconnect();
         throw err;

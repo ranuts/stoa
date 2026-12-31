@@ -1,4 +1,4 @@
-import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { explainError } from "./harness/error-help";
@@ -72,10 +72,13 @@ export function QuickAskPanel(props: QuickAskProps) {
   async function handlePasteImage() {
     const img = await pasteClipboardImage();
     if (img) {
+      error.set("");
       attachments.update((list) => [...list, img]);
       if (!prompt().trim()) {
         prompt.set(L("quickAsk.screenshotPrompt"));
       }
+    } else {
+      error.set(L("notices.noClipboardImage"));
     }
   }
 
@@ -116,7 +119,7 @@ export function QuickAskPanel(props: QuickAskProps) {
         {
           id: "qa-user",
           role: "user",
-          content: text || "Describe this image concisely.",
+          content: text || L("quickAsk.screenshotPrompt"),
           images: imgs.length > 0 ? imgs : undefined,
         },
       ];
@@ -194,12 +197,14 @@ export function QuickAskPanel(props: QuickAskProps) {
       }}
     >
       <View class="flex-1 bg-background/85 pt-9 px-4 pb-4 gap-3">
-        <View class="flex-row items-center justify-between">
-          <View class="flex-row items-center gap-2">
-            <Text class="text-sm font-semibold text-foreground">{props.t().quickAskTitle}</Text>
-            <Text class="text-xs text-muted-foreground">{props.modelName()}</Text>
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Text class="text-sm font-semibold text-foreground shrink-0">{props.t().quickAskTitle}</Text>
+            <Text class="text-xs text-muted-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
+              {props.modelName()}
+            </Text>
           </View>
-          <View class="flex-row items-center gap-2">
+          <View class="shrink-0 flex-row items-center gap-2">
             <View
               role="button"
               onPress={() => void handlePasteImage()}
@@ -242,11 +247,12 @@ export function QuickAskPanel(props: QuickAskProps) {
         <View class="flex-row items-center gap-2">
           <Input
             value={prompt()}
+            accessibilityLabel={L("quickAsk.placeholder")}
             onChange={(e) => prompt.set(e.value)}
             onSubmit={() => void runQuickAsk()}
             autoFocus
             placeholder={L("quickAsk.placeholder")}
-            class="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+            class="flex-1 min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
           />
           <If
             when={running()}
@@ -281,7 +287,7 @@ export function QuickAskPanel(props: QuickAskProps) {
           <View selectable class="p-3 gap-2">
             <If when={Boolean(answer())}>
               <MarkdownBlocks
-                blocks={() => parseStreamingBlocksCached(answer())}
+                blocks={computed(() => parseStreamingBlocksCached(answer(), "quick-ask"))}
                 locale={() => props.locale?.() ?? "en"}
                 t={props.t}
                 isStreaming={running}
@@ -309,15 +315,15 @@ export function QuickAskPanel(props: QuickAskProps) {
           </View>
         </Scroll>
 
-        <View class="flex-row items-center justify-between">
-          <Text class="text-xs text-muted-foreground">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-xs text-muted-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
             {metrics()
               ? `${L("metrics.tokPerSec", { rate: (metrics()!.predTps ?? 0).toFixed(1) })} · ${L("metrics.wall", { sec: (metrics()!.wallMs / 1000).toFixed(2) })}`
               : props.route() === "cloud"
                 ? L("quickAsk.footerCloud", { model: props.modelName() })
                 : L("quickAsk.footerLocal")}
           </Text>
-          <View class="flex-row items-center gap-3">
+          <View class="shrink-0 flex-row items-center gap-3">
             <If when={Boolean(answer())}>
               <View role="button" accessibilityLabel={L("a11y.copyAnswer")} onPress={() => void copyAnswer()}>
                 <Text class="text-xs font-medium text-accent">

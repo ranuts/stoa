@@ -351,6 +351,7 @@ export function Composer(props: ComposerProps) {
       }}
       autoFocus={props.desktop}
       multiline
+      accessibilityLabel={props.placeholder?.() ?? L("composer.placeholderMobile")}
       submitBehavior={phone ? "newline" : "submit"}
       class={
         phone

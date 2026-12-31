@@ -195,7 +195,11 @@ function getCachedDocChunks(doc: AttachedDocument): TextChunk[] {
   const mid = Math.floor(doc.text.length / 2);
   const sig = `${doc.chars}:${doc.text.slice(0, 40)}:${doc.text.slice(mid, mid + 32)}:${doc.text.slice(-40)}`;
   const hit = docChunkCache.get(doc.id);
-  if (hit && hit.sig === sig) return hit.chunks;
+  if (hit && hit.sig === sig) {
+    docChunkCache.delete(doc.id);
+    docChunkCache.set(doc.id, hit);
+    return hit.chunks;
+  }
   const chunks = chunkDocument(doc.text, 520, 80, doc.name);
   if (docChunkCache.size > 64) {
     const firstKey = docChunkCache.keys().next().value;

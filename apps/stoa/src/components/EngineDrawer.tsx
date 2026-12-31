@@ -23,6 +23,7 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
+import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { GeneralTab } from "./settings/GeneralTab";
@@ -287,7 +288,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     /* Full-window settings */
     <View
       class="absolute inset-0 bg-background flex-col"
-      style={{ zIndex: 60 }}
+      style={{ zIndex: Z_LAYER.SETTINGS }}
     >
       <If
         when={props.desktop}
@@ -332,10 +333,10 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-6 items-center">
+                              <View class="w-6 items-center shrink-0">
                                 <Icon name={item().icon} size={18} tone="foreground" />
                               </View>
-                              <Text class="text-base text-foreground">
+                              <Text class="text-base text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
                                 {L(item().labelKey)}
                               </Text>
                             </View>
@@ -370,10 +371,10 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-6 items-center">
+                              <View class="w-6 items-center shrink-0">
                                 <Icon name={item().icon} size={18} tone="foreground" />
                               </View>
-                              <Text class="text-base text-foreground">
+                              <Text class="text-base text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
                                 {L(item().labelKey)}
                               </Text>
                             </View>

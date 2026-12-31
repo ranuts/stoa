@@ -11,7 +11,7 @@ export const WRITE_LIMIT = 8 * 1024 * 1024;
 /** A picture is ASCII, so a character of it is a byte. */
 const PART_CHARS = WRITE_LIMIT;
 /** Even text of only three-byte characters fits. */
-const SAFE_CHARS = Math.floor(WRITE_LIMIT / 3);
+export const SAFE_CHARS = Math.floor(WRITE_LIMIT / 3);
 
 let tmpWriteSeq = 0;
 
@@ -137,14 +137,34 @@ export async function externalizeImages(
   return out;
 }
 
+const externalizedMessageCache = new WeakMap<ChatMessage, { dataDir: string; sig: string; result: ChatMessage }>();
+
 export async function externalizeMessageImages(
   messages: ChatMessage[],
   dataDir = process.dataDir,
 ): Promise<ChatMessage[]> {
+  const dirKey = dataDir ?? "";
   const out: ChatMessage[] = [];
   for (const m of messages) {
-    const images = m.images ? await externalizeImages(m.images, dataDir) : m.images;
-    out.push(images === m.images ? m : { ...m, images });
+    if (!m.images || m.images.length === 0) {
+      out.push(m);
+      continue;
+    }
+    const images = await externalizeImages(m.images, dataDir);
+    if (images === m.images) {
+      out.push(m);
+      continue;
+    }
+    // Preserve stable ChatMessage identity across saves so storage.ts `savedLines` WeakMap hits cleanly.
+    const sig = images.map((img) => `${img.id}:${img.dataUrl}`).join("|");
+    const cached = externalizedMessageCache.get(m);
+    if (cached && cached.dataDir === dirKey && cached.sig === sig) {
+      out.push(cached.result);
+      continue;
+    }
+    const result = { ...m, images };
+    externalizedMessageCache.set(m, { dataDir: dirKey, sig, result });
+    out.push(result);
   }
   return out;
 }

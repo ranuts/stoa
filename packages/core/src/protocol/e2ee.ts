@@ -27,7 +27,16 @@ function envelopeAad(kind: E2eeKind, delta: boolean): Uint8Array<ArrayBuffer> {
 type SubtleCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 const keyCache = new Map<string, SubtleCryptoKey>();
 
+interface NativeBase64Bytes {
+  toBase64?: () => string;
+}
+interface NativeBase64Ctor {
+  fromBase64?: (b64: string) => Uint8Array;
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
+  const native = bytes as unknown as NativeBase64Bytes;
+  if (typeof native.toBase64 === "function") return native.toBase64();
   const CHUNK = 0x2000;
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -39,7 +48,10 @@ export function bytesToBase64(bytes: Uint8Array): string {
 export function base64ToBytes(b64: string): Uint8Array {
   const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
   const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4));
-  const binary = atob(norm + pad);
+  const padded = norm + pad;
+  const ctor = Uint8Array as unknown as NativeBase64Ctor;
+  if (typeof ctor.fromBase64 === "function") return ctor.fromBase64(padded);
+  const binary = atob(padded);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i);

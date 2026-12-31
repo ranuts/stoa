@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-31 | [holistic-audit-security-perf-ux-ui-and-nsh-extra](2026-12-31-holistic-audit-security-perf-ux-ui-and-nsh-extra.md) | Resolve holistic audit findings across Security/Privacy (nested `$(...)`/ReDoS, RFB owner & DH checks, APFS/bwrap sandbox, OAuth SSRF, compound MCP verbs, `reasoning_details` masking), Performance (RFB static-frame skip, `.live.json` sidecar, keyed stream cache, `computed()`/LRU/concurrent walk), UX/UI/A11y/Web, and pre-bundle OTA-ready `nsh-extra` features (`camera`, `photos`, `share`, `speech`, `push`) |
 | 2026-12-31 | [reachable-and-readable](2026-12-31-reachable-and-readable.md) | Keep a waiting request from closing off the rest of the phone app, offer a model that fits a computer with 8 GB, and let screen readers reach what is inside sheets and dialogs |
 | 2026-12-30 | [safer-and-clearer](2026-12-30-safer-and-clearer.md) | Undo clearing and bulk deletion, never repeat an action that may have run, keep a damaged service list, make every local model downloadable and able to see, and ease search, contrast and large text |
 | 2026-12-30 | [honest-states](2026-12-30-honest-states.md) | Answer a question from the message field, tell connecting from unreachable with a way to try again, name the state of conversations in words, and let the phone's search page act on the computer |

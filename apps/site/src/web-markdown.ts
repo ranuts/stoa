@@ -98,71 +98,75 @@ function renderRuns(runs: InlineRun[]): string {
   return out;
 }
 
-export function renderMarkdown(md: string, copyLabel: string): string {
-  const ast = parseContentBlocks(md.replace(/\r\n/g, "\n"));
-  const blocks: string[] = [];
+const MAX_DEPTH = 5;
 
-  for (const node of ast) {
-    switch (node.type) {
-      case "code": {
-        const lang = node.lang.trim().split(/\s+/)[0]?.replace(/[^\w.+#-]/g, "") || "text";
-        const highlighted = highlightCode(node.content, lang);
-        blocks.push(
-          `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
-            lang,
-          )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
-            copyLabel,
-          )}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
-        );
-        break;
-      }
-      case "math":
-        blocks.push(`<div class="md-math-block">${escapeHtml(node.content)}</div>`);
-        break;
-      case "hr":
-        blocks.push(`<hr class="md-hr" />`);
-        break;
-      case "table": {
-        const thead = `<thead><tr>${node.headers
-          .map((h) => `<th>${renderRuns(parseInlineRuns(h))}</th>`)
-          .join("")}</tr></thead>`;
-        const tbody = `<tbody>${node.rows
-          .map(
-            (r) =>
-              `<tr>${r.map((c) => `<td>${renderRuns(parseInlineRuns(c))}</td>`).join("")}</tr>`,
-          )
-          .join("")}</tbody>`;
-        blocks.push(
-          `<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`,
-        );
-        break;
-      }
-      case "heading": {
-        const tagLevel = Math.min(6, node.level + 1);
-        blocks.push(
-          `<h${tagLevel} class="md-h md-h${Math.min(4, node.level)}">${renderRuns(
-            node.runs,
-          )}</h${tagLevel}>`,
-        );
-        break;
-      }
-      case "quote":
-        blocks.push(`<blockquote class="md-quote">${renderRuns(node.runs)}</blockquote>`);
-        break;
-      case "list": {
-        const tag = node.ordered ? "ol" : "ul";
-        const cls = node.ordered ? "md-ol" : "md-ul";
-        const items = node.items.map((runs) => `<li>${renderRuns(runs)}</li>`).join("");
-        blocks.push(`<${tag} class="${cls}">${items}</${tag}>`);
-        break;
-      }
-      case "text":
-        blocks.push(
-          `<p class="md-p">${renderRuns(node.runs ?? parseInlineRuns(node.content))}</p>`,
-        );
-        break;
+function depthClass(depth?: number): string {
+  if (!depth || depth <= 0) return "";
+  return ` md-depth-${Math.min(MAX_DEPTH, depth)}`;
+}
+
+export function renderMarkdownNode(node: ReturnType<typeof parseContentBlocks>[number], copyLabel: string): string {
+  const dc = depthClass(node.depth);
+  switch (node.type) {
+    case "code": {
+      const lang = node.lang.trim().split(/\s+/)[0]?.replace(/[^\w.+#-]/g, "") || "text";
+      const highlighted = highlightCode(node.content, lang);
+      return `<div class="md-code-wrap${dc}"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
+        lang,
+      )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
+        copyLabel,
+      )}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`;
     }
+    case "math":
+      return `<div class="md-math-block${dc}">${escapeHtml(node.content)}</div>`;
+    case "hr":
+      return `<hr class="md-hr${dc}" />`;
+    case "table": {
+      const thead = `<thead><tr>${node.headers
+        .map((h) => `<th>${renderRuns(parseInlineRuns(h))}</th>`)
+        .join("")}</tr></thead>`;
+      const tbody = `<tbody>${node.rows
+        .map(
+          (r) =>
+            `<tr>${r.map((c) => `<td>${renderRuns(parseInlineRuns(c))}</td>`).join("")}</tr>`,
+        )
+        .join("")}</tbody>`;
+      return `<div class="md-table-wrap${dc}"><table class="md-table">${thead}${tbody}</table></div>`;
+    }
+    case "heading": {
+      const tagLevel = Math.min(6, node.level + 1);
+      return `<h${tagLevel} class="md-h md-h${Math.min(4, node.level)}${dc}">${renderRuns(
+        node.runs,
+      )}</h${tagLevel}>`;
+    }
+    case "quote":
+      return `<blockquote class="md-quote${dc}">${renderRuns(node.runs)}</blockquote>`;
+    case "list": {
+      const tag = node.ordered ? "ol" : "ul";
+      const isTask = Array.isArray(node.checks) && node.checks.some((c) => typeof c === "boolean");
+      const cls = `${node.ordered ? "md-ol" : "md-ul"}${isTask ? " md-task-list" : ""}${dc}`;
+      const startAttr = node.ordered && node.start && node.start !== 1 ? ` start="${node.start}"` : "";
+      const items = node.items
+        .map((runs, idx) => {
+          const check = node.checks?.[idx];
+          if (typeof check === "boolean") {
+            return `<li class="md-task-item"><input type="checkbox" class="md-task-check" disabled${check ? " checked" : ""} aria-hidden="true" /><span>${renderRuns(runs)}</span></li>`;
+          }
+          return `<li>${renderRuns(runs)}</li>`;
+        })
+        .join("");
+      return `<${tag} class="${cls}"${startAttr}>${items}</${tag}>`;
+    }
+    case "text":
+      return `<p class="md-p${dc}">${renderRuns(node.runs ?? parseInlineRuns(node.content))}</p>`;
   }
+}
 
-  return blocks.join("\n");
+export function renderMarkdownBlocks(md: string, copyLabel: string): string[] {
+  const ast = parseContentBlocks(md.replace(/\r\n/g, "\n"));
+  return ast.map((node) => renderMarkdownNode(node, copyLabel));
+}
+
+export function renderMarkdown(md: string, copyLabel: string): string {
+  return renderMarkdownBlocks(md, copyLabel).join("\n");
 }

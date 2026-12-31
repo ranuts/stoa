@@ -305,9 +305,12 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   }
   // Never leak a prior recorder process if called concurrently
   stopVoiceRecording();
-  const dir = process.dataDir ? `${process.dataDir}/voice` : "/tmp/stoa-voice";
-  await fs.mkdir(dir, { recursive: true });
-  const wavPath = `${dir}/input-${Date.now().toString(36)}.wav`;
+  const rand = new Uint8Array(8);
+  crypto.getRandomValues(rand);
+  const randHex = Array.from(rand, (b) => b.toString(16).padStart(2, "0")).join("");
+  const dir = process.dataDir ? `${process.dataDir}/voice` : `/tmp/stoa-voice-${randHex}`;
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const wavPath = `${dir}/input-${randHex}.wav`;
   const baseName = (rec.split(/[/\\]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
   const isFfmpeg = baseName === "ffmpeg";
   const winAudio =

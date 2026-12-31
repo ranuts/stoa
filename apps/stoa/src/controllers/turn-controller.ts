@@ -97,7 +97,7 @@ const remoteQueuedImageCache = new Map<
 >();
 
 function remoteQueuedKey(sessionId: string, text: string): string {
-  return `${sessionId}::${text}`;
+  return `${sessionId}::${text.slice(0, 4000)}`;
 }
 
 export function cacheRemoteQueuedImages(
@@ -549,7 +549,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     // While something runs the desktop queues the request, and the queue is shown instead
     const showsNow = !store.runningIds().includes(target.id) || target.messages.length === 0;
     const label = requestLabel(text, images);
-    const queuedText = label.slice(0, 200);
+    const queuedText = label.slice(0, 4000);
     const place = store.remotePlaces()[target.id];
     const shown = place?.folder || store.remoteWorkspaceDir();
     // The computer says so when one that was picked is gone
@@ -593,7 +593,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
             (q) =>
               !q.id.startsWith("opt-q-") &&
               q.sessionId === target.id &&
-              q.text === queuedText,
+              (q.text === queuedText ||
+                (Math.min(q.text.length, queuedText.length) >= 200 &&
+                  (q.text.startsWith(queuedText) || queuedText.startsWith(q.text)))),
           );
       if (optQueueId) {
         store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
@@ -862,7 +864,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
     queuedEntries.splice(0, queuedEntries.length, ...kept);
     syncQueued();
-    for (const id of store.ownWork().runningIds) if (gone.has(id)) runs.get(id)?.abort.abort();
+    for (const [id, run] of runs) if (gone.has(id)) run.abort.abort();
     return () => {
       if (dropped.length === 0) return;
       queuedEntries.push(...dropped);

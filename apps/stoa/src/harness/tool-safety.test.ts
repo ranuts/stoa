@@ -244,7 +244,7 @@ describe("Tool execution safety", () => {
     const at = (rule: string) => profile.lastIndexOf(rule);
     expect(at('(allow file-read* (subpath "/Users/u/.ssh/config"))')).toBeGreaterThan(at('(deny file-read* (subpath "/Users/u/.ssh"))'));
     expect(at('(deny file-read* (subpath "/Users/u/data"))')).toBeGreaterThan(at('(allow file-read* (subpath "/Users/u/data"))'));
-    for (const rule of ['(deny file-write* (subpath "/Users/u/.ssh"))', "com.apple.SecurityServer", "remote unix-socket", "commondir$"]) {
+    for (const rule of ['(deny file-write* (subpath "/Users/u/.ssh"))', "com.apple.SecurityServer", "remote unix-socket", "[cC][oO][mM][mM][oO][nN][dD][iI][rR]$"]) {
       expect(profile).toContain(rule);
     }
     expect(buildBwrapArgs("ls", "readonly", "/w", [{ path: "/h/.ssh", isDirectory: true }], ["/h/.ssh/config"]).join(" ")).toContain(
@@ -410,11 +410,14 @@ describe("Tool execution safety", () => {
     const guarded = [
       "(deny user-preference-write)",
       "(deny signal)",
+      "(deny network-bind)",
+      "(deny network-inbound)",
       "(deny network-outbound (remote unix-socket))",
       'com.apple.SecurityServer',
       '(deny file-write* (subpath "/Users/u/Library/LaunchAgents"))',
-      "(hooks(/|$)|config",
-      "commondir$",
+      "([hH][oO][oO][kK][sS](/|$)|[cC][oO][nN][fF][iI][gG]",
+      "[cC][oO][mM][mM][oO][nN][dD][iI][rR]$",
+      "\\.[vV][sS][cC][oO][dD][eE]",
     ];
     const plain = buildSeatbeltProfile("workspace-write", "/w", [], paths);
     for (const rule of guarded) expect(plain).toContain(rule);

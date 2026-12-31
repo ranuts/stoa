@@ -159,7 +159,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
             : msg.includes("ggml-")
               ? tr(store.locale(), "voice.needModel")
               : tr(store.locale(), "voice.failed", { error: msg });
-      showNotice(`${problem}\n${kept}`);
+      showNotice(`${problem}\n${kept}`, true);
       return;
     }
     void io.remove(wav);

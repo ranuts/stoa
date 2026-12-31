@@ -113,8 +113,12 @@ export function setFileOpen(sessionId: string, path: string, isOpen: boolean) {
   update(sessionId, (r) => ({ open: { ...r.open, [path]: isOpen } }));
 }
 
-export function clearComments(sessionId: string) {
-  update(sessionId, () => ({ comments: [] }));
+export function clearComments(sessionId: string, predicate?: (c: FileComment) => boolean) {
+  if (!predicate) {
+    update(sessionId, () => ({ comments: [] }));
+    return;
+  }
+  update(sessionId, (r) => ({ comments: r.comments.filter((c) => !predicate(c)) }));
 }
 
 const isSame = (a: FileComment, b: FileComment) => a.path === b.path && a.key === b.key;

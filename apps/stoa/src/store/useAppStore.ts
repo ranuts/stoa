@@ -671,12 +671,26 @@ export interface RemoteCut {
   isPartial: boolean;
 }
 
+function messageChars(messages: readonly ChatMessage[]): number {
+  let total = 0;
+  for (const m of messages) {
+    total += m.content.length + (m.reasoning?.length ?? 0) + (m.error?.length ?? 0);
+    if (m.images) {
+      for (const img of m.images) total += img.dataUrl.length;
+    }
+    if (m.toolCalls) {
+      for (const tc of m.toolCalls) total += (tc.args?.length ?? 0) + (tc.result?.length ?? 0);
+    }
+  }
+  return total;
+}
+
 /** Whether a phone's copy of an unchanged thread holds more than what the computer sent now. */
 function holdsMore(before: Session, sent: Session, cut: RemoteCut | undefined): boolean {
   if (sent.messagesLoaded === false) return true;
   if (!cut?.isPartial) return false;
   const more = before.messages.length - sent.messages.length;
-  return more > 0 || (more === 0 && JSON.stringify(before.messages).length > JSON.stringify(sent.messages).length);
+  return more > 0 || (more === 0 && messageChars(before.messages) > messageChars(sent.messages));
 }
 
 /** The phone's own copy, with the work it asked for. */
@@ -923,8 +937,9 @@ export function threadsForDisk(
     let updatedAt = s.updatedAt;
     const last = messages.at(-1);
     if (running.runningIds.includes(s.id) && last?.role === "assistant") {
-      // After a crash a phone must read this again, not keep the half it saw
-      updatedAt = Date.now();
+      // Bump updatedAt deterministically once per turn so phones re-read after a crash
+      // without rewriting index.json on every 3s streaming checkpoint tick.
+      updatedAt = (s.updatedAt ?? 0) + 1;
       const overlay = running.overlays[s.id];
       const live = overlay?.msgId === last.id ? overlay : null;
       messages = [
@@ -1086,6 +1101,7 @@ export function snapshotAppStore(
   return {
     ...own,
     composer: composerInputs(store, own.sessions),
+    streamingSessionIds: running.runningIds,
     settings: {
       locale: store.locale(),
       themePref: store.themePref(),

@@ -21,6 +21,7 @@ function changed<T extends { id: string }, P>(now: T[], before: T[], partOf: (it
   return now.map((item) => {
     const old = known.get(item.id);
     if (!old) return item;
+    if (old === item) return item.id;
     return JSON.stringify(old) === JSON.stringify(item) ? item.id : partOf(item, old);
   });
 }

@@ -220,6 +220,8 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                   <View class="px-2 py-1 rounded-md hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors">
                     <View
                       role="button"
+                      accessibilityLabel={`${desc().verb}${desc().summary ? ` ${desc().summary}` : ""} (${statusTone()})`}
+                      accessibilityState={{ expanded: Boolean(expandedTools()[tc().id]) }}
                       class="flex-row items-center gap-2 flex-1 min-w-0"
                       onPress={() =>
                         expandedTools.update((prev) => ({
@@ -229,7 +231,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       }
                     >
                       <View
-                        class={`w-1.5 h-1.5 rounded-full ${
+                        class={`shrink-0 w-1.5 h-1.5 rounded-full ${
                           statusTone() === "error"
                             ? "bg-destructive"
                             : statusTone() === "running"
@@ -246,14 +248,14 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </Text>
                       <If when={Boolean(desc().summary)}>
                         <Text
-                          class="text-xs text-muted-foreground flex-1"
+                          class="text-xs text-muted-foreground flex-1 min-w-0"
                           style={{ numberOfLines: 1 }}
                         >
                           {desc().summary}
                         </Text>
                       </If>
                     </View>
-                    <View class="flex-row items-center gap-1.5">
+                    <View class="shrink-0 flex-row items-center gap-1.5">
                       <If when={isTooLargeToUndo(tc().id)}>
                         <Text class="text-xs text-muted-foreground">
                           {tr(props.locale(), "tools.tooLargeToUndo")}
@@ -269,7 +271,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                         <View
                           role="button"
                           accessibilityLabel={tr(props.locale(), "a11y.undoFileWrite")}
-                          class="px-2 py-0.5 rounded-md bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                          class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                           onPress={() => {
                             void undoFileWrite(tc().id).then((res) => {
                               if (res.ok) {

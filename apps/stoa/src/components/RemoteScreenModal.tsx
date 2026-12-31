@@ -2,6 +2,7 @@ import type { ShowNotice } from "../notice-duration";
 import {
   batch,
   cleanup,
+  computed,
   effect,
   Image,
   keyboardFrame,
@@ -443,7 +444,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     return `${L("remote.onDemandMode")} · ${ageSec}s`;
   };
 
-  const fitBoxStyle = () => {
+  const fitBoxStyle = computed(() => {
     const f = frame();
     const ratio = f?.width && f?.height ? f.width / f.height : 16 / 10;
     const vp = viewportSize();
@@ -455,18 +456,18 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       return { width: Math.round(boxW), height: Math.round(boxH) };
     }
     return { aspectRatio: ratio };
-  };
+  });
 
-  const zoomedBoxStyle = () => {
+  const zoomedBoxStyle = computed(() => {
     const f = frame();
     const ratio = f?.width && f?.height ? f.width / f.height : 16 / 10;
     const fit = fitBoxStyle();
     const baseW = "width" in fit && typeof fit.width === "number" ? fit.width : 480;
     const width = Math.max(640, Math.min(1440, Math.round(baseW * 2)));
     return { width, height: Math.round(width / ratio) };
-  };
+  });
 
-  const quickKeys = () => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd");
+  const quickKeys = computed(() => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd"));
 
   return (
     <If when={props.open()}>

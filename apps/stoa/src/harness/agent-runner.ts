@@ -1252,7 +1252,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     if (!ctx.disableTrace) void appendTurnTrace(failTrace);
   } finally {
     pacer.flushAll();
-    clearStreamingBlockCache();
+    clearStreamingBlockCache(assistantMsg.id);
     if (!finalized) {
       const safeStreamed = stripLeakedToolCalls(streamedContent);
       finalizedContent = safeStreamed;

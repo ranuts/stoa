@@ -78,8 +78,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         { ...art, content: activeArtifactContent() },
         colorScheme() === "dark",
       );
-      const tmpBase = detectPlatform() === "windows" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp";
-      const tmpPath = `${tmpBase}/stoa-artifact-${Date.now().toString(36)}.html`;
+      const sep = detectPlatform() === "windows" ? "\\" : "/";
+      const baseDir = process.dataDir
+        ? `${process.dataDir}${sep}artifacts-preview`
+        : `${detectPlatform() === "windows" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp"}${sep}stoa-artifacts-${Date.now().toString(36)}`;
+      await fs.mkdir(baseDir, { recursive: true, mode: 0o700 });
+      const randBytes = new Uint8Array(8);
+      crypto.getRandomValues(randBytes);
+      const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const tmpPath = `${baseDir}${sep}artifact-${randHex}.html`;
       await fs.writeFile(tmpPath, html);
       openInSystemApp("browser", tmpPath);
     } catch {
@@ -348,11 +355,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }
           >
             <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-1">
-              <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+              <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
                 {currentDir().split(/[/\\]/).pop()}
               </Text>
               <If when={isDesktopPlatform()}>
-                <View class="flex-row items-center gap-1">
+                <View class="flex-row items-center gap-1 shrink-0">
                   <View
                     role="button"
                     class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
@@ -413,7 +420,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                         tone={item().isDir ? "foreground" : "muted"}
                       />
                       <Text
-                        class={`text-sm flex-1 ${
+                        class={`text-sm flex-1 min-w-0 ${
                           item().isDir ? "font-medium text-foreground" : "text-foreground"
                         }`}
                         style={{ numberOfLines: 1 }}
@@ -425,7 +432,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       <View
                         role="button"
                         accessibilityLabel={L("a11y.mentionFile")}
-                        class="px-1.5 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+                        class="shrink-0 px-1.5 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                         onPress={() => props.onInsertMention(item().name, item().fullPath)}
                       >
                         <Text class="text-xs font-medium text-foreground">@</Text>
@@ -443,14 +450,14 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
             <If when={Boolean(previewName())}>
               <View class="h-48 border-t border-border bg-background flex-col">
-                <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between">
-                  <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
                     {previewName()}
                   </Text>
                   <View
                     role="button"
                     accessibilityLabel={L("a11y.closePreview")}
-                    class="px-1.5"
+                    class="shrink-0 px-1.5"
                     onPress={() => {
                       previewName.set("");
                       previewText.set("");
@@ -465,14 +472,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   </Text>
                 </If>
                 <Scroll class="flex-1" contentClass="p-2.5">
-                  <View selectable>
-                    <Text
-                      class="text-xs leading-4 text-muted-foreground"
-                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                    >
-                      {previewText()}
-                    </Text>
-                  </View>
+                  <Scroll horizontal>
+                    <View selectable>
+                      <Text
+                        class="text-xs leading-4 text-muted-foreground"
+                        style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                      >
+                        {previewText()}
+                      </Text>
+                    </View>
+                  </Scroll>
                 </Scroll>
               </View>
             </If>
@@ -496,11 +505,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           >
             <View class="px-3 py-2 border-b border-border flex-col gap-1.5 bg-secondary/50">
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
                   {props.artifact()?.title ?? ""}
                 </Text>
                 <If when={(props.artifact()?.versions?.length ?? 0) > 1}>
-                  <View class="flex-row items-center gap-0.5 px-1 py-0.5 rounded-md bg-muted">
+                  <View class="shrink-0 flex-row items-center gap-0.5 px-1 py-0.5 rounded-md bg-muted">
                     <View
                       role="button"
                       accessibilityLabel={L("a11y.previousArtifactVersion")}
@@ -516,7 +525,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     >
                       <Icon name="chevron-left" size={11} tone="muted" />
                     </View>
-                    <Text class="text-xs font-medium text-accent px-0.5">
+                    <Text class="text-xs font-medium text-accent dark:text-foreground px-0.5">
                       v{selectedArtifactVer() ?? props.artifact()?.version ?? 1}/
                       {props.artifact()?.versions?.length ?? 1}
                     </Text>

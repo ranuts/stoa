@@ -111,7 +111,13 @@ export function registerPhoneSync(
           .filter(
             (q) =>
               q.id.startsWith("opt-q-") &&
-              !incomingQueued.some((dq) => dq.sessionId === q.sessionId && dq.text === q.text),
+              !incomingQueued.some(
+                (dq) =>
+                  dq.sessionId === q.sessionId &&
+                  (dq.text === q.text ||
+                    (Math.min(dq.text.length, q.text.length) >= 200 &&
+                      (dq.text.startsWith(q.text) || q.text.startsWith(dq.text)))),
+              ),
           );
         store.queued.set([...incomingQueued, ...pendingLocalQueued]);
         // Of the other replies the text stays as it was last seen

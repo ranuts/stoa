@@ -63,27 +63,11 @@ export async function tryReadLocalGhToken(): Promise<string | null> {
   return null;
 }
 
+import { isBlockedSsrfHost } from "./web";
+
 function isLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   return h === "127.0.0.1" || h === "localhost" || h === "::1" || h.startsWith("127.");
-}
-
-function isPrivateOrBlockedHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (!h) return true;
-  if (h === "0.0.0.0" || h === "::" || h === "localhost" || h.endsWith(".localhost")) return true;
-  if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("169.254.")) {
-    return true;
-  }
-  const m172 = /^172\.(\d+)\./.exec(h);
-  if (m172) {
-    const second = Number(m172[1]);
-    if (second >= 16 && second <= 31) return true;
-  }
-  if (h.includes(":") && (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:") || h.startsWith("::ffff:"))) {
-    return true;
-  }
-  return false;
 }
 
 export function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {
@@ -91,7 +75,7 @@ export function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): bool
     const u = new URL(rawUrl);
     if (u.protocol === "https:") {
       if (allowLoopback && isLoopbackHost(u.hostname)) return true;
-      if (isPrivateOrBlockedHost(u.hostname)) return false;
+      if (isBlockedSsrfHost(u.hostname)) return false;
       return true;
     }
     if (allowLoopback && u.protocol === "http:" && isLoopbackHost(u.hostname)) {

@@ -56,10 +56,42 @@ const DESTRUCTIVE_VERBS = new Set(
   ).split(" "),
 );
 
+/** Imperative destructive verbs that are never benign read-only trailing nouns (unlike `release`, `post`, `archive`, `deleted`). */
+const UNAMBIGUOUS_DESTRUCTIVE_VERBS = new Set(
+  (
+    "delete remove destroy drop purge erase wipe truncate uninstall revoke cancel terminate " +
+    "kill send publish broadcast deploy pay buy withdraw overwrite reset unsubscribe"
+  ).split(" "),
+);
+
+function splitToolWords(name: string): string[] {
+  return externalToolName(name)
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/(?!^)[_-]?merge[_-]requests?/, "")
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+}
+
+/** Whether a read-prefixed tool embeds a second action verb before its object (e.g. `query_delete_records`, `fetch_send_email`). */
+function hasEmbeddedActionVerb(name: string, verbs: ReadonlySet<string>): boolean {
+  const words = splitToolWords(name);
+  // Words between the leading read verb (index 0) and the trailing object (last index) act as verbs
+  // (`query_delete_records`, `get_revoke_token`), whereas a trailing noun/adjective (`get_release`, `list_deleted`) does not.
+  return words.length >= 3 && words.slice(1, -1).some((w) => verbs.has(w));
+}
+
+/** Whether any segment after a read prefix is an unambiguous imperative destructive verb (e.g. `get_delete`, `get_user_delete`, `read_purge`). */
+function hasUnambiguousDestructiveSegment(name: string): boolean {
+  const words = splitToolWords(name);
+  return words.length >= 2 && words.slice(1).some((w) => UNAMBIGUOUS_DESTRUCTIVE_VERBS.has(w));
+}
+
 /** Whether a tool's annotations or name say that it deletes, sends, publishes or pays. */
 export function hasDestructiveName(name: string): boolean {
   const ann = getMcpToolAnnotations(name);
   if (ann?.destructiveHint === true) return true;
+  if (hasEmbeddedActionVerb(name, DESTRUCTIVE_VERBS) || hasUnambiguousDestructiveSegment(name)) return true;
   // The server says so itself, which must not hide what the name admits
   if (ann?.readOnlyHint === true && startsReadOnly(name)) return false;
   return hasDestructiveVerb(name);
@@ -90,13 +122,27 @@ function hasDestructiveVerb(name: string): boolean {
     .some((word) => DESTRUCTIVE_VERBS.has(word) || /^(?:delete|destroy|purge|uninstall)/.test(word));
 }
 
+const CHANGING_VERBS = new Set(
+  "add append apply assign click create edit execute fill insert modify move patch press put rename save set submit type update upload upsert write".split(
+    " ",
+  ),
+);
+
+function hasCompoundMutatingVerb(name: string): boolean {
+  return (
+    hasEmbeddedActionVerb(name, CHANGING_VERBS) ||
+    hasEmbeddedActionVerb(name, DESTRUCTIVE_VERBS) ||
+    hasUnambiguousDestructiveSegment(name)
+  );
+}
+
 export function isMutatingTool(name: string): boolean {
   const builtin = getToolDescriptor(name);
   if (builtin) return builtin.mutating;
   const ann = getMcpToolAnnotations(name);
   if (ann) {
     if (ann.destructiveHint === true) return true;
-    if (ann.readOnlyHint === true) return hasDestructiveName(name) || startsWithChange(name);
+    if (ann.readOnlyHint === true) return hasDestructiveName(name) || startsWithChange(name) || hasCompoundMutatingVerb(name);
     if (ann.readOnlyHint === false) return true;
   }
   if (name.startsWith("chrome__")) {
@@ -107,6 +153,7 @@ export function isMutatingTool(name: string): boolean {
   }
   if (isExternalTool(name)) {
     const ext = externalToolName(name);
+    if (hasCompoundMutatingVerb(name)) return true;
     if (ext.includes("__") && hasDestructiveName(name)) return true;
     // Registry tools use `mcp_<server>__<tool>` (tool starts after the first `__`).
     // Bare `mcp__` tools may carry a single namespace segment (`mcp__<server>__<tool>`).

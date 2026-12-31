@@ -57,6 +57,39 @@ const CONFINED_TMP = "stoa-sh";
 const regexOf = (path: string) =>
   path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll('"', ".");
 
+/**
+ * Converts a POSIX ERE snippet to case-insensitive form (`a` -> `[aA]`) while preserving backslash
+ * escapes and bracket expressions, so macOS case-insensitive APFS cannot bypass Seatbelt deny rules.
+ */
+function caseInsensitiveEre(pattern: string): string {
+  let out = "";
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\" && i + 1 < pattern.length) {
+      out += ch + pattern[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === "[" && !inClass) {
+      inClass = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "]" && inClass) {
+      inClass = false;
+      out += ch;
+      continue;
+    }
+    if (!inClass && /[a-zA-Z]/.test(ch)) {
+      out += `[${ch.toLowerCase()}${ch.toUpperCase()}]`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 /** The folders from `root` down to, but without, each of `paths` that lies in it. */
 function parentsInside(root: string, paths: string[]): string[] {
   if (!root) return [];
@@ -95,8 +128,11 @@ export function buildSeatbeltProfile(
     "(allow signal (target same-sandbox))",
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
   ];
-  // An app opened by a script runs outside this profile, with all of the user's rights
-  if (!allowAppLaunch) lines.push("(deny lsopen)", "(deny appleevent-send)");
+  // An app opened by a script runs outside this profile, with all of the user's rights.
+  // Also deny binding/accepting network listeners so a confined command cannot squat localhost ports (e.g. RFB 5900).
+  if (!allowAppLaunch) {
+    lines.push("(deny lsopen)", "(deny appleevent-send)", "(deny network-bind)", "(deny network-inbound)");
+  }
 
   // Behind a local socket is a program outside this profile: Docker, ssh-agent, tmux
   if (!allowAppLaunch && !allowCredentials) {
@@ -146,14 +182,19 @@ export function buildSeatbeltProfile(
       lines.push(`(allow file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
     }
     if (!allowCredentials) {
-      // What is planted there runs at the next `git` command, in a terminal or after an approved push
+      // What is planted there runs at the next `git` command, in a terminal or after an approved push.
+      // Case-insensitive EREs protect case-insensitive APFS (`.MCP.json`, `.git/HOOKS`, `.Claude/...`).
+      const ciGitPath = caseInsensitiveEre("\\.git/(modules/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)");
+      const ciGitDir = caseInsensitiveEre("\\.git$");
+      const ciStartupFiles = caseInsensitiveEre(AI_STARTUP_FILES);
+      const ciStartupDirs = AI_STARTUP_DIRS.map((d) => caseInsensitiveEre(regexOf(d))).join("|");
       for (const dir of allowedSubpaths) {
         lines.push(
-          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?\\.git/(modules/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)"))`,
+          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${ciGitPath}"))`,
           `(deny file-write* (literal "${escapeSeatbeltString(dir)}/.git"))`,
-          `(deny file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?\\.git$"))`,
-          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${AI_STARTUP_FILES}$"))`,
-          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?(${AI_STARTUP_DIRS.map(regexOf).join("|")})$"))`,
+          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?${ciGitDir}"))`,
+          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${ciStartupFiles}$"))`,
+          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?(${ciStartupDirs})$"))`,
         );
       }
     }
@@ -180,6 +221,7 @@ const BWRAP_BIN = "/usr/bin/bwrap";
 const USER_RUNTIME_DIR = "/run/user";
 let seatbeltUsable: Promise<boolean> | null = null;
 let bwrapUsable: Promise<boolean> | null = null;
+let bwrapPidNsUsable: Promise<boolean> | null = null;
 let runtimeDirHideable: Promise<boolean> | null = null;
 
 /** Tries it, because the app may run this program but not look at files in `/usr/bin`. */
@@ -236,6 +278,20 @@ function canHideRuntimeDir(): Promise<boolean> {
   return runtimeDirHideable;
 }
 
+/** Confines `/proc` and process signaling when the kernel allows PID namespaces. */
+function canUnsharePid(): Promise<boolean> {
+  bwrapPidNsUsable ??= run(BWRAP_BIN, [
+    "--ro-bind", "/", "/",
+    "--dev", "/dev",
+    "--unshare-pid",
+    "--proc", "/proc",
+    "/bin/true",
+  ])
+    .then((res) => res.code === 0)
+    .catch(() => false);
+  return bwrapPidNsUsable;
+}
+
 /** Whether shell commands can be confined on this machine. */
 export async function isOsSandboxAvailable(platform = detectPlatform()): Promise<boolean> {
   if (platform === "macos") return canUseSeatbelt();
@@ -268,8 +324,10 @@ export function buildBwrapArgs(
   workspaceDir: string | undefined,
   hidden: Array<{ path: string; isDirectory: boolean }>,
   readable: string[] = [],
+  opts: { unsharePid?: boolean; readonlyPaths?: string[] } = {},
 ): string[] {
   const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
+  if (opts.unsharePid) args.push("--unshare-pid", "--proc", "/proc");
   args.push("--bind", "/tmp", "/tmp");
   if (mode === "workspace-write" && workspaceDir?.trim()) {
     const root = workspaceDir.trim();
@@ -277,6 +335,7 @@ export function buildBwrapArgs(
     // A mount of its own cannot be renamed to make room for another `.git`
     args.push("--bind-try", `${root}/.git`, `${root}/.git`);
     for (const file of LATER_RUN_FILES) args.push("--ro-bind-try", `${root}/${file}`, `${root}/${file}`);
+    for (const ro of opts.readonlyPaths ?? []) args.push("--ro-bind-try", ro, ro);
   }
   for (const entry of hidden) {
     if (entry.isDirectory) args.push("--tmpfs", entry.path);
@@ -395,9 +454,14 @@ export async function wrapCommandWithOsSandbox(
     for (const file of underRealHome(exceptions.readableCredentials, rawHome, realHome)) {
       if ((await canonicalizePath(file)) === file) readable.push(file);
     }
+    const unsharePid = await canUnsharePid();
+    const readonlyPaths =
+      realHome && realWorkspace && (realWorkspace === realHome || realHome.startsWith(`${realWorkspace}/`))
+        ? HOME_STARTUP_PATHS.map((rel) => `${realHome}/${rel}`)
+        : [];
     return {
       bin: BWRAP_BIN,
-      args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden, readable),
+      args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden, readable, { unsharePid, readonlyPaths }),
       sandboxed: true,
       backend: "bwrap",
     };

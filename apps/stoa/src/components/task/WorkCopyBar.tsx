@@ -9,6 +9,10 @@ export interface WorkCopyBarProps {
   copy: () => RemoteWorkCopy | null;
   /** The conversation is being answered, so its files still change. */
   busy: () => boolean;
+  /** Paired computer is temporarily offline; actions wait for reconnection. */
+  offline?: () => boolean;
+  /** Paired computer is set to read-only, so merge/discard are disabled with explanation. */
+  locked?: () => boolean;
   /** What a phone asked the computer to do with it, until that is done. */
   waitingFor?: () => "merge" | "discard" | null;
   onMerge: () => void;
@@ -31,12 +35,21 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
   const ignored = () => props.copy()?.ignored ?? [];
   /** Everything else was merged. */
   const hasOnlyIgnored = () => props.copy()?.changed === 0 && conflicts().length === 0 && ignored().length > 0;
+  const isUnavailable = () =>
+    props.busy() || Boolean(props.offline?.()) || Boolean(props.locked?.());
+  const availabilityHint = () => {
+    if (props.busy()) return "";
+    if (props.offline?.()) return L("workSheet.offline");
+    if (props.locked?.()) return L("workSheet.onlyLooking");
+    return "";
+  };
   const details = () =>
     [
       unmarked().length > 0
         ? L("workCopy.barUnmarked", { files: unmarked().join(", ") })
         : conflicts().join(", "),
       ignored().length > 0 ? L("workCopy.barIgnored", { files: ignored().join(", ") }) : "",
+      availabilityHint(),
     ].filter(Boolean);
   const button = (label: string, onPress: () => void, look: string, text: string) => (
     <View
@@ -52,7 +65,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
   return (
     <If when={props.copy() !== null}>
       <View class={`w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row items-center justify-end gap-2.5 ${
-        props.busy() ? "" : "flex-wrap"
+        isUnavailable() ? "" : "flex-wrap"
       }`}>
         <Icon name="git-branch" size={13} tone="muted" />
         <View class={`flex-1 flex-col ${props.large ? "min-w-64" : "min-w-0"}`}>
@@ -81,7 +94,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
             )}
           </Each>
         </View>
-        <If when={!props.busy()}>
+        <If when={!isUnavailable()}>
           <If
             when={isAsking()}
             else={

@@ -1,7 +1,8 @@
-import { cleanup, effect, Scroll, Text, View, signal } from "nsh";
+import { cleanup, computed, effect, Scroll, Text, View, signal } from "nsh";
+import { parseContentBlocks } from "@stoa/core/markdown";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import type { ProcessView } from "../storage";
-import { parseStreamingBlocksCached } from "../stream-smooth";
+import { clearStreamingBlockCache, parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, PlanStep, ToolCallRecord, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
@@ -43,36 +44,60 @@ function stripInlineMarkers(line: string): string {
  */
 export function extractReasoningSummary(raw: string, running: boolean): string {
   const text = cleanReasoningText(raw);
-  if (!text.trim()) return "";
+  if (!text) return "";
 
-  const lines = text.split("\n");
   if (!running) {
-    for (const line of lines) {
-      const cleaned = stripInlineMarkers(line);
+    let at = 0;
+    while (at < text.length) {
+      const nl = text.indexOf("\n", at);
+      const end = nl < 0 ? text.length : nl;
+      const cleaned = stripInlineMarkers(text.slice(at, end));
       if (cleaned) return cleaned;
+      if (nl < 0) break;
+      at = nl + 1;
     }
     return "";
   }
 
-  let latest = "";
-  let atParagraphStart = true;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed) {
-      atParagraphStart = true;
-      continue;
+  // While streaming, scan backward for paragraph starts instead of split("\n")ing the entire buffer.
+  let pos = text.length;
+  let fallback = "";
+  while (pos > 0) {
+    // Skip trailing blank/whitespace-only lines
+    while (pos > 0 && (text[pos - 1] === "\n" || text[pos - 1] === "\r" || text[pos - 1] === " " || text[pos - 1] === "\t")) {
+      pos--;
     }
-    if (atParagraphStart) {
-      // Only promote once the line has a newline after it (completed line)
-      const isCompleteLine = i < lines.length - 1;
-      const cleaned = stripInlineMarkers(trimmed);
-      if (cleaned && (isCompleteLine || !latest)) {
-        latest = cleaned;
+    if (pos === 0) break;
+    // Walk back to the start of this paragraph (preceded by a blank line or index 0)
+    let paraStart = pos;
+    while (paraStart > 0) {
+      const prevNl = text.lastIndexOf("\n", paraStart - 1);
+      if (prevNl < 0) {
+        paraStart = 0;
+        break;
       }
-      atParagraphStart = false;
+      const lineStart = prevNl + 1;
+      // Check if the line immediately before `prevNl` is blank
+      const prevPrevNl = prevNl > 0 ? text.lastIndexOf("\n", prevNl - 1) : -1;
+      const prevLine = text.slice(prevPrevNl + 1, prevNl);
+      if (!prevLine.trim()) {
+        paraStart = lineStart;
+        break;
+      }
+      paraStart = prevNl;
     }
+    const firstNl = text.indexOf("\n", paraStart);
+    const isCompleteLine = firstNl >= 0 && firstNl < text.length;
+    const firstLine = text.slice(paraStart, firstNl < 0 ? text.length : firstNl);
+    const cleaned = stripInlineMarkers(firstLine);
+    if (cleaned) {
+      if (isCompleteLine) return cleaned;
+      if (!fallback) fallback = cleaned;
+    }
+    if (paraStart === 0) break;
+    pos = paraStart - 1;
   }
-  return latest;
+  return fallback;
 }
 
 export function formatDurationCompact(ms: number, locale: Locale = "en"): string {
@@ -201,12 +226,16 @@ export function TurnProcessView(props: TurnProcessViewProps) {
     return parts.join(" · ");
   };
 
-  const reasoningSummary = () => extractReasoningSummary(props.reasoning(), props.running());
-  const reasoningBlocks = () => {
+  const reasoningSummary = computed(() => extractReasoningSummary(props.reasoning(), props.running()));
+  const reasoningCacheKey = `reasoning:${Math.random().toString(36).slice(2, 8)}`;
+  cleanup(() => clearStreamingBlockCache(reasoningCacheKey));
+  const reasoningBlocks = computed(() => {
     const cleaned = cleanReasoningText(props.reasoning());
     if (!cleaned.trim()) return [];
-    return parseStreamingBlocksCached(cleaned);
-  };
+    if (props.running()) return parseStreamingBlocksCached(cleaned, reasoningCacheKey);
+    clearStreamingBlockCache(reasoningCacheKey);
+    return parseContentBlocks(cleaned);
+  });
 
   return (
     <If when={hasAny()}>

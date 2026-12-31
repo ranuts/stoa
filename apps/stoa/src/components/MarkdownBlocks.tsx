@@ -34,17 +34,35 @@ function tableToMarkdown(headers: string[], rows: string[][]): string {
   return body ? `${head}\n${sep}\n${body}` : `${head}\n${sep}`;
 }
 
-/** Estimates rendered single-line width units (CJK ~1.8x, ASCII 1x) of a table cell's plain text. */
-function estimateCellDisplayUnits(cell: string): number {
-  const plain = parseInlineRuns(cell)
-    .map((r) => r.text)
-    .join("");
+/** Estimates rendered single-line width units (CJK ~1.8x, ASCII 1x) from pre-parsed inline runs. */
+function estimateRunsDisplayUnits(runs: InlineRun[]): number {
   let units = 0;
-  for (const ch of plain) {
-    const cp = ch.codePointAt(0) ?? 0;
-    units += cp > 0x2e7f ? 1.8 : 1;
+  for (const run of runs) {
+    for (const ch of run.text) {
+      const cp = ch.codePointAt(0) ?? 0;
+      units += cp > 0x2e7f ? 1.8 : 1;
+    }
   }
   return units;
+}
+
+/**
+ * Computes deterministic column widths from pre-parsed table cells so tables inside horizontal
+ * `<Scroll>` align cleanly without double-parsing inline Markdown runs.
+ */
+function computeWidthsFromRuns(headerRuns: InlineRun[][], rowRuns: InlineRun[][][]): number[] {
+  const colCount = Math.max(headerRuns.length, ...rowRuns.map((r) => r.length), 0);
+  const widths: number[] = [];
+  for (let c = 0; c < colCount; c++) {
+    let maxUnits = estimateRunsDisplayUnits(headerRuns[c] ?? []);
+    for (const row of rowRuns) {
+      const u = estimateRunsDisplayUnits(row[c] ?? []);
+      if (u > maxUnits) maxUnits = u;
+    }
+    const px = Math.round(Math.min(240, Math.max(88, maxUnits * 8.2 + 28)));
+    widths.push(px);
+  }
+  return widths;
 }
 
 /**
@@ -52,18 +70,10 @@ function estimateCellDisplayUnits(cell: string): number {
  * across iOS, Android, and desktop without Yoga `flex-1` stretching columns to viewport width.
  */
 export function computeTableColumnWidths(headers: string[], rows: string[][]): number[] {
-  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 0);
-  const widths: number[] = [];
-  for (let c = 0; c < colCount; c++) {
-    let maxUnits = estimateCellDisplayUnits(headers[c] ?? "");
-    for (const row of rows) {
-      const u = estimateCellDisplayUnits(row[c] ?? "");
-      if (u > maxUnits) maxUnits = u;
-    }
-    const px = Math.round(Math.min(240, Math.max(88, maxUnits * 8.2 + 28)));
-    widths.push(px);
-  }
-  return widths;
+  return computeWidthsFromRuns(
+    headers.map((h) => parseInlineRuns(h)),
+    rows.map((r) => r.map((c) => parseInlineRuns(c))),
+  );
 }
 
 function listMarker(list: Extract<ContentBlock, { type: "list" }>, index: number): string {
@@ -74,10 +84,14 @@ function listMarker(list: Extract<ContentBlock, { type: "list" }>, index: number
 
 function renderFadedText(text: string, fadeTail: boolean) {
   if (!fadeTail || text.length === 0) return <Text>{text}</Text>;
-  const chars = Array.from(text);
-  const tailLen = Math.min(TAIL_OPACITIES.length, chars.length);
-  const settled = chars.slice(0, chars.length - tailLen).join("");
-  const tailChars = chars.slice(chars.length - tailLen);
+  // Slice only the trailing ~20 code units (enough for 5 multi-byte/surrogate codepoints)
+  // instead of splitting the entire paragraph into per-codepoint arrays on every streaming commit.
+  const sliceStart = Math.max(0, text.length - TAIL_OPACITIES.length * 4);
+  const suffixChars = Array.from(text.slice(sliceStart));
+  const tailLen = Math.min(TAIL_OPACITIES.length, suffixChars.length);
+  const tailChars = suffixChars.slice(suffixChars.length - tailLen);
+  const tailCodeUnits = tailChars.reduce((sum, ch) => sum + ch.length, 0);
+  const settled = text.slice(0, text.length - tailCodeUnits);
   return (
     <Text>
       <If when={settled.length > 0}>
@@ -304,18 +318,23 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
     })();
   };
 
+  const blockCount = computed(() => props.blocks().length);
+  const mobileBtnCls = isDesktop ? "" : "min-h-11 justify-center px-2";
+
   return (
     <View class="flex-col gap-3">
       <Each of={props.blocks()} key="index">
         {(block, blockIdx) => {
           const isActiveTailBlock = computed(
-            () => props.isStreaming() && blockIdx() === props.blocks().length - 1,
+            () => props.isStreaming() && blockIdx() === blockCount() - 1,
           );
           const isCodeBlock = computed(() => block().type === "code");
           /** Sub-lists are blocks of their own, but belong to the list they are in. */
-          const continuesList = computed(
-            () => block().type === "list" && props.blocks()[blockIdx() - 1]?.type === "list",
-          );
+          const continuesList = computed(() => {
+            if (block().type !== "list") return false;
+            const idx = blockIdx();
+            return idx > 0 && props.blocks()[idx - 1]?.type === "list";
+          });
           const codeBlock = computed(() => {
             const b = block();
             return b.type === "code" ? b : { type: "code" as const, lang: "", content: "" };
@@ -325,12 +344,18 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const isFolded = computed(
             () => isLong() && (foldedBlocks()[blockIdx()] ?? !isActiveTailBlock()),
           );
-          const displayCode = computed(() => {
+          const displayCodeLines = computed(() => {
             const lines = codeLines();
             return isFolded()
-              ? `${lines.slice(0, FOLD_PREVIEW_LINES).join("\n")}\n${tr(props.locale?.() ?? "en", "a11y.moreLines", { count: lines.length - FOLD_PREVIEW_LINES })}`
-              : codeBlock().content;
+              ? [
+                  ...lines.slice(0, FOLD_PREVIEW_LINES),
+                  tr(props.locale?.() ?? "en", "a11y.moreLines", { count: lines.length - FOLD_PREVIEW_LINES }),
+                ]
+              : lines;
           });
+          const displayCode = computed(() =>
+            isFolded() ? displayCodeLines().join("\n") : codeBlock().content,
+          );
           const isDiffLang = computed(() => {
             const l = codeBlock().lang.toLowerCase();
             return l === "diff" || l === "patch";
@@ -342,7 +367,9 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const renderNonCode = () => {
             const b = block();
             if (b.type === "table") {
-              const colWidths = computeTableColumnWidths(b.headers, b.rows);
+              const headerRuns = b.headers.map((h) => parseInlineRuns(h));
+              const rowRuns = b.rows.map((r) => r.map((c) => parseInlineRuns(c)));
+              const colWidths = computeWidthsFromRuns(headerRuns, rowRuns);
               const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
               const colCount = colWidths.length;
               return (
@@ -354,7 +381,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <View
                     role="button"
                     accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
-                    class="absolute top-0 right-0 z-10 w-8 h-8 rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                    class={`absolute top-0 right-0 z-10 ${isDesktop ? "w-8 h-8" : "w-11 h-11"} rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
                     onPress={() =>
                       triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(b.headers, b.rows))
                     }
@@ -369,14 +396,14 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
                     <View class="flex-col" style={{ width: totalWidth }}>
                       <View class="flex-row bg-secondary border-b border-border">
-                        <Each of={b.headers} key="index">
-                          {(hdr, colIdx) => (
+                        <Each of={headerRuns} key="index">
+                          {(runs, colIdx) => (
                             <View
-                              class={`shrink-0 px-3 py-2 ${colIdx() === colCount - 1 ? "pr-9" : ""}`}
+                              class={`shrink-0 px-3 py-2 ${colIdx() === colCount - 1 ? "pr-11" : ""}`}
                               style={{ width: colWidths[colIdx()] ?? 112 }}
                             >
                               {renderInlineRuns(
-                                parseInlineRuns(hdr()),
+                                runs(),
                                 "text-xs font-semibold text-foreground",
                                 false,
                                 props.onOpenWorkspaceFile,
@@ -385,21 +412,21 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           )}
                         </Each>
                       </View>
-                      <Each of={b.rows} key="index">
+                      <Each of={rowRuns} key="index">
                         {(row, rowIdx) => (
                           <View
                             class={`flex-row ${
                               rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
-                            } ${rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""}`}
+                            } ${rowIdx() < rowRuns.length - 1 ? "border-b border-border" : ""}`}
                           >
                             <Each of={row()} key="index">
-                              {(cell, colIdx) => (
+                              {(cellRuns, colIdx) => (
                                 <View
                                   class="shrink-0 px-3 py-2"
                                   style={{ width: colWidths[colIdx()] ?? 112 }}
                                 >
                                   {renderInlineRuns(
-                                    parseInlineRuns(cell()),
+                                    cellRuns(),
                                     "text-sm leading-5 text-foreground",
                                     false,
                                     props.onOpenWorkspaceFile,
@@ -454,10 +481,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <Each of={b.items} key="index">
                     {(item, idx) => (
                       <View class="flex-row items-start gap-2.5">
-                        <Text class="text-base leading-6 text-muted-foreground min-w-5">
+                        <Text class="shrink-0 text-base leading-6 text-muted-foreground min-w-5">
                           {listMarker(b, idx())}
                         </Text>
-                        <View class="flex-1">
+                        <View class="flex-1 min-w-0">
                           {renderInlineRuns(
                             item(),
                             "text-base leading-6 text-foreground",
@@ -487,13 +514,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             >
             <If when={isCodeBlock()} else={<View>{renderNonCode()}</View>}>
               <View class="group rounded-2xl bg-secondary/80 border border-border/70 overflow-hidden">
-                <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between">
-                  <Text class="text-xs text-muted-foreground" style={monoFont()}>
+                <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between gap-2">
+                  <Text
+                    class="flex-1 min-w-0 text-xs text-muted-foreground"
+                    style={{ ...monoFont(), numberOfLines: 1 }}
+                  >
                     {codeBlock().lang || "code"}
                     {isLong() ? ` · ${codeLines().length}L` : ""}
                   </Text>
                   <View
-                    class={`flex-row items-center gap-3 transition-opacity duration-150 ${
+                    class={`shrink-0 flex-row items-center gap-2 transition-opacity duration-150 ${
                       isDesktop ? "opacity-55 group-hover:opacity-100" : "opacity-100"
                     }`}
                     selectable={false}
@@ -501,8 +531,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <If when={isLong()}>
                       <View
                         role="button"
-                        accessibilityLabel={isFolded() ? "Expand code" : "Collapse code"}
-                        class="hover:opacity-80 active:scale-95 transition-all duration-150"
+                        accessibilityLabel={isFolded() ? props.t().show : props.t().hide}
+                        class={`hover:opacity-80 active:scale-95 transition-all duration-150 ${mobileBtnCls}`}
                         onPress={() =>
                           foldedBlocks.update((prev) => ({
                             ...prev,
@@ -519,7 +549,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.openInArtifacts")}
-                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-all duration-150"
+                        class={`flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-all duration-150 ${mobileBtnCls}`}
                         onPress={() =>
                           props.onOpenArtifact?.({
                             title: `${codeBlock().lang || "snippet"}.${codeBlock().lang || "txt"}`,
@@ -550,7 +580,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         <Text
                           class={`text-xs transition-colors ${
                             copiedBlockKey() === `dl-${blockIdx()}`
-                              ? "text-accent font-medium"
+                              ? "text-accent dark:text-foreground font-medium"
                               : "text-muted-foreground"
                           }`}
                         >
@@ -563,7 +593,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <View
                       role="button"
                       accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyCode")}
-                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${mobileBtnCls} ${
                         copiedBlockKey() === `code-${blockIdx()}`
                           ? "bg-primary/10"
                           : "hover:bg-muted/80"
@@ -574,12 +604,12 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         when={copiedBlockKey() === `code-${blockIdx()}`}
                         else={<Icon name="copy" size={12} tone="muted" />}
                       >
-                        <Text class="text-xs font-semibold text-accent">✓</Text>
+                        <Text class="text-xs font-semibold text-accent dark:text-foreground">✓</Text>
                       </If>
                       <Text
                         class={`text-xs transition-colors ${
                           copiedBlockKey() === `code-${blockIdx()}`
-                            ? "text-accent font-medium"
+                            ? "text-accent dark:text-foreground font-medium"
                             : "text-muted-foreground"
                         }`}
                       >
@@ -596,7 +626,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
                   <View class="p-3.5">
                       <If
-                        when={isActiveTailBlock() && !isDiffLang()}
+                        when={isActiveTailBlock()}
                         else={
                           <If
                             when={isDiffLang()}
@@ -613,50 +643,36 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                             }
                           >
                             <View class="flex-col">
-                              <Each of={displayCode().split("\n")} key="index">
-                          {(line) => {
-                            const kind = () => classifyDiffLine(line());
-                            return (
-                              <View
-                                class="px-1.5 rounded"
-                                style={{
-                                  backgroundColor:
-                                    kind() === "add"
-                                      ? isDark()
-                                        ? "rgba(74, 222, 128, 0.12)"
-                                        : "rgba(22, 163, 74, 0.10)"
-                                      : kind() === "del"
-                                        ? isDark()
-                                          ? "rgba(255, 103, 109, 0.14)"
-                                          : "rgba(215, 15, 47, 0.10)"
-                                        : "transparent",
+                              <Each of={displayCodeLines()} key="index">
+                                {(line) => {
+                                  const kind = computed(() => classifyDiffLine(line()));
+                                  return (
+                                    <View
+                                      class={`px-1.5 rounded ${
+                                        kind() === "add"
+                                          ? "bg-emerald-500/10"
+                                          : kind() === "del"
+                                            ? "bg-destructive/10"
+                                            : ""
+                                      }`}
+                                    >
+                                      <Text
+                                        class={`text-sm leading-5 ${
+                                          kind() === "add"
+                                            ? "text-emerald-700 dark:text-emerald-400"
+                                            : kind() === "del"
+                                              ? "text-destructive"
+                                              : kind() === "hunk"
+                                                ? "text-accent dark:text-foreground"
+                                                : "text-foreground"
+                                        }`}
+                                        style={monoFont()}
+                                      >
+                                        {line() || " "}
+                                      </Text>
+                                    </View>
+                                  );
                                 }}
-                              >
-                                <Text
-                                  class="text-sm leading-5"
-                                  style={{
-                                    ...monoFont(),
-                                    color:
-                                      kind() === "add"
-                                        ? isDark()
-                                          ? "#4ade80"
-                                          : "#15803d"
-                                        : kind() === "del"
-                                          ? isDark()
-                                            ? "#ff676d"
-                                            : "#d70f2f"
-                                          : kind() === "hunk"
-                                            ? isDark()
-                                              ? "#48aeff"
-                                              : "#0a6cff"
-                                            : undefined,
-                                  }}
-                                >
-                                  {line() || " "}
-                                </Text>
-                              </View>
-                            );
-                          }}
                               </Each>
                             </View>
                           </If>

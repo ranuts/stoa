@@ -41,12 +41,21 @@ export function buildArtifactPreviewHtml(art: ArtifactItem, dark: boolean): stri
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">${page}`;
 }
 
+function escapeArtifactHtml(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function artifactPage(art: ArtifactItem, dark: boolean): string {
   const lang = (art.lang || "").toLowerCase();
+  const title = (art.title || "").toLowerCase();
   const bg = dark ? "#0e0e11" : "#fbfbfa";
   const fg = dark ? "#f0f0f2" : "#141416";
   const themeTag = `${VIEWPORT_TAG}${buildArtifactThemeStyleTag(dark)}`;
-  if (lang === "html" || lang === "htm") {
+  if (lang === "html" || lang === "htm" || (!lang && title.endsWith(".html"))) {
     let html = art.content;
     if (html.includes("<head>")) {
       html = html.replace("<head>", `<head>${themeTag}`);
@@ -60,17 +69,14 @@ function artifactPage(art: ArtifactItem, dark: boolean): string {
     }
     return `${html}${ARTIFACT_ERROR_SHIM}`;
   }
-  if (lang === "svg") {
+  if (lang === "svg" || (!lang && title.endsWith(".svg"))) {
     return `<!doctype html><html><head><meta charset="utf-8">${themeTag}<style>html,body{margin:0;padding:16px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${art.content}</body></html>`;
   }
   if (lang === "mermaid") {
-    const escaped = art.content
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
+    const escaped = escapeArtifactHtml(art.content);
     return `<!doctype html><html><head><meta charset="utf-8">${themeTag}<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js" integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};font-family:-apple-system,sans-serif;}.mermaid{display:flex;justify-content:center;}</style></head><body><div class="mermaid">${escaped}</div><script>mermaid.initialize({startOnLoad:true,theme:"${dark ? "dark" : "default"}"});</script>${ARTIFACT_ERROR_SHIM}</body></html>`;
   }
-  return `<!doctype html><html><head><meta charset="utf-8">${themeTag}</head><body style="background:${bg};color:${fg};font-family:monospace;white-space:pre-wrap;padding:16px;">${art.content}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${themeTag}</head><body style="background:${bg};color:${fg};font-family:monospace;white-space:pre-wrap;padding:16px;">${escapeArtifactHtml(art.content)}</body></html>`;
 }
 
 /** The page an artifact draws, apart from the app; a native web view refuses to open other sites in its place. */

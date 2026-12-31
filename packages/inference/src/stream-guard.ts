@@ -51,18 +51,25 @@ export function createRepetitionGuard(opts?: RepetitionGuardOptions): Repetition
     const n = tail.length;
     if (n < minLen * repeats) return null;
     const upper = Math.min(maxLen, Math.floor(n / repeats));
+    const tailLast = tail.charCodeAt(n - 1);
     for (let len = minLen; len <= upper; len++) {
       const start = n - len;
+      const tailFirst = tail.charCodeAt(start);
+      // Fast charCode pre-filter on first/last code units of every prior block before allocating any slice
+      let maybeMatch = true;
+      for (let r = 1; r < repeats; r++) {
+        const blockStart = n - len * (r + 1);
+        if (tail.charCodeAt(blockStart) !== tailFirst || tail.charCodeAt(blockStart + len - 1) !== tailLast) {
+          maybeMatch = false;
+          break;
+        }
+      }
+      if (!maybeMatch) continue;
       const pattern = tail.slice(start);
-      // Fast first/last-char pre-filter before slicing all prior blocks
       let matched = true;
       for (let r = 1; r < repeats; r++) {
         const blockStart = n - len * (r + 1);
-        if (
-          tail[blockStart] !== pattern[0] ||
-          tail[blockStart + len - 1] !== pattern[len - 1] ||
-          tail.slice(blockStart, blockStart + len) !== pattern
-        ) {
+        if (tail.slice(blockStart, blockStart + len) !== pattern) {
           matched = false;
           break;
         }

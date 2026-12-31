@@ -302,6 +302,8 @@ export function CommandPalette(props: CommandPaletteProps) {
         onPress={props.onClose}
       />
       <View
+        role="dialog"
+        accessibilityLabel={L(desktop ? "palette.placeholder" : "palette.placeholderPhone")}
         focusable={false}
         accessible={false}
         class={`w-full max-w-xl ${desktop ? "h-96" : "h-full"} max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col`}
@@ -312,7 +314,8 @@ export function CommandPalette(props: CommandPaletteProps) {
           <Icon name="search" size={16} tone="muted" />
           <Input
             autoFocus
-            class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
+            accessibilityLabel={L(desktop ? "palette.placeholder" : "palette.placeholderPhone")}
+            class="flex-1 min-w-0 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
             placeholder={L(desktop ? "palette.placeholder" : "palette.placeholderPhone")}
             value={query()}
             onChange={(e) => {

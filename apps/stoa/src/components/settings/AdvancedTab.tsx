@@ -77,6 +77,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                 ? L("runtime.needsHomebrew")
                 : (res.failed[0]?.error ?? ""),
           }),
+          true,
         );
       }
     } finally {

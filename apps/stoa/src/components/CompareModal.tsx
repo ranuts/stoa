@@ -6,6 +6,7 @@ import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import type { TurnMetrics } from "../types";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import { SegmentedControl } from "./ui/SegmentedControl";
 import { Z_LAYER } from "./ui/layers";
 
 export interface CompareModelOption {
@@ -134,11 +135,11 @@ export function CompareModal(props: CompareModalProps) {
       <View class="flex-1 min-w-0 rounded-2xl bg-card border border-border flex-col overflow-hidden">
         <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/40">
           <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
-            <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+            <Text class="text-xs font-medium text-foreground shrink min-w-0" style={{ numberOfLines: 1 }}>
               {title}: {currentOpt()?.label ?? "—"}
             </Text>
             <If when={Boolean(currentOpt())}>
-              <View class="px-1.5 py-0.5 rounded bg-muted">
+              <View class="shrink-0 px-1.5 py-0.5 rounded bg-muted">
                 <Text class="text-xs text-muted-foreground">
                   {currentOpt()?.route === "cloud" ? L("common.cloud") : L("common.local")}
                 </Text>
@@ -147,7 +148,7 @@ export function CompareModal(props: CompareModalProps) {
           </View>
           <View
             role="button"
-            class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
+            class={`shrink-0 px-2.5 rounded-md bg-muted hover:bg-muted/80 justify-center ${desktop ? "py-0.5" : "min-h-11"}`}
             onPress={() => {
               const len = Math.max(1, opts().length);
               if (state().running || len === 1) return;
@@ -179,7 +180,7 @@ export function CompareModal(props: CompareModalProps) {
               <MarkdownBlocks
                 t={() => getStrings(props.locale())}
                 locale={props.locale}
-                blocks={computed(() => parseStreamingBlocksCached(state().content))}
+                blocks={computed(() => parseStreamingBlocksCached(state().content, `compare:${title}`))}
                 isStreaming={() => state().running}
               />
             </If>
@@ -244,12 +245,14 @@ export function CompareModal(props: CompareModalProps) {
           }}
         />
         <View
+          role="dialog"
+          accessibilityLabel={L("compare.title")}
           focusable={false}
           accessible={false}
           class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3"
           onPress={() => {}}
         >
-          <View class="flex-row items-center justify-between">
+          <View class="flex-row items-center justify-between gap-2">
             <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground">
                 {L("compare.title")}
@@ -263,7 +266,7 @@ export function CompareModal(props: CompareModalProps) {
             <View
               role="button"
               accessibilityLabel={L("a11y.closeCompareModal")}
-              class={`${desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted active:scale-95`}
+              class={`shrink-0 ${desktop ? "w-7 h-7" : "w-11 h-11"} rounded-lg items-center justify-center hover:bg-muted active:scale-95`}
               onPress={() => {
                 abortCtrl?.abort();
                 props.onClose();
@@ -275,7 +278,8 @@ export function CompareModal(props: CompareModalProps) {
 
           <View class="flex-row gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground placeholder:text-muted-foreground"
+              accessibilityLabel={L("compare.placeholder")}
+              class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground placeholder:text-muted-foreground"
               placeholder={L("compare.placeholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}
@@ -283,7 +287,7 @@ export function CompareModal(props: CompareModalProps) {
             />
             <View
               role="button"
-              class={`px-4 py-1.5 rounded-lg justify-center active:scale-95 transition-all ${
+              class={`shrink-0 px-4 ${desktop ? "py-1.5" : "min-h-11"} rounded-lg justify-center active:scale-95 transition-all ${
                 paneA().running || paneB().running
                   ? "bg-destructive"
                   : promptDraft().trim()
@@ -311,22 +315,14 @@ export function CompareModal(props: CompareModalProps) {
           </View>
 
           <If when={!desktop}>
-            <View class="flex-row p-0.5 rounded-xl bg-muted self-start">
-              <View
-                role="button"
-                class={`px-3 py-1 rounded-lg ${activeMobilePane() === "A" ? "bg-card shadow-xs" : ""}`}
-                onPress={() => activeMobilePane.set("A")}
-              >
-                <Text class="text-xs font-medium text-foreground">{L("compare.modelA")}</Text>
-              </View>
-              <View
-                role="button"
-                class={`px-3 py-1 rounded-lg ${activeMobilePane() === "B" ? "bg-card shadow-xs" : ""}`}
-                onPress={() => activeMobilePane.set("B")}
-              >
-                <Text class="text-xs font-medium text-foreground">{L("compare.modelB")}</Text>
-              </View>
-            </View>
+            <SegmentedControl
+              options={() => [
+                { id: "A" as const, label: L("compare.modelA") },
+                { id: "B" as const, label: L("compare.modelB") },
+              ]}
+              value={activeMobilePane}
+              onChange={(v) => activeMobilePane.set(v)}
+            />
           </If>
 
           <If

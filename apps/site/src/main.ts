@@ -339,6 +339,8 @@ if (appRoot) {
             .children(
               View("img")
                 .class("plate-img")
+                .attr("width", "1440")
+                .attr("height", "900")
                 .attr("src", () =>
                   isDark() ? "/download/screenshot-dark.png" : "/download/screenshot-light.png",
                 )

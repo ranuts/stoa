@@ -46,7 +46,14 @@ const challenge = crypto.createHash("sha256").update(verifier).digest("base64url
 const state = crypto.randomBytes(16).toString("hex");
 const providerName = ${JSON.stringify(safeName)};
 
+let boundPort = 0;
 const server = http.createServer((req, res) => {
+  const host = String(req.headers.host || "").toLowerCase();
+  if (boundPort && host !== "127.0.0.1:" + boundPort && host !== "localhost:" + boundPort) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden host");
+    return;
+  }
   const u = new URL(req.url || "/", "http://127.0.0.1");
   if (u.pathname !== "/callback") {
     res.writeHead(404);
@@ -77,6 +84,7 @@ const server = http.createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => {
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
+  boundPort = port;
   console.log(JSON.stringify({ event: "ready", port, verifier, challenge, state }));
 });
 

@@ -82,10 +82,10 @@ export function RunningSteps(props: {
       : actions(),
   );
   const current = computed(() => actions().findLast((s) => s.state === "current"));
-  const thought = () => extractReasoningSummary(props.reasoning(), true);
+  const thought = computed(() => extractReasoningSummary(props.reasoning(), true));
   const open = () => isProcessOpen(props.toggled(), props.processView(), true);
 
-  const title = () => {
+  const title = computed(() => {
     if (props.waiting?.()) return L("task.nowWaiting");
     if (isPlan()) {
       const total = steps().length;
@@ -95,8 +95,8 @@ export function RunningSteps(props: {
     if (step) return step.verbKey ? L("task.nowDoing", { step: step.title }) : step.title;
     if (isWriting()) return L("task.nowWriting");
     return thought() || L(steps().length > 0 ? "task.nowThinking" : "task.nowReading");
-  };
-  const soFar = () => {
+  });
+  const soFar = computed(() => {
     const done = actions().filter((s) => s.state === "done");
     const count = (...keys: I18nKey[]) => done.filter((s) => s.verbKey && keys.includes(s.verbKey)).length;
     const read = new Set(done.filter((s) => s.verbKey === "tools.readFile").map((s) => s.detail)).size;
@@ -111,12 +111,12 @@ export function RunningSteps(props: {
     ]
       .filter(Boolean)
       .join(" · ");
-  };
-  const detail = () => {
+  });
+  const detail = computed(() => {
     const step = props.waiting?.() ? undefined : current();
     if (!step) return soFar();
     return (isPlan() ? [step.title, step.detail].filter(Boolean).join(" ") : step.detail) || soFar();
-  };
+  });
 
   // The step in the first line is not said twice; a plan is read as a whole
   const listed = () => (isPlan() ? steps() : steps().filter((s) => s.id !== current()?.id));

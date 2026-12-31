@@ -15,14 +15,17 @@ export function AskSheet(props: {
   const desktop = isDesktopPlatform();
   return (
     <View
+      role="alertdialog"
+      accessibilityLiveRegion="assertive"
       class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-end px-3"}`}
       style={{
         zIndex: Z_LAYER.ASK,
         backgroundColor: "rgba(0, 0, 0, 0.35)",
+        paddingTop: desktop ? 24 : Math.max(safeArea().top, 12),
         paddingBottom: desktop ? 24 : Math.max(keyboardFrame().height, safeArea().bottom) + 12,
       }}
     >
-      <View class="w-full max-w-xl shadow-2xl rounded-2xl">
+      <View class="w-full max-w-xl max-h-full shadow-2xl rounded-2xl">
         <If
           when={props.approval() !== null}
           else={<QuestionCard locale={props.locale} pending={props.question} />}

@@ -476,7 +476,7 @@ export const AI_STARTUP_FILES =
   "(\\.mcp\\.json|\\.claude/(settings[^/]*\\.json|hooks(/.*)?)|\\.codex/(config\\.toml|hooks\\.json)|\\.gemini/settings\\.json|\\.cursor/(mcp|hooks)\\.json|\\.vscode/tasks\\.json)";
 const AI_STARTUP_RE = new RegExp(`/${AI_STARTUP_FILES}$`);
 /** Their folders: one prepared under another name could be moved there. */
-export const AI_STARTUP_DIRS = [".claude", ".codex", ".gemini", ".cursor"];
+export const AI_STARTUP_DIRS = [".claude", ".codex", ".gemini", ".cursor", ".vscode"];
 
 /** Whether git, a shell, an AI program or the login runs or obeys the file later, outside the sandbox. */
 export function runsLater(filePath: string): boolean {

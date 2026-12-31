@@ -72,8 +72,8 @@ export function ModalHost(props: ModalHostProps) {
 
       <If when={store.isFileDragOver()}>
         <View
-          class="absolute inset-0 items-center justify-center p-8"
-          style={{ backgroundColor: "rgba(10, 108, 255, 0.10)" }}
+          class="absolute inset-0 items-center justify-center p-8 bg-accent/10"
+          style={{ zIndex: Z_LAYER.FILE_DROP }}
         >
           <View class="px-6 py-4 rounded-3xl bg-card border-2 border-accent shadow-lg items-center gap-2">
             <Icon name="paperclip" size={22} tone="accent" />
@@ -124,6 +124,8 @@ export function ModalHost(props: ModalHostProps) {
           onDismiss={() => store.shortcutsOpen.set(false)}
         >
           <View
+            role="dialog"
+            accessibilityLabel={tr(store.locale(), "shortcuts.title")}
             focusable={false}
             accessible={false}
             class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden"
@@ -147,7 +149,7 @@ export function ModalHost(props: ModalHostProps) {
         systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
         options={() => {
           const list: CompareModelOption[] = [];
-          if (desktop) {
+          if (desktop && (store.status().state === "online" || Boolean(store.runningModelId()))) {
             const activeLocalId = store.runningModelId() || store.lastModelId();
             const localName =
               store.allModels().find((m) => m.id === activeLocalId)?.name ??
@@ -164,8 +166,9 @@ export function ModalHost(props: ModalHostProps) {
           const models = store.cloudProviderModels();
           for (const prov of CLOUD_PROVIDERS) {
             const key = (keys[prov.id] ?? "").trim();
-            const url = (urls[prov.id] ?? prov.baseUrl).trim();
-            if (!key && !prov.isCustom) continue;
+            const customUrl = (urls[prov.id] ?? "").trim();
+            const url = (customUrl || prov.baseUrl).trim();
+            if (!key && !prov.isCustom && !(prov.allowEmptyKey && customUrl)) continue;
             if (!url || url.toLowerCase().startsWith("cli://")) continue;
             const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
             for (const m of provModels.slice(0, 2)) {
@@ -235,7 +238,7 @@ export function ModalHost(props: ModalHostProps) {
           }}
         >
           <If when={Boolean(store.undoOffer())}>
-            <View class={NOTICE_WIDTH}>
+            <View class={NOTICE_WIDTH} role="status" accessibilityLiveRegion="polite">
               <View class={NOTICE_CLASS}>
                 <NoticeText text={() => store.undoOffer()?.text ?? ""} />
                 <View
@@ -267,7 +270,11 @@ const NOTICE_WIDTH = isMobilePlatform() ? "w-full max-w-sm" : "max-w-full";
 
 export function NoticeCard(props: { text: () => string; isFailure?: () => boolean; onPress: () => void }) {
   return (
-    <View class={NOTICE_WIDTH}>
+    <View
+      class={NOTICE_WIDTH}
+      role={props.isFailure?.() ? "alert" : "status"}
+      accessibilityLiveRegion={props.isFailure?.() ? "assertive" : "polite"}
+    >
       <View role="button" class={`${NOTICE_CLASS} active:scale-95 transition-all`} onPress={props.onPress}>
         <NoticeText text={props.text} isFailure={props.isFailure} />
       </View>

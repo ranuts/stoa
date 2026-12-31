@@ -9,6 +9,7 @@ import { Icon } from "./Icon";
 import { PairComputerForm } from "./PairComputerForm";
 import { ConfirmActionButton } from "./settings/shared";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
+import { Z_LAYER } from "./ui/layers";
 
 export interface MobileRemoteHubProps {
   locale: () => Locale;
@@ -203,7 +204,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   return (
     <View
       class="absolute inset-0 flex-col bg-background"
-      style={{ zIndex: 50, paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+      style={{ zIndex: Z_LAYER.PAGE, paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
     >
       <View class="px-3 pb-1.5" style={{ paddingTop: Math.max(safeArea().top, 12) }}>
         <PageHeader

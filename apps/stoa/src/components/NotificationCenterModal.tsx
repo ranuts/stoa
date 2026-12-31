@@ -107,12 +107,14 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           onPress={props.onClose}
         />
         <View
+          role="dialog"
+          accessibilityLabel={L("notifications.title")}
           focusable={false}
           accessible={false}
           class={
             props.desktop
               ? "w-96 h-96 rounded-2xl bg-card border border-border/85 shadow-2xl flex-col overflow-hidden"
-              : "w-full h-3/4 rounded-t-2xl bg-card border-t border-border shadow-2xl flex-col overflow-hidden"
+              : "w-full h-3/4 rounded-t-3xl bg-card border-t border-border shadow-2xl flex-col overflow-hidden"
           }
           style={!props.desktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
           onPress={() => {}}
@@ -155,7 +157,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
             </View>
           </View>
 
-          <View class="px-4 border-b border-border/60 flex-row items-center gap-5">
+          <View role="tablist" class="px-4 border-b border-border/60 flex-row items-center gap-5">
             <Each of={FILTER_TABS} key={(tab) => tab.id}>
               {(tab) => {
                 const isActive = () => filter() === tab().id;
@@ -165,8 +167,9 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                 };
                 return (
                   <View
-                    role="button"
+                    role="tab"
                     accessibilityLabel={label()}
+                    accessibilityState={{ selected: isActive() }}
                     class={`${props.desktop ? "" : "min-h-11 justify-end"} flex-col items-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring`}
                     onPress={() => filter.set(tab().id)}
                   >

@@ -107,6 +107,13 @@ function Hint(props: {
   );
 }
 
+const inlineEditorsOpen = signal(0);
+
+/** True while any inline user-message editor in `TurnView` is open (blocks `ApprovalCard` `⌘↵`). */
+export function isInlineEditing(): boolean {
+  return inlineEditorsOpen() > 0;
+}
+
 export function TurnView(props: TurnViewProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const reply = computed(() => props.turn().reply);
@@ -122,7 +129,9 @@ export function TurnView(props: TurnViewProps) {
   });
   const reasoning = computed(() => live()?.reasoning ?? reply()?.reasoning ?? "");
   const blocks = computed(() =>
-    live() ? parseStreamingBlocksCached(content()) : parseCompletedBlocksCached(reply()?.id ?? "", content()),
+    live()
+      ? parseStreamingBlocksCached(content(), `${reply()?.id ?? "turn"}:content`)
+      : parseCompletedBlocksCached(reply()?.id ?? "", content()),
   );
   const settled = () => !props.running() && Boolean(reply());
   /** Whether the reply was written while it was on screen. */
@@ -135,6 +144,23 @@ export function TurnView(props: TurnViewProps) {
   const reasoningOpen = () => reasoningToggled() ?? props.processView() === "open";
   const copied = signal(false);
   const editDraft = signal<string | null>(null);
+  let countedEditor = false;
+  effect(() => {
+    const active = editDraft() !== null;
+    if (active && !countedEditor) {
+      countedEditor = true;
+      inlineEditorsOpen.update((n) => n + 1);
+    } else if (!active && countedEditor) {
+      countedEditor = false;
+      inlineEditorsOpen.update((n) => Math.max(0, n - 1));
+    }
+  });
+  cleanup(() => {
+    if (countedEditor) {
+      countedEditor = false;
+      inlineEditorsOpen.update((n) => Math.max(0, n - 1));
+    }
+  });
 
   effect(() => {
     if (!copied()) return;

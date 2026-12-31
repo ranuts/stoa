@@ -1,9 +1,10 @@
-import { safeArea, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { tr, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
-import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
+import { BottomSheet } from "./ui/BottomSheet";
+import { Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
   title: string;
@@ -63,53 +64,36 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
 
   if (!desktop) {
     return (
-      <If when={props.open()}>
-        <View class="absolute inset-0 justify-end" style={{ zIndex: Z_LAYER.SHEET }}>
-          <View
-            role="button"
-            focusable={false}
-            accessibilityLabel={tr(props.locale(), "common.close")}
-            class="absolute inset-0 bg-black/35"
-            onPress={props.onClose}
-          />
-          <View
-            focusable={false}
-            accessible={false}
-            class="w-full h-3/4 rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
-            style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
-            onPress={() => {}}
-          >
-            <View
-              class="flex-col gap-1"
-              onPanEnd={(e) => {
-                if (!isSwipeDownDismiss(e)) return;
-                props.onClose();
-              }}
-            >
-              <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
-              <View class="px-2 py-1 flex-row items-center justify-between">
-                <View class="flex-row items-center gap-2">
-                  <Icon name="book-open" size={14} tone="muted" />
-                  <Text class="text-sm font-medium text-foreground">
-                    {tr(props.locale(), "tools.sourcesCount", {
-                      count: props.sources().length,
-                    })}
-                  </Text>
-                </View>
-                <View
-                  role="button"
-                  accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-                  class="w-9 h-9 rounded-lg items-center justify-center hover:bg-muted active:scale-95"
-                  onPress={props.onClose}
-                >
-                  <Text class="text-sm text-muted-foreground">×</Text>
-                </View>
-              </View>
+      <BottomSheet
+        open={props.open}
+        onClose={props.onClose}
+        closeLabel={tr(props.locale(), "common.close")}
+        titleLabel={() => tr(props.locale(), "tools.sourcesCount", { count: props.sources().length })}
+        zIndex={Z_LAYER.SHEET}
+        sheetClass="w-full h-3/4 rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
+        header={
+          <View class="px-2 py-1 flex-row items-center justify-between gap-2">
+            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+              <Icon name="book-open" size={14} tone="muted" />
+              <Text class="text-sm font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
+                {tr(props.locale(), "tools.sourcesCount", {
+                  count: props.sources().length,
+                })}
+              </Text>
             </View>
-            {renderLinks()}
+            <View
+              role="button"
+              accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
+              class="shrink-0 w-11 h-11 rounded-lg items-center justify-center hover:bg-muted active:scale-95"
+              onPress={props.onClose}
+            >
+              <Text class="text-base text-muted-foreground">×</Text>
+            </View>
           </View>
-        </View>
-      </If>
+        }
+      >
+        {renderLinks()}
+      </BottomSheet>
     );
   }
 

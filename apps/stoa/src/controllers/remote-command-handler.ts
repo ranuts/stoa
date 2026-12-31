@@ -245,6 +245,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
         }
         if (typeof cmd.enableThinking === "boolean") {
           store.enableThinking.set(cmd.enableThinking);
+          store.reasoningEffort.set(cmd.enableThinking ? "high" : "none");
         }
       });
       return;

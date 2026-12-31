@@ -270,15 +270,13 @@ function App() {
   effect(() => {
     if (!mobile || !isMobileNative) return;
     const offBack = BackHandler.on("press", () => {
-      if (isActionMenuOpen()) {
-        closeActionMenu();
-        return true;
-      }
+      // Z_LAYER.PAIR_MODAL (110)
       const link = remoteBridge.pendingPairLink();
       if (link) {
         link.resolve(false);
         return true;
       }
+      // Z_LAYER.ASK (105)
       const pendingAppr = store.asksInPage() ? null : store.pendingApproval();
       if (pendingAppr) {
         pendingAppr.resolve({ decision: "deny" });
@@ -289,11 +287,23 @@ function App() {
         pendingAsk.resolve("");
         return true;
       }
+      // Z_LAYER.WEB_SETUP (100)
       const pendingWeb = store.pendingWebSetup();
       if (pendingWeb) {
         pendingWeb.resolve("local-only");
         return true;
       }
+      // Z_LAYER.ACTION_MENU (95)
+      if (isActionMenuOpen()) {
+        closeActionMenu();
+        return true;
+      }
+      // Z_LAYER.NOTIFICATIONS (90)
+      if (notificationsOpen()) {
+        notificationsOpen.set(false);
+        return true;
+      }
+      // Z_LAYER.MODAL (75)
       if (remoteBridge.remoteScreenOpen()) {
         remoteBridge.remoteScreenOpen.set(false);
         return true;
@@ -302,14 +312,25 @@ function App() {
         store.shortcutsOpen.set(false);
         return true;
       }
-      if (store.searchOpen()) {
-        store.searchOpen.set(false);
-        return true;
-      }
       if (store.compareModalPrompt()) {
         store.compareModalPrompt.set(null);
         return true;
       }
+      // Z_LAYER.PALETTE (70)
+      if (store.searchOpen()) {
+        store.searchOpen.set(false);
+        return true;
+      }
+      // Z_LAYER.SETTINGS (60)
+      if (store.drawerOpen() && settingsDetailOpen()) {
+        settingsDetailOpen.set(false);
+        return true;
+      }
+      if (store.drawerOpen()) {
+        store.drawerOpen.set(false);
+        return true;
+      }
+      // Z_LAYER.SHEET (50)
       if (workSheet.close()) return true;
       if (activeSourcesPanel()) {
         activeSourcesPanel.set(null);
@@ -323,28 +344,18 @@ function App() {
         remoteModelSheetOpen.set(false);
         return true;
       }
-      if (notificationsOpen()) {
-        notificationsOpen.set(false);
+      // Z_LAYER.PAGE (40)
+      if (computerPageOpen()) {
+        computerPageOpen.set(false);
         return true;
       }
+      // Z_LAYER.POPOVER / Z_LAYER.SIDEBAR (30)
       if (store.activePopover() !== null) {
         store.activePopover.set(null);
         return true;
       }
       if (store.sidebarOpen()) {
         store.sidebarOpen.set(false);
-        return true;
-      }
-      if (store.drawerOpen() && settingsDetailOpen()) {
-        settingsDetailOpen.set(false);
-        return true;
-      }
-      if (store.drawerOpen()) {
-        store.drawerOpen.set(false);
-        return true;
-      }
-      if (computerPageOpen()) {
-        computerPageOpen.set(false);
         return true;
       }
       return false;
@@ -473,7 +484,7 @@ function App() {
     onActivity: () => {
       lastActivityAt = Date.now();
     },
-    onSendPrompt: (text) => void sendPrompt(text),
+    onSendPrompt: (text, imgs) => void sendPrompt(text, undefined, imgs),
     onRemoteCommand: (cmd) =>
       dispatchRemoteCommand(cmd, {
         store,
@@ -641,7 +652,13 @@ function App() {
       onToggleSidebar: () => store.sidebarOpen.update((v) => !v),
       onOpenModels: () => openDrawer("models"),
       onOpenEngine: () => openDrawer("general"),
-      onToggleThinking: () => store.enableThinking.update((v) => !v),
+      onToggleThinking: () => {
+        const next = !store.enableThinking();
+        batch(() => {
+          store.enableThinking.set(next);
+          store.reasoningEffort.set(next ? "high" : "none");
+        });
+      },
       onStopEngine: actions.handleStopEngine,
       onCheckUpdates: () => {
         void checkAndDownloadOta({
@@ -711,7 +728,7 @@ function App() {
   effect(() => {
     const dispose = registerGlobalKeymap({
       toggleWebSearch: () => toggleWebSearch(),
-      isCovered: () => notificationsOpen() || remoteBridge.remoteScreenOpen(),
+      isCovered: () => notificationsOpen() || remoteBridge.remoteScreenOpen() || terminalListOpen(),
       store,
       openDrawer: toggleDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
@@ -1290,10 +1307,10 @@ function App() {
       copy={phoneCopy}
       busy={() =>
         store.isOpenRunning() ||
-        !store.remoteConnected() ||
-        store.remotePermissionLocked() ||
         store.awaitedReports().includes(store.activeSessionId())
       }
+      offline={() => !store.remoteConnected()}
+      locked={store.remotePermissionLocked}
       large
       waitingFor={() => {
         const id = store.activeSessionId();
@@ -1531,6 +1548,7 @@ function App() {
           }}
           speakingMsgId={speakingMsgId}
           notificationsOpen={notificationsOpen}
+          terminalListOpen={terminalListOpen}
           unreadNotifications={unreadNotificationCount}
           onToggleNotifications={() => notificationsOpen.update((v) => !v)}
           renderComposer={renderComposer}

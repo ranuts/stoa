@@ -3,8 +3,12 @@
  * stack deterministically without ad-hoc magic numbers.
  */
 export const Z_LAYER = {
+  SIDEBAR_BACKDROP: 20,
+  SIDEBAR: 30,
   POPOVER: 30,
+  PAGE: 40,
   SHEET: 50,
+  SETTINGS: 60,
   PALETTE: 70,
   MODAL: 75,
   NOTIFICATIONS: 90,
@@ -12,6 +16,7 @@ export const Z_LAYER = {
   WEB_SETUP: 100,
   ASK: 105,
   PAIR_MODAL: 110,
+  FILE_DROP: 115,
   TOAST: 120,
 } as const;
 

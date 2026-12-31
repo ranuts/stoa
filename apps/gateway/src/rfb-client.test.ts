@@ -14,6 +14,7 @@ import {
   modPow,
   RfbError,
 } from "./rfb-client.ts";
+import { parseMacPort5900Listeners } from "./screen.ts";
 
 describe("RFB crypto & encoding helpers", () => {
   test("modPow & big-endian integer conversions round-trip", () => {
@@ -334,5 +335,61 @@ describe("LocalRfbClient protocol integration", () => {
     }
     expect(caught).toBeInstanceOf(RfbError);
     expect((caught as RfbError).code).toBe("unavailable");
+  });
+
+  test("rejects degenerate/small Apple DH prime before sending credentials", async () => {
+    const server = net.createServer((sock) => {
+      let stage = 0;
+      sock.write("RFB 003.008\n");
+      sock.on("data", () => {
+        if (stage === 0) {
+          stage = 1;
+          sock.write(Buffer.from([1, 30]));
+        } else if (stage === 1) {
+          stage = 2;
+          // Trivial prime = 3 (padded to 16 bytes) and peerPub = 2
+          const hdr = Buffer.alloc(4);
+          hdr.writeUInt16BE(2, 0);
+          hdr.writeUInt16BE(16, 2);
+          const weakPrime = bigIntToBytesBE(3n, 16);
+          const peerPub = bigIntToBytesBE(2n, 16);
+          sock.write(Buffer.concat([hdr, weakPrime, peerPub]));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as net.AddressInfo).port;
+    const client = new LocalRfbClient(port);
+    try {
+      let caught: unknown;
+      try {
+        await client.captureFrame({ username: "u", password: "secret" });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(RfbError);
+      expect((caught as RfbError).code).toBe("protocol");
+    } finally {
+      client.disconnect();
+      server.close();
+    }
+  });
+
+  test("parseMacPort5900Listeners parses macOS netstat -anv -p tcp rows including squatter bindings", () => {
+    const sample = [
+      "Active Internet connections (including servers)",
+      "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state",
+      "tcp4       0      0  *.5900                 *.*                    LISTEN                 0            0  131072  131072          launchd:1      00180",
+      "tcp6       0      0  *.5900                 *.*                    LISTEN                 0            0  131072  131072          launchd:1      00180",
+      "tcp4       0      0  127.0.0.1.5900         *.*                    LISTEN                 0            0  131072  131072          evilapp:55555  00100",
+      "tcp4       0      0  192.168.1.5.5900       *.*                    LISTEN                 0            0  131072  131072          other:999      00100",
+      "tcp4       0      0  127.0.0.1.5900         127.0.0.1.54321        ESTABLISHED            0            0  131072  131072          client:42      00100",
+    ].join("\n");
+    const listeners = parseMacPort5900Listeners(sample);
+    expect(listeners).toEqual([
+      { proto: "tcp4", localAddr: "*.5900", pid: 1 },
+      { proto: "tcp6", localAddr: "*.5900", pid: 1 },
+      { proto: "tcp4", localAddr: "127.0.0.1.5900", pid: 55555 },
+    ]);
   });
 });

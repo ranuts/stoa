@@ -151,8 +151,8 @@ async function walkWorkspaceFiles(
     skipped?.push(relPrefix || ".");
     return;
   }
+  const candidates: Array<{ name: string; rel: string; full: string }> = [];
   for (const name of entries) {
-    if (out.length >= maxFiles) break;
     const rel = relPrefix ? `${relPrefix}/${name}` : name;
     if (SKIP_WALK_DIRS.has(name)) {
       skipped?.push(rel);
@@ -160,22 +160,34 @@ async function walkWorkspaceFiles(
     }
     const full = `${rootDir}/${name}`;
     if (isSensitivePath(full)) continue;
-    let isDir = false;
-    try {
-      const st = await fs.lstat(full);
-      if (st.isSymbolicLink()) continue;
-      isDir = st.isDirectory();
-    } catch {
-      continue;
-    }
-    if (isDir) {
-      if (maxDepth > 0) {
-        await walkWorkspaceFiles(full, rel, out, maxFiles, maxDepth - 1, skipped);
+    candidates.push({ name, rel, full });
+  }
+  // Batch lstat calls (32 at a time) to avoid serial per-entry syscall latency while preserving symlink filtering.
+  const STAT_BATCH = 32;
+  for (let i = 0; i < candidates.length && out.length < maxFiles; i += STAT_BATCH) {
+    const chunk = candidates.slice(i, i + STAT_BATCH);
+    const stats = await Promise.all(
+      chunk.map(async (c) => {
+        try {
+          const st = await fs.lstat(c.full);
+          if (st.isSymbolicLink()) return null;
+          return { ...c, isDir: st.isDirectory() };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const item of stats) {
+      if (!item || out.length >= maxFiles) continue;
+      if (item.isDir) {
+        if (maxDepth > 0) {
+          await walkWorkspaceFiles(item.full, item.rel, out, maxFiles, maxDepth - 1, skipped);
+        } else {
+          skipped?.push(item.rel);
+        }
       } else {
-        skipped?.push(rel);
+        out.push(item.rel);
       }
-    } else {
-      out.push(rel);
     }
   }
 }
@@ -426,37 +438,57 @@ export async function executeLocalTool(
         const unreadable: string[] = [];
         const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
         const incomplete = allFiles.length >= MAX_WALK_FILES ? [WALK_LIMIT_NOTE] : [];
-        for (const rel of allFiles) {
-          if (hits.length >= limit) break;
-          if (Date.now() > searchDeadline) {
-            incomplete.push("The search ran out of time before every file was read. Pass a narrower path.");
-            break;
-          }
+        let timedOut = false;
+        const searchable = allFiles.filter((rel) => {
           const dotIdx = rel.lastIndexOf(".");
           const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
-          if (BINARY_EXTS.has(ext)) continue;
-          const full = `${realBaseDir}/${rel}`;
-          let text: string;
-          try {
-            const st = await fs.stat(full);
-            if (st.size > MAX_SEARCH_FILE_BYTES) {
-              tooLarge.push(rel);
+          return !BINARY_EXTS.has(ext);
+        });
+        // Bounded concurrent file reads (16 at a time) dramatically speed up large repo searches within the 2.5s budget.
+        const BATCH_CONCURRENCY = 16;
+        for (let offset = 0; offset < searchable.length; offset += BATCH_CONCURRENCY) {
+          if (hits.length >= limit) break;
+          if (Date.now() > searchDeadline) {
+            timedOut = true;
+            break;
+          }
+          const slice = searchable.slice(offset, offset + BATCH_CONCURRENCY);
+          const batchResults = await Promise.all(
+            slice.map(async (rel) => {
+              const full = `${realBaseDir}/${rel}`;
+              try {
+                const st = await fs.stat(full);
+                if (st.size > MAX_SEARCH_FILE_BYTES) return { kind: "large" as const, rel };
+                const text = await fs.readFile(full, "utf8");
+                return { kind: "ok" as const, rel, text };
+              } catch {
+                return { kind: "unreadable" as const, rel };
+              }
+            }),
+          );
+          for (const item of batchResults) {
+            if (hits.length >= limit) break;
+            if (item.kind === "large") {
+              tooLarge.push(item.rel);
               continue;
             }
-            text = await fs.readFile(full, "utf8");
-          } catch {
-            unreadable.push(rel);
-            continue;
-          }
-          const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            const matched = matcher ? matcher.test(line) : line.toLowerCase().includes(needle);
-            if (matched) {
-              hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 180)}`);
-              if (hits.length >= limit) break;
+            if (item.kind === "unreadable") {
+              unreadable.push(item.rel);
+              continue;
+            }
+            const lines = item.text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const matched = matcher ? matcher.test(line) : line.toLowerCase().includes(needle);
+              if (matched) {
+                hits.push(`${item.rel}:${i + 1}: ${line.trim().slice(0, 180)}`);
+                if (hits.length >= limit) break;
+              }
             }
           }
+        }
+        if (timedOut) {
+          incomplete.push("The search ran out of time before every file was read. Pass a narrower path.");
         }
         const maxKb = MAX_SEARCH_FILE_BYTES / 1024;
         if (tooLarge.length > 0) incomplete.push(`Not searched, over ${maxKb} KB: ${someNames(tooLarge)}.`);

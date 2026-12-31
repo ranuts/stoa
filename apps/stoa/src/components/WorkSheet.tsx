@@ -173,7 +173,7 @@ function Changes(props: {
       : undefined;
   const send = () => {
     const text = commentsMessage(comments(), new Map(), props.locale());
-    clearComments(sessionId());
+    clearComments(sessionId(), (c) => isHere(c.key));
     props.onSendComments?.(text);
     sheet.close();
   };
@@ -259,7 +259,7 @@ function Changes(props: {
                 </If>
               </View>
               <If when={isOpen(file().path)}>
-                <View class="border-t border-border px-1 py-2 flex-col">
+                <View class="border-t border-border px-1 py-2 flex-col min-w-0">
                   <If when={file().diff}>
                     <DiffLines text={() => file().diff} locale={props.locale} comments={commentsOn(file)} />
                   </If>

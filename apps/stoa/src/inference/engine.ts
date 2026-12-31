@@ -552,9 +552,12 @@ async function withDownloadedVision(model: ModelSpec, local: LocalModelPaths): P
   return (await fs.exists(mmprojPath).catch(() => false)) ? { ...local, mmprojPath } : local;
 }
 
-export async function scanCachedModels(models: ModelSpec[]): Promise<Record<string, LocalModelPaths>> {
+export async function scanCachedModels(
+  models: ModelSpec[],
+  preScannedExternal?: DiscoveredGguf[],
+): Promise<Record<string, LocalModelPaths>> {
   const found: Record<string, LocalModelPaths> = {};
-  const external = await discoverExternalGgufs();
+  const external = preScannedExternal ?? (await discoverExternalGgufs());
   await Promise.all(
     models.map(async (m) => {
       const hit = await findLocalModel(m, external);

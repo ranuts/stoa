@@ -84,7 +84,12 @@ export function parseCompletedBlocksCached(msgId: string, content: string): Cont
   if (!content) return [];
   const key = `${msgId}:${content.length}:${content.slice(-24)}`;
   const hit = completedBlockCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    // True LRU: refresh recency on cache hit
+    completedBlockCache.delete(key);
+    completedBlockCache.set(key, hit);
+    return hit;
+  }
   const parsed = parseContentBlocks(content);
   if (completedBlockCache.size > 200) {
     const oldest = completedBlockCache.keys().next().value;
@@ -421,7 +426,12 @@ export function MessageList(props: MessageListProps) {
         {(msg, msgIdx) => {
           const globalIdx = computed(() => hiddenCount() + msgIdx());
           const isUser = computed(() => msg().role === "user");
+          const isLastMessage = computed(() => globalIdx() === totalMessages() - 1);
+          const isStreamingThis = computed(
+            () => !isUser() && props.isGenerating() && isLastMessage(),
+          );
           const liveOverlay = computed(() => {
+            if (!isStreamingThis()) return null;
             const ov = props.streamingOverlay?.();
             return ov && ov.msgId === msg().id ? ov : null;
           });
@@ -434,13 +444,9 @@ export function MessageList(props: MessageListProps) {
             return msg().error && raw === `Error: ${msg().error}` ? "" : stripLeakedToolCalls(raw);
           });
           const liveReasoning = computed(() => liveOverlay()?.reasoning ?? msg().reasoning ?? "");
-          const isLastMessage = computed(() => globalIdx() === totalMessages() - 1);
-          const isStreamingThis = computed(
-            () => !isUser() && props.isGenerating() && isLastMessage(),
-          );
           const blocks = computed(() =>
             isStreamingThis()
-              ? parseStreamingBlocksCached(liveContent())
+              ? parseStreamingBlocksCached(liveContent(), `${msg().id}:content`)
               : parseCompletedBlocksCached(msg().id, liveContent()),
           );
           const showThink = computed(() => reasoningToggled()[msg().id] ?? processView() === "open");

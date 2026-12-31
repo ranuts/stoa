@@ -11,20 +11,128 @@ import { mayControlScreen } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
 import { config, onShutdown } from "./host.ts";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
-import { bgraToBmp, LocalRfbClient, RfbError } from "./rfb-client.ts";
+import { buildBmpHeader, LocalRfbClient, RfbError } from "./rfb-client.ts";
 import { DATA_DIR, getRfbCredentials, hasRfbCredentials, isScreenShared } from "./settings.ts";
 import { errorText } from "./util.ts";
 
 const execFileAsync = promisify(execFile);
 const rfbClient = new LocalRfbClient(5900);
 let frameSeq = 0;
+let lastRfbEncoded: { rev: number; hash: string; dataUrl: string; width: number; height: number } | null = null;
+let rfbOwnerVerifiedAt = 0;
 
 export function resetRfbClient(): void {
   rfbClient.disconnect();
+  lastRfbEncoded = null;
+  rfbOwnerVerifiedAt = 0;
 }
 
 export function allowRfbLogin(): void {
   rfbClient.allowLogin();
+  lastRfbEncoded = null;
+  rfbOwnerVerifiedAt = 0;
+}
+
+const ALLOWED_RFB_DAEMON_RE = /^(?:launchd|screensharingd|AppleVNCServer)$/i;
+
+export interface Port5900Listener {
+  proto: string;
+  localAddr: string;
+  pid: number;
+}
+
+/**
+ * Parses `/usr/sbin/netstat -anv -p tcp` output for LISTEN sockets bound to port 5900
+ * on addresses reachable via loopback (`*`, `127.0.0.1`, `0.0.0.0`, `::`, `::1`).
+ * Exported for unit testing.
+ */
+export function parseMacPort5900Listeners(netstatOut: string): Port5900Listener[] {
+  const listeners: Port5900Listener[] = [];
+  for (const line of netstatOut.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("tcp")) continue;
+    const cols = trimmed.split(/\s+/);
+    // Proto Recv-Q Send-Q LocalAddress ForeignAddress State rxbytes txbytes rhiwat shiwat process:pid ...
+    if (cols.length < 11) continue;
+    const proto = cols[0];
+    const localAddr = cols[3];
+    const state = cols[5];
+    if (state !== "LISTEN" || !localAddr.endsWith(".5900")) continue;
+    const host = localAddr.slice(0, -".5900".length);
+    if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::") continue;
+    const procPid = cols[10];
+    const colon = procPid.lastIndexOf(":");
+    if (colon <= 0) continue;
+    const pid = Number.parseInt(procPid.slice(colon + 1), 10);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    listeners.push({ proto, localAddr, pid });
+  }
+  return listeners;
+}
+
+/**
+ * Verifies that TCP port 5900 is owned exclusively by root's macOS Screen Sharing / launchd before
+ * sending Mac login credentials over RFB, preventing an unprivileged local listener (including a
+ * more-specific `127.0.0.1:5900` bind shadowing root's `*:5900`) from stealing passwords.
+ * Uses `/usr/sbin/netstat -anv -p tcp` + `/bin/ps` because unprivileged `lsof` cannot see root sockets on macOS.
+ */
+async function verifyMacScreenSharingOwner(): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  if (Date.now() - rfbOwnerVerifiedAt < 5000) return true;
+  try {
+    const { stdout } = await execFileAsync("/usr/sbin/netstat", ["-anv", "-p", "tcp"], {
+      timeout: 2000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const listeners = parseMacPort5900Listeners(stdout);
+    if (listeners.length === 0) {
+      rfbOwnerVerifiedAt = 0;
+      return false;
+    }
+    const uniquePids = [...new Set(listeners.map((l) => l.pid))];
+    const { stdout: psOut } = await execFileAsync(
+      "/bin/ps",
+      ["-o", "pid=,uid=,comm=", "-p", uniquePids.join(",")],
+      { timeout: 1500 },
+    );
+    const verifiedRootPids = new Set<number>();
+    for (const line of psOut.split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+      if (!m) continue;
+      const pid = Number.parseInt(m[1], 10);
+      const uid = Number.parseInt(m[2], 10);
+      const commBase = path.basename(m[3].trim());
+      if (uid === 0 && ALLOWED_RFB_DAEMON_RE.test(commBase)) {
+        verifiedRootPids.add(pid);
+      }
+    }
+    // Every loopback/wildcard port 5900 listener must be a verified root Screen Sharing daemon,
+    // and at least one must cover IPv4 (`127.0.0.1:5900`) where LocalRfbClient connects.
+    const allTrusted = listeners.every((l) => verifiedRootPids.has(l.pid));
+    const hasIpv4 = listeners.some(
+      (l) =>
+        (l.proto === "tcp4" || l.proto === "tcp46") &&
+        (l.localAddr === "*.5900" || l.localAddr === "127.0.0.1.5900" || l.localAddr === "0.0.0.0.5900"),
+    );
+    if (allTrusted && hasIpv4) {
+      rfbOwnerVerifiedAt = Date.now();
+      return true;
+    }
+  } catch {
+    // Fall through to false (fail closed)
+  }
+  rfbOwnerVerifiedAt = 0;
+  return false;
+}
+
+/** Writes the 54-byte BMP header and BGRA framebuffer directly via scatter-gather I/O (zero full-frame copy). */
+async function writeBmpZeroCopy(filePath: string, width: number, height: number, bgra: Buffer): Promise<void> {
+  const fh = await fs.open(filePath, "w", 0o600);
+  try {
+    await fh.writev([buildBmpHeader(width, height, bgra.length), bgra]);
+  } finally {
+    await fh.close();
+  }
 }
 
 /** What the failed program printed says more than the exit status. */
@@ -261,8 +369,30 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
 
     if (hasRfbCredentials()) {
       try {
+        if (!(await verifyMacScreenSharingOwner())) {
+          throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
+        }
         const frame = await rfbClient.captureFrame(getRfbCredentials());
-        await fs.writeFile(bmpFile, bgraToBmp(frame.width, frame.height, frame.bgra));
+        if (!frame.changed && lastRfbEncoded && lastRfbEncoded.rev === frame.rev) {
+          if (previousHash && lastRfbEncoded.hash === previousHash) {
+            return {
+              unchanged: true,
+              hash: lastRfbEncoded.hash,
+              dataUrl: "",
+              width: lastRfbEncoded.width,
+              height: lastRfbEncoded.height,
+              ts: Date.now(),
+            };
+          }
+          return {
+            dataUrl: lastRfbEncoded.dataUrl,
+            hash: lastRfbEncoded.hash,
+            width: lastRfbEncoded.width,
+            height: lastRfbEncoded.height,
+            ts: Date.now(),
+          };
+        }
+        await writeBmpZeroCopy(bmpFile, frame.width, frame.height, frame.bgra);
         await execFileAsync(
           "/usr/bin/sips",
           ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "58", bmpFile, "--out", tmpFile],
@@ -274,17 +404,21 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
           .update(`rfb:${frame.width}x${frame.height}:`)
           .update(buf)
           .digest("hex");
+        const dataUrl = `data:image/jpeg;base64,${buf.toString("base64")}`;
+        lastRfbEncoded = { rev: frame.rev, hash, dataUrl, width: frame.width, height: frame.height };
         if (previousHash && hash === previousHash) {
           return { unchanged: true, hash, dataUrl: "", width: frame.width, height: frame.height, ts: Date.now() };
         }
         return {
-          dataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+          dataUrl,
           hash,
           width: frame.width,
           height: frame.height,
           ts: Date.now(),
         };
       } catch (err) {
+        lastRfbEncoded = null;
+        rfbOwnerVerifiedAt = 0;
         hasLoginFailed = isLoginFailure(err);
         if (hasLoginFailed && (await isMacLocked())) return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
         rfbUnavailableReason = err instanceof Error ? err.message : String(err);
@@ -481,6 +615,9 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
     wakeMacDisplay(25);
     if (hasRfbCredentials()) {
       try {
+        if (!(await verifyMacScreenSharingOwner())) {
+          throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
+        }
         const creds = getRfbCredentials();
         if (action === "click" || action === "double_click" || action === "right_click") {
           const rawX = Number(cmd.x ?? 0.5);
@@ -509,6 +646,7 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
           return sent ? { ok: true } : { ok: false, error: `Unsupported key: ${key}` };
         }
       } catch (err) {
+        rfbOwnerVerifiedAt = 0;
         // JXA below types into the user's own desktop, never into the lock screen the phone may be looking at
         const isLocked = await isMacLocked();
         const refusal = refusalOf(cmd);

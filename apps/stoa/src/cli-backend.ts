@@ -1600,6 +1600,8 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
   if (!driver) {
     throw new Error(`Unknown CLI agent driver: ${params.agent}`);
   }
+  // Enforce the home-folder boundary before probing or starting any CLI binary.
+  const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
   const def = driver.definition;
   const [binaryPath, acpBinaryPath] = await Promise.all([
     host.find(def.binaryName).then((found) => found.path),
@@ -1624,7 +1626,6 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
   // ACP-First: prefer persistent JSON-RPC 2.0 Agent Client Protocol (real-time tool events,
   // plans, native images, and bidirectional HITL permission prompts) whenever an ACP binary exists.
   if (acpBinaryPath && def.acp) {
-    const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
     const launch: AcpServerLaunchSpec = {
       key: def.id,
       binaryPath: acpBinaryPath,
@@ -1753,7 +1754,6 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
 
     const startedAt = Date.now();
     const IDLE_TIMEOUT_MS = 5 * 60_000;
-    const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
 
     return new Promise<StreamChatResult>((resolve, reject) => {
       if (params.signal?.aborted) {

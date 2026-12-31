@@ -288,19 +288,32 @@ export function SettingsHost(props: SettingsHostProps) {
           store.memories.update((list) => list.filter((m) => m.id !== id))
         }
         engineBackend={store.engineBackend}
-        onToggleBackend={() =>
-          store.engineBackend.set(store.engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
-        }
+        onToggleBackend={() => {
+          store.engineBackend.set(store.engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp");
+          if (store.runningModelId()) showNotice(tr(store.locale(), "notices.engineRestartNeeded"));
+        }}
         contextMode={store.contextMode}
-        onSelectContextMode={(mode) => store.contextMode.set(mode)}
+        onSelectContextMode={(mode) => {
+          store.contextMode.set(mode);
+          if (store.runningModelId()) showNotice(tr(store.locale(), "notices.engineRestartNeeded"));
+        }}
         specMode={store.specMode}
-        onSelectSpecMode={(mode) => store.specMode.set(mode)}
+        onSelectSpecMode={(mode) => {
+          store.specMode.set(mode);
+          if (store.runningModelId()) showNotice(tr(store.locale(), "notices.engineRestartNeeded"));
+        }}
         ecoMode={store.ecoMode}
-        onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
+        onToggleEcoMode={() => {
+          store.ecoMode.update((v) => !v);
+          if (store.runningModelId()) showNotice(tr(store.locale(), "notices.engineRestartNeeded"));
+        }}
         idleUnloadMins={store.idleUnloadMins}
         onSelectIdleUnload={(mins) => store.idleUnloadMins.set(mins)}
         cpuMoeOffload={store.cpuMoeOffload}
-        onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}
+        onToggleCpuMoe={() => {
+          store.cpuMoeOffload.update((v) => !v);
+          if (store.runningModelId()) showNotice(tr(store.locale(), "notices.engineRestartNeeded"));
+        }}
         autoRoute={store.autoRoute}
         onToggleAutoRoute={() => store.autoRoute.update((v) => !v)}
         localRag={store.localRag}

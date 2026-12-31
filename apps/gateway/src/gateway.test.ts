@@ -823,6 +823,8 @@ const execFile = (program, args, _options, done) => {
   const code = args.join(" ");
   let stdout = "{}";
   if (program.endsWith("pbpaste")) stdout = readFileSync(CLIPBOARD, "utf8");
+  if (program.endsWith("netstat")) stdout = "tcp4 0 0 *.5900 *.* LISTEN 0 0 131072 131072 launchd:1 00180\\n";
+  if (program.endsWith("ps")) stdout = "    1     0 /sbin/launchd\\n";
   if (code.includes("key code 9 ")) appendFileSync(${JSON.stringify(path.join(dir, "pasted.log"))}, readFileSync(CLIPBOARD, "utf8") + "\\n");
   if (code.includes("CGSessionCopyCurrentDictionary")) appendFileSync(${JSON.stringify(path.join(dir, "lock-checks.log"))}, "check\\n");
   if (program.endsWith("screencapture")) writeFileSync(args.at(-1), Buffer.alloc(30000, 9));

@@ -213,11 +213,24 @@ export function MemoryTab(props: SettingsModalProps) {
                         {describeSkill(sk(), props.locale()).desc}
                       </Text>
                     </View>
-                    <ConfirmActionButton
-                      label={L("common.delete")}
-                      confirmLabel={L("common.deleteShort")}
-                      onConfirm={() => props.onDeleteCustomSkill(sk().id)}
-                    />
+                    <If
+                      when={!sk().id.startsWith("skill-builtin-") && !sk().id.startsWith("skill-user-")}
+                      else={
+                        <View class="shrink-0 px-2 py-0.5 rounded-md bg-muted">
+                          <Text class="text-xs text-muted-foreground">
+                            {sk().id.startsWith("skill-user-")
+                              ? L("settings.skillLocalFile")
+                              : L("settings.skillBuiltIn")}
+                          </Text>
+                        </View>
+                      }
+                    >
+                      <ConfirmActionButton
+                        label={L("common.delete")}
+                        confirmLabel={L("common.deleteShort")}
+                        onConfirm={() => props.onDeleteCustomSkill(sk().id)}
+                      />
+                    </If>
                   </View>
                 )}
               </Each>

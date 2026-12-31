@@ -590,7 +590,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 >
                   <Text
                     class={`text-xs font-medium ${
-                      props.enableThinking() ? "text-accent" : "text-muted-foreground"
+                      props.enableThinking() ? "text-accent dark:text-foreground" : "text-muted-foreground"
                     }`}
                   >
                     {props.enableThinking() ? L("common.on") : L("common.off")}
@@ -677,7 +677,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             >
               <Text
                 class={`text-xs font-medium ${
-                  props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
+                  props.webSearchEnabled() ? "text-accent dark:text-foreground" : "text-muted-foreground"
                 }`}
               >
                 {props.webSearchEnabled() ? L("common.on") : L("common.off")}
@@ -815,7 +815,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 <Text class="text-sm font-medium text-foreground">{L("composer.webSearchMenu")}</Text>
               </View>
               <View class={`px-2 py-0.5 rounded-full ${props.webSearchEnabled() ? "bg-accent/15" : "bg-secondary"}`}>
-                <Text class={`text-xs font-medium ${props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"}`}>
+                <Text class={`text-xs font-medium ${props.webSearchEnabled() ? "text-accent dark:text-foreground" : "text-muted-foreground"}`}>
                   {props.webSearchEnabled() ? L("common.on") : L("common.off")}
                 </Text>
               </View>
@@ -834,7 +834,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                     <Text class="text-sm font-medium text-foreground">{L("common.thinking")}</Text>
                   </View>
                   <View class={`px-2 py-0.5 rounded-full ${props.enableThinking() ? "bg-accent/15" : "bg-secondary"}`}>
-                    <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent" : "text-muted-foreground"}`}>
+                    <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent dark:text-foreground" : "text-muted-foreground"}`}>
                       {props.enableThinking() ? L("common.on") : L("common.off")}
                     </Text>
                   </View>

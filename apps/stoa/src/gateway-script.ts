@@ -12,6 +12,9 @@ function envelopeAad(kind, delta) {
 }
 var keyCache = new Map;
 function bytesToBase64(bytes) {
+  const native = bytes;
+  if (typeof native.toBase64 === "function")
+    return native.toBase64();
   const CHUNK = 8192;
   const parts = [];
   for (let i = 0;i < bytes.length; i += CHUNK) {
@@ -22,7 +25,11 @@ function bytesToBase64(bytes) {
 function base64ToBytes(b64) {
   const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
   const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - norm.length % 4);
-  const binary = atob(norm + pad);
+  const padded = norm + pad;
+  const ctor = Uint8Array;
+  if (typeof ctor.fromBase64 === "function")
+    return ctor.fromBase64(padded);
+  const binary = atob(padded);
   const out = new Uint8Array(binary.length);
   for (let i = 0;i < binary.length; i++) {
     out[i] = binary.charCodeAt(i);
@@ -107,6 +114,8 @@ function changed(now, before, partOf) {
     const old = known.get(item.id);
     if (!old)
       return item;
+    if (old === item)
+      return item.id;
     return JSON.stringify(old) === JSON.stringify(item) ? item.id : partOf(item, old);
   });
 }
@@ -1139,10 +1148,10 @@ function encryptVncChallenge(password, challenge) {
   };
   return Buffer.concat([encBlock(challenge.subarray(0, 8)), encBlock(challenge.subarray(8, 16))]);
 }
-function bgraToBmp(width, height, bgra) {
+function buildBmpHeader(width, height, bgraBytes) {
   const header = Buffer.alloc(54, 0);
   header.write("BM", 0, 2, "ascii");
-  header.writeUInt32LE(54 + bgra.length, 2);
+  header.writeUInt32LE(54 + bgraBytes, 2);
   header.writeUInt32LE(54, 10);
   header.writeUInt32LE(40, 14);
   header.writeInt32LE(width, 18);
@@ -1150,8 +1159,8 @@ function bgraToBmp(width, height, bgra) {
   header.writeUInt16LE(1, 26);
   header.writeUInt16LE(32, 28);
   header.writeUInt32LE(0, 30);
-  header.writeUInt32LE(bgra.length, 34);
-  return Buffer.concat([header, bgra]);
+  header.writeUInt32LE(bgraBytes, 34);
+  return header;
 }
 var RFB_SPECIAL_KEYSYMS = {
   Return: 65293,
@@ -1286,6 +1295,7 @@ class LocalRfbClient {
   height = 0;
   bgra = Buffer.alloc(0);
   hasFullFrame = false;
+  frameRev = 0;
   idleTimer = null;
   opQueue = Promise.resolve();
   host = "127.0.0.1";
@@ -1318,6 +1328,7 @@ class LocalRfbClient {
     this.socket = null;
     this.reader = null;
     this.hasFullFrame = false;
+    this.frameRev = 0;
   }
   enqueue(fn) {
     let result;
@@ -1402,13 +1413,23 @@ class LocalRfbClient {
         const primeBuf = await reader.readExact(keyLen, 3000);
         const peerPubBuf = await reader.readExact(keyLen, 3000);
         const prime = bytesToBigIntBE(primeBuf);
-        if (prime <= 2n) {
+        if (prime < 1n << 120n || (prime & 1n) === 0n) {
           throw new RfbError("protocol", "Invalid Apple DH prime");
         }
+        if (gen < 2n || gen >= prime - 1n) {
+          throw new RfbError("protocol", "Invalid Apple DH generator");
+        }
         const peerPub = bytesToBigIntBE(peerPubBuf);
+        if (peerPub <= 1n || peerPub >= prime - 1n) {
+          throw new RfbError("protocol", "Invalid Apple DH peer public key");
+        }
         const priv = bytesToBigIntBE(crypto3.randomBytes(keyLen)) % (prime - 2n) + 1n;
+        const sharedNum = modPow(peerPub, priv, prime);
+        if (sharedNum <= 1n) {
+          throw new RfbError("protocol", "Degenerate Apple DH shared secret");
+        }
         const clientPub = bigIntToBytesBE(modPow(gen, priv, prime), keyLen);
-        const shared = bigIntToBytesBE(modPow(peerPub, priv, prime), keyLen);
+        const shared = bigIntToBytesBE(sharedNum, keyLen);
         const encCreds = encryptAppleDhCredentials(creds.username, creds.password, shared);
         sock.write(Buffer.concat([encCreds, clientPub]));
       } else if (chosen === SEC_VNC_AUTH) {
@@ -1541,13 +1562,15 @@ class LocalRfbClient {
             throw err;
           });
           if (!typeBuf) {
-            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+            this.touchIdle();
+            return { width: this.width, height: this.height, bgra: this.bgra, rev: this.frameRev, changed: false };
           }
           const msgType = typeBuf[0];
           if (msgType === 0) {
             const hdr = await reader.readExact(3, 4000);
             const numRects = hdr.readUInt16BE(1);
             let resized = false;
+            let pixelDirty = false;
             for (let i = 0;i < numRects; i++) {
               const r = await reader.readExact(12, 4000);
               const rx = r.readUInt16BE(0);
@@ -1562,6 +1585,7 @@ class LocalRfbClient {
                   this.bgra = Buffer.alloc(rw * rh * 4, 0);
                   this.hasFullFrame = false;
                   resized = true;
+                  pixelDirty = true;
                 }
               } else if (enc === ENCODING_RAW) {
                 const byteLen = rw * rh * 4;
@@ -1570,6 +1594,7 @@ class LocalRfbClient {
                 }
                 const pixels = await reader.readExact(byteLen, 5000);
                 this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+                pixelDirty = true;
               } else if (enc === ENCODING_ZLIB) {
                 const byteLen = rw * rh * 4;
                 if (byteLen > 128 * 1024 * 1024) {
@@ -1583,6 +1608,7 @@ class LocalRfbClient {
                 const compressed = await reader.readExact(compLen, 5000);
                 const pixels = await this.inflateZlib(compressed, byteLen);
                 this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+                pixelDirty = true;
               } else {
                 throw new RfbError("protocol", \`Unsupported RFB encoding: \${enc}\`);
               }
@@ -1596,9 +1622,18 @@ class LocalRfbClient {
               sock.write(fullReq);
               continue;
             }
+            const changed = !this.hasFullFrame || pixelDirty;
+            if (changed)
+              this.frameRev++;
             this.hasFullFrame = true;
             this.touchIdle();
-            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+            return {
+              width: this.width,
+              height: this.height,
+              bgra: this.bgra,
+              rev: this.frameRev,
+              changed
+            };
           } else if (msgType === 1) {
             const hdr = await reader.readExact(5, 3000);
             const count = hdr.readUInt16BE(3);
@@ -1612,7 +1647,7 @@ class LocalRfbClient {
             throw new RfbError("protocol", \`Unknown RFB server message type: \${msgType}\`);
           }
         }
-        return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+        return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
       } catch (err) {
         this.disconnect();
         throw err;
@@ -1784,11 +1819,95 @@ function hasToken(req, token) {
 var execFileAsync = promisify(execFile);
 var rfbClient = new LocalRfbClient(5900);
 var frameSeq = 0;
+var lastRfbEncoded = null;
+var rfbOwnerVerifiedAt = 0;
 function resetRfbClient() {
   rfbClient.disconnect();
+  lastRfbEncoded = null;
+  rfbOwnerVerifiedAt = 0;
 }
 function allowRfbLogin() {
   rfbClient.allowLogin();
+  lastRfbEncoded = null;
+  rfbOwnerVerifiedAt = 0;
+}
+var ALLOWED_RFB_DAEMON_RE = /^(?:launchd|screensharingd|AppleVNCServer)$/i;
+function parseMacPort5900Listeners(netstatOut) {
+  const listeners = [];
+  for (const line of netstatOut.split(\`
+\`)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("tcp"))
+      continue;
+    const cols = trimmed.split(/\\s+/);
+    if (cols.length < 11)
+      continue;
+    const proto = cols[0];
+    const localAddr = cols[3];
+    const state = cols[5];
+    if (state !== "LISTEN" || !localAddr.endsWith(".5900"))
+      continue;
+    const host = localAddr.slice(0, -".5900".length);
+    if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::")
+      continue;
+    const procPid = cols[10];
+    const colon = procPid.lastIndexOf(":");
+    if (colon <= 0)
+      continue;
+    const pid = Number.parseInt(procPid.slice(colon + 1), 10);
+    if (!Number.isInteger(pid) || pid <= 0)
+      continue;
+    listeners.push({ proto, localAddr, pid });
+  }
+  return listeners;
+}
+async function verifyMacScreenSharingOwner() {
+  if (process3.platform !== "darwin")
+    return false;
+  if (Date.now() - rfbOwnerVerifiedAt < 5000)
+    return true;
+  try {
+    const { stdout } = await execFileAsync("/usr/sbin/netstat", ["-anv", "-p", "tcp"], {
+      timeout: 2000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    const listeners = parseMacPort5900Listeners(stdout);
+    if (listeners.length === 0) {
+      rfbOwnerVerifiedAt = 0;
+      return false;
+    }
+    const uniquePids = [...new Set(listeners.map((l) => l.pid))];
+    const { stdout: psOut } = await execFileAsync("/bin/ps", ["-o", "pid=,uid=,comm=", "-p", uniquePids.join(",")], { timeout: 1500 });
+    const verifiedRootPids = new Set;
+    for (const line of psOut.split(\`
+\`)) {
+      const m = /^\\s*(\\d+)\\s+(\\d+)\\s+(.+?)\\s*$/.exec(line);
+      if (!m)
+        continue;
+      const pid = Number.parseInt(m[1], 10);
+      const uid = Number.parseInt(m[2], 10);
+      const commBase = path.basename(m[3].trim());
+      if (uid === 0 && ALLOWED_RFB_DAEMON_RE.test(commBase)) {
+        verifiedRootPids.add(pid);
+      }
+    }
+    const allTrusted = listeners.every((l) => verifiedRootPids.has(l.pid));
+    const hasIpv4 = listeners.some((l) => (l.proto === "tcp4" || l.proto === "tcp46") && (l.localAddr === "*.5900" || l.localAddr === "127.0.0.1.5900" || l.localAddr === "0.0.0.0.5900"));
+    if (allTrusted && hasIpv4) {
+      rfbOwnerVerifiedAt = Date.now();
+      return true;
+    }
+  } catch {}
+  rfbOwnerVerifiedAt = 0;
+  return false;
+}
+async function writeBmpZeroCopy(filePath, width, height, bgra) {
+  const fh = await fs.open(filePath, "w", 384);
+  try {
+    await fh.writev([buildBmpHeader(width, height, bgra.length), bgra]);
+  } finally {
+    await fh.close();
+  }
 }
 var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
@@ -1975,22 +2094,48 @@ async function capture(previousHash) {
     }
     if (hasRfbCredentials()) {
       try {
+        if (!await verifyMacScreenSharingOwner()) {
+          throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
+        }
         const frame = await rfbClient.captureFrame(getRfbCredentials());
-        await fs.writeFile(bmpFile, bgraToBmp(frame.width, frame.height, frame.bgra));
+        if (!frame.changed && lastRfbEncoded && lastRfbEncoded.rev === frame.rev) {
+          if (previousHash && lastRfbEncoded.hash === previousHash) {
+            return {
+              unchanged: true,
+              hash: lastRfbEncoded.hash,
+              dataUrl: "",
+              width: lastRfbEncoded.width,
+              height: lastRfbEncoded.height,
+              ts: Date.now()
+            };
+          }
+          return {
+            dataUrl: lastRfbEncoded.dataUrl,
+            hash: lastRfbEncoded.hash,
+            width: lastRfbEncoded.width,
+            height: lastRfbEncoded.height,
+            ts: Date.now()
+          };
+        }
+        await writeBmpZeroCopy(bmpFile, frame.width, frame.height, frame.bgra);
         await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "58", bmpFile, "--out", tmpFile], { timeout: 4000 });
         const buf = await fs.readFile(tmpFile);
         const hash = crypto5.createHash("sha1").update(\`rfb:\${frame.width}x\${frame.height}:\`).update(buf).digest("hex");
+        const dataUrl = \`data:image/jpeg;base64,\${buf.toString("base64")}\`;
+        lastRfbEncoded = { rev: frame.rev, hash, dataUrl, width: frame.width, height: frame.height };
         if (previousHash && hash === previousHash) {
           return { unchanged: true, hash, dataUrl: "", width: frame.width, height: frame.height, ts: Date.now() };
         }
         return {
-          dataUrl: \`data:image/jpeg;base64,\${buf.toString("base64")}\`,
+          dataUrl,
           hash,
           width: frame.width,
           height: frame.height,
           ts: Date.now()
         };
       } catch (err) {
+        lastRfbEncoded = null;
+        rfbOwnerVerifiedAt = 0;
         hasLoginFailed = isLoginFailure(err);
         if (hasLoginFailed && await isMacLocked())
           return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
@@ -2203,6 +2348,9 @@ async function executeScreenInputSerial(cmd) {
     wakeMacDisplay(25);
     if (hasRfbCredentials()) {
       try {
+        if (!await verifyMacScreenSharingOwner()) {
+          throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
+        }
         const creds = getRfbCredentials();
         if (action === "click" || action === "double_click" || action === "right_click") {
           const rawX = Number(cmd.x ?? 0.5);
@@ -2233,6 +2381,7 @@ async function executeScreenInputSerial(cmd) {
           return sent ? { ok: true } : { ok: false, error: \`Unsupported key: \${key}\` };
         }
       } catch (err) {
+        rfbOwnerVerifiedAt = 0;
         const isLocked = await isMacLocked();
         const refusal = refusalOf(cmd);
         if (refusal)

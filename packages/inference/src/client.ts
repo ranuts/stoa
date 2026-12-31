@@ -483,6 +483,18 @@ function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unkn
   if (typeof out.reasoning_content === "string") {
     out.reasoning_content = maskSecretsForCloud(out.reasoning_content).text;
   }
+  if (Array.isArray(out.reasoning_details)) {
+    out.reasoning_details = out.reasoning_details.map((block) => {
+      if (!block || typeof block !== "object") return block;
+      const b = { ...(block as Record<string, unknown>) };
+      // Preserve opaque encrypted reasoning tokens intact, but redact cleartext reasoning fields.
+      if (b.type === "reasoning.encrypted") return b;
+      if (typeof b.text === "string") b.text = maskSecretsForCloud(b.text).text;
+      if (typeof b.summary === "string") b.summary = maskSecretsForCloud(b.summary).text;
+      if (typeof b.content === "string") b.content = maskSecretsForCloud(b.content).text;
+      return b;
+    });
+  }
   if (Array.isArray(out.content)) {
     out.content = out.content.map((block) => {
       if (!block || typeof block !== "object") return block;

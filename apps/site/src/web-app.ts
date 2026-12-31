@@ -2,7 +2,7 @@ import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
 import "ranui/style";
 import { getTheme, initTheme, setTheme } from "ranui/theme";
-import { escapeHtml, renderMarkdown } from "./web-markdown";
+import { escapeHtml, renderMarkdown, renderMarkdownBlocks } from "./web-markdown";
 import {
   WEB_PROVIDERS,
   completeOpenRouterOAuthIfPresent,
@@ -52,8 +52,18 @@ let lang: Lang = loadLang();
 let settings: WebSettings = loadWebSettings(localStorage, sessionStorage);
 let threads: WebThread[] = syncThreads(localStorage, []);
 let activeThreadId: string = loadActiveThreadId();
-let draft = "";
-let attachments: WebAttachment[] = [];
+const draftsByThread = new Map<string, string>();
+const attachmentsByThread = new Map<string, WebAttachment[]>();
+const getDraft = (id = activeThreadId): string => draftsByThread.get(id) ?? "";
+const setDraft = (val: string, id = activeThreadId): void => {
+  if (val) draftsByThread.set(id, val);
+  else draftsByThread.delete(id);
+};
+const getAttachments = (id = activeThreadId): WebAttachment[] => attachmentsByThread.get(id) ?? [];
+const setAttachments = (list: WebAttachment[], id = activeThreadId): void => {
+  if (list.length > 0) attachmentsByThread.set(id, list);
+  else attachmentsByThread.delete(id);
+};
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
 let modelMenuOpen = false;
@@ -62,8 +72,41 @@ let settingsTab: SettingsTab = "cloud";
 let cmdOpen = false;
 let cmdQuery = "";
 let cmdActiveIdx = 0;
-/** The answer being written in the open conversation. */
-let live: { msg: WebMessage; abort: AbortController } | null = null;
+let modalReturnFocusSelector: string | null = null;
+
+function captureReturnFocusSelector(): string | null {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el || el === document.body) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const action = el.getAttribute("data-action");
+  if (action) return `[data-action="${CSS.escape(action)}"]`;
+  const thread = el.getAttribute("data-thread-id");
+  if (thread) return `[data-thread-id="${CSS.escape(thread)}"]`;
+  return null;
+}
+
+function restoreModalFocus(): void {
+  const sel = modalReturnFocusSelector;
+  modalReturnFocusSelector = null;
+  const target = sel ? (document.querySelector(sel) as HTMLElement | null) : null;
+  if (target) {
+    target.focus();
+  } else {
+    focusComposer();
+  }
+}
+
+function focusModalDialog(): void {
+  const card = document.querySelector(".modal-overlay.open .modal-card") as HTMLElement | null;
+  if (!card) return;
+  const first = card.querySelector<HTMLElement>(
+    'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+  );
+  first?.focus();
+}
+let lastSidebarHtml = "";
+/** The answer being written in a conversation (survives switching to view another thread). */
+let live: { threadId: string; msg: WebMessage; abort: AbortController } | null = null;
 let unsaved: Unsaved = null;
 
 function uid(): string {
@@ -124,7 +167,13 @@ function repaintThreads(before: WebThread): void {
     return;
   }
   const list = document.querySelector(".sb-threads");
-  if (list) list.innerHTML = renderThreadListHtml();
+  if (list) {
+    const nextHtml = renderThreadListHtml();
+    if (nextHtml !== lastSidebarHtml) {
+      lastSidebarHtml = nextHtml;
+      list.innerHTML = nextHtml;
+    }
+  }
   if (active === before) return;
   const title = document.querySelector(".tb-title-btn");
   if (title) title.textContent = active.title;
@@ -217,7 +266,6 @@ function toggleLang(): void {
 }
 
 function newThread(): void {
-  stopStreaming();
   const existingEmpty = threads.find((t) => t.messages.length === 0);
   if (existingEmpty) {
     activeThreadId = existingEmpty.id;
@@ -226,7 +274,6 @@ function newThread(): void {
     threads.unshift(t);
     activeThreadId = t.id;
   }
-  attachments = [];
   mobileSidebarOpen = false;
   saveThreads();
   render();
@@ -239,9 +286,7 @@ function selectThread(id: string): void {
     render();
     return;
   }
-  stopStreaming();
   activeThreadId = id;
-  attachments = [];
   mobileSidebarOpen = false;
   saveThreads();
   render();
@@ -250,7 +295,11 @@ function selectThread(id: string): void {
 function deleteThreads(ids: readonly string[], toast: string): void {
   const removed = threads.filter((t) => ids.includes(t.id));
   const wasActive = activeThreadId;
-  if (ids.includes(wasActive)) stopStreaming();
+  if (live && ids.includes(live.threadId)) stopStreaming();
+  for (const id of ids) {
+    draftsByThread.delete(id);
+    attachmentsByThread.delete(id);
+  }
   saveThreads({ remove: ids });
   render();
   showToast(toast, () => {
@@ -334,6 +383,8 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
   const all = Array.from(fileList);
   const files = all.slice(0, MAX_FILES_AT_ONCE);
   const skipped = all.slice(MAX_FILES_AT_ONCE).map((f) => f.name);
+  const targetThreadId = activeThreadId;
+  const added: WebAttachment[] = [];
   const cut: string[] = [];
   for (const file of files) {
     if (file.type.startsWith("image/")) {
@@ -349,7 +400,7 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
         reader.readAsDataURL(file);
       });
       if (dataUrl) {
-        attachments.push({ id: uid(), name: file.name || "pasted-image.png", kind: "image", dataUrl, size: file.size });
+        added.push({ id: uid(), name: file.name || "pasted-image.png", kind: "image", dataUrl, size: file.size });
       } else skipped.push(file.name);
     } else if (file.size <= MAX_TEXT_FILE_BYTES) {
       const textContent = await file.text().catch(() => "");
@@ -357,7 +408,7 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
       if (textContent && !textContent.includes("\0")) {
         const isCut = textContent.length > MAX_TEXT_CHARS;
         if (isCut) cut.push(file.name);
-        attachments.push({
+        added.push({
           id: uid(),
           name: file.name,
           kind: "text",
@@ -369,6 +420,9 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
       skipped.push(file.name);
     }
   }
+  if (added.length > 0) {
+    setAttachments([...getAttachments(targetThreadId), ...added], targetThreadId);
+  }
   const notes = [
     skipped.length > 0 ? COPY[lang].filesSkipped.replace("{names}", () => skipped.join(", ")) : "",
     cut.length > 0 ? COPY[lang].filesCut.replace("{names}", () => cut.join(", ")) : "",
@@ -378,9 +432,14 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
 }
 
 async function sendPrompt(overrideText?: string): Promise<void> {
-  if (live) return;
-  const text = (overrideText ?? draft).trim();
-  if (!text && attachments.length === 0) return;
+  if (live) {
+    showToast(COPY[lang].streamingWait);
+    return;
+  }
+  const currentDraft = getDraft();
+  const currentAttachments = getAttachments();
+  const text = (overrideText ?? currentDraft).trim();
+  if (!text && currentAttachments.length === 0) return;
 
   const thread = syncActiveThread();
   if (thread.messages.length === 0 && text) thread.title = text.replace(/\s+/g, " ").slice(0, 36);
@@ -389,7 +448,7 @@ async function sendPrompt(overrideText?: string): Promise<void> {
     id: uid(),
     role: "user",
     content: text,
-    attachments: attachments.length > 0 ? [...attachments] : undefined,
+    attachments: currentAttachments.length > 0 ? [...currentAttachments] : undefined,
     createdAt: Date.now(),
   });
 
@@ -397,8 +456,8 @@ async function sendPrompt(overrideText?: string): Promise<void> {
   thread.messages.push(assistantMsg);
   thread.updatedAt = Date.now();
 
-  if (overrideText === undefined) draft = "";
-  attachments = [];
+  if (overrideText === undefined) setDraft("", thread.id);
+  setAttachments([], thread.id);
   modelMenuOpen = false;
   await streamAnswer(thread, assistantMsg, text);
 }
@@ -419,7 +478,7 @@ function createAnswer(): WebMessage {
 /** Streams into `msg`, the last message of `thread`: a new answer, or the rest of one that was cut off. */
 async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string): Promise<void> {
   const abort = new AbortController();
-  const own = { msg, abort };
+  const own = { threadId: thread.id, msg, abort };
   live = own;
   let rafScheduled = false;
   const paint = () => {
@@ -427,7 +486,7 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
     rafScheduled = true;
     window.requestAnimationFrame(() => {
       rafScheduled = false;
-      if (live === own) updateStreamingMessageDom(msg);
+      if (live === own && activeThreadId === thread.id) updateStreamingMessageDom(msg);
     });
   };
   const answered = runAnswer(
@@ -485,7 +544,65 @@ async function continueLast(): Promise<void> {
 function updateStreamingMessageDom(msg: WebMessage): void {
   const container = document.getElementById(`msg-body-${msg.id}`);
   if (!container) return;
-  container.innerHTML = renderAssistantInnerHtml(msg, true);
+  const dict = COPY[lang];
+  // Incremental DOM update: keep settled Markdown blocks intact to preserve text selection and avoid layout thrashing.
+  let thinkEl = container.querySelector(":scope > details.thinking-box") as HTMLDetailsElement | null;
+  if (msg.reasoning) {
+    if (!thinkEl) {
+      thinkEl = document.createElement("details");
+      thinkEl.className = "thinking-box";
+      if (!msg.content) thinkEl.open = true;
+      thinkEl.innerHTML = `<summary></summary><div class="thinking-content"></div>`;
+      container.prepend(thinkEl);
+    }
+    const sum = thinkEl.querySelector("summary");
+    if (sum) sum.textContent = !msg.content ? dict.thinkingLive : dict.thinking;
+    const body = thinkEl.querySelector(".thinking-content");
+    if (body) body.textContent = msg.reasoning;
+  }
+
+  let blocksHost = container.querySelector(":scope > .md-stream-blocks") as HTMLElement | null;
+  if (!blocksHost) {
+    // Replace any initial server/first-render content cleanly once with a dedicated block container
+    for (const child of Array.from(container.children)) {
+      if (child !== thinkEl) child.remove();
+    }
+    blocksHost = document.createElement("div");
+    blocksHost.className = "md-stream-blocks";
+    container.appendChild(blocksHost);
+  }
+
+  const htmlBlocks = msg.content ? renderMarkdownBlocks(msg.content, dict.copy) : [];
+  const existing = blocksHost.children;
+  for (let i = 0; i < htmlBlocks.length; i++) {
+    const isTail = i === htmlBlocks.length - 1;
+    const nextHtml = isTail ? `${htmlBlocks[i]}<span class="stream-caret" aria-hidden="true"></span>` : htmlBlocks[i];
+    const slot = existing[i] as HTMLElement | undefined;
+    if (!slot) {
+      const wrap = document.createElement("div");
+      wrap.className = "md-stream-block";
+      wrap.dataset.rendered = nextHtml;
+      wrap.innerHTML = nextHtml;
+      blocksHost.appendChild(wrap);
+    } else if (slot.dataset.rendered !== nextHtml) {
+      slot.dataset.rendered = nextHtml;
+      slot.innerHTML = nextHtml;
+    }
+  }
+  while (blocksHost.children.length > htmlBlocks.length) {
+    blocksHost.lastElementChild?.remove();
+  }
+  if (htmlBlocks.length === 0) {
+    let caret = container.querySelector(":scope > .stream-caret");
+    if (!caret) {
+      caret = document.createElement("span");
+      caret.className = "stream-caret";
+      caret.setAttribute("aria-hidden", "true");
+      container.appendChild(caret);
+    }
+  } else {
+    container.querySelector(":scope > .stream-caret")?.remove();
+  }
   scrollToBottom(true);
 }
 
@@ -656,10 +773,12 @@ function renderModelPopoverHtml(): string {
 function renderComposerHtml(): string {
   const dict = COPY[lang];
   const ep = getActiveEndpointLabel(settings, lang);
-  const canSend = Boolean(draft.trim() || attachments.length > 0);
+  const currentDraft = getDraft();
+  const currentAttachments = getAttachments();
+  const canSend = Boolean(currentDraft.trim() || currentAttachments.length > 0);
   const chipsHtml =
-    attachments.length > 0
-      ? `<div class="composer-chips">${attachments
+    currentAttachments.length > 0
+      ? `<div class="composer-chips">${currentAttachments
           .map(
             (a) =>
               `<span class="composer-chip">${
@@ -672,9 +791,11 @@ function renderComposerHtml(): string {
   return `<div class="composer-card" id="composer-card">
     ${renderModelPopoverHtml()}
     ${chipsHtml}
-    <textarea id="composer-ta" class="composer-textarea" rows="1" placeholder="${escapeHtml(
+    <textarea id="composer-ta" class="composer-textarea" rows="1" aria-label="${escapeHtml(
       dict.placeholder,
-    )}">${escapeHtml(draft)}</textarea>
+    )}" placeholder="${escapeHtml(
+      dict.placeholder,
+    )}">${escapeHtml(currentDraft)}</textarea>
     <input id="file-picker" type="file" multiple accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.py,.rs,.go,.css,.html,.csv,.log" hidden />
     <div class="composer-bar">
       <div class="composer-bar-left">
@@ -783,7 +904,9 @@ function renderSettingsModalHtml(): string {
     tabBody = `
       <div>
         <label class="field-label" for="set-sys-prompt">${escapeHtml(dict.sysPromptLabel)}</label>
-        <textarea id="set-sys-prompt" class="field-textarea" rows="3" placeholder="You are a concise, precise assistant...">${escapeHtml(
+        <textarea id="set-sys-prompt" class="field-textarea" rows="3" placeholder="${escapeHtml(
+          dict.sysPromptPlaceholder,
+        )}">${escapeHtml(
           settings.systemPrompt,
         )}</textarea>
       </div>
@@ -813,9 +936,9 @@ function renderSettingsModalHtml(): string {
         <h2 class="modal-title">${escapeHtml(dict.settingsTitle)}</h2>
         <button type="button" class="tb-icon-btn" data-action="close-modals" aria-label="${escapeHtml(dict.close)}">${ICONS.close}</button>
       </div>
-      <div class="modal-tabs">
-        <button type="button" class="modal-tab${settingsTab === "cloud" ? " active" : ""}" data-settings-tab="cloud">${escapeHtml(dict.tabCloud)}</button>
-        <button type="button" class="modal-tab${settingsTab === "general" ? " active" : ""}" data-settings-tab="general">${escapeHtml(dict.tabGeneral)}</button>
+      <div class="modal-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="${settingsTab === "cloud"}" class="modal-tab${settingsTab === "cloud" ? " active" : ""}" data-settings-tab="cloud">${escapeHtml(dict.tabCloud)}</button>
+        <button type="button" role="tab" aria-selected="${settingsTab === "general"}" class="modal-tab${settingsTab === "general" ? " active" : ""}" data-settings-tab="general">${escapeHtml(dict.tabGeneral)}</button>
       </div>
       <div class="modal-body">${tabBody}</div>
     </div>
@@ -864,7 +987,9 @@ function renderCmdModalHtml(): string {
 
   return `<div class="modal-overlay open" data-close-modal="cmd">
     <div class="modal-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(dict.cmdPaletteLabel)}">
-      <input id="cmd-input" class="cmd-input" type="text" placeholder="${escapeHtml(
+      <input id="cmd-input" class="cmd-input" type="text" aria-label="${escapeHtml(
+        dict.cmdPaletteLabel,
+      )}" placeholder="${escapeHtml(
         dict.cmdPlaceholder,
       )}" value="${escapeHtml(cmdQuery)}" autocomplete="off" />
       <div class="cmd-list">${rowsHtml}</div>
@@ -891,8 +1016,10 @@ function renderThreadListHtml(): string {
                   (t) =>
                     `<div class="sb-thread-row${
                       t.id === activeThreadId ? " active" : ""
-                    }" role="button" tabindex="0" data-select-thread="${escapeHtml(t.id)}">
-                      <span class="sb-thread-title">${escapeHtml(t.title)}</span>
+                    }">
+                      <button type="button" class="sb-thread-select" data-select-thread="${escapeHtml(t.id)}">
+                        <span class="sb-thread-title">${escapeHtml(t.title)}</span>
+                      </button>
                       <span class="sb-thread-tools">
                         <button type="button" class="sb-mini-btn" data-export-thread="${escapeHtml(t.id)}" title="${escapeHtml(
                           dict.exportMd,
@@ -1096,7 +1223,7 @@ function render(): void {
           }
         </div>
         <div class="tb-right">
-          <a class="c-download-link" href="/download">
+          <a class="c-download-link" href="/download" aria-label="${escapeHtml(dict.getApp)}" title="${escapeHtml(dict.getApp)}">
             ${ICONS.download}
             <span>${escapeHtml(dict.getApp)}</span>
           </a>
@@ -1143,11 +1270,11 @@ function bindDynamicElements(): void {
   if (ta) {
     autoResizeTextarea(ta);
     ta.addEventListener("input", () => {
-      draft = ta.value;
+      setDraft(ta.value);
       autoResizeTextarea(ta);
       const sendBtn = document.querySelector(".composer-send");
       if (sendBtn && !live) {
-        sendBtn.classList.toggle("ready", Boolean(draft.trim() || attachments.length > 0));
+        sendBtn.classList.toggle("ready", Boolean(getDraft().trim() || getAttachments().length > 0));
       }
     });
     ta.addEventListener("keydown", (e) => {
@@ -1254,6 +1381,7 @@ document.addEventListener("click", (e) => {
     discardUnsavedSettingsIfOpen();
     cmdOpen = false;
     render();
+    restoreModalFocus();
     return;
   }
 
@@ -1297,7 +1425,7 @@ document.addEventListener("click", (e) => {
   const removeAtt = target.closest("[data-remove-att]") as HTMLElement | null;
   if (removeAtt) {
     const id = removeAtt.getAttribute("data-remove-att");
-    attachments = attachments.filter((a) => a.id !== id);
+    setAttachments(getAttachments().filter((a) => a.id !== id));
     render();
     return;
   }
@@ -1307,7 +1435,7 @@ document.addEventListener("click", (e) => {
     const idx = Number(starterBtn.getAttribute("data-starter-idx"));
     const starter = COPY[lang].starters[idx];
     if (starter) {
-      draft = starter.prompt;
+      setDraft(starter.prompt);
       render();
       focusComposer();
     }
@@ -1413,21 +1541,25 @@ function runAction(act: string): void {
       newThread();
       break;
     case "open-cmd":
+      if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
       cmdOpen = true;
       cmdQuery = "";
       cmdActiveIdx = 0;
       render();
       break;
     case "open-settings-cloud":
+      if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
       modelMenuOpen = false;
       settingsTab = "cloud";
       settingsOpen = true;
       render();
+      focusModalDialog();
       break;
     case "close-modals":
       discardUnsavedSettingsIfOpen();
       cmdOpen = false;
       render();
+      restoreModalFocus();
       break;
     case "toggle-theme":
       toggleTheme();
@@ -1485,6 +1617,7 @@ function runAction(act: string): void {
       if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
       render();
+      restoreModalFocus();
       break;
     }
     case "save-general": {
@@ -1498,6 +1631,7 @@ function runAction(act: string): void {
       if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
       render();
+      restoreModalFocus();
       break;
     }
     case "export-all":
@@ -1521,25 +1655,41 @@ function runAction(act: string): void {
 }
 
 document.addEventListener("keydown", (e) => {
-  const activeEl = e.target as HTMLElement | null;
-  if (
-    activeEl &&
-    activeEl.matches(".sb-thread-row[data-select-thread]") &&
-    (e.key === "Enter" || e.key === " ")
-  ) {
-    e.preventDefault();
-    const id = activeEl.getAttribute("data-select-thread");
-    if (id) selectThread(id);
-    return;
+  // Trap Tab focus inside open dialogs (Settings or Command Palette)
+  if (e.key === "Tab" && (settingsOpen || cmdOpen)) {
+    const dialog = document.querySelector(".modal-overlay.open .modal-card");
+    if (dialog) {
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+      }
+    }
   }
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
     cmdOpen = !cmdOpen;
     cmdQuery = "";
     cmdActiveIdx = 0;
     discardUnsavedSettingsIfOpen();
     render();
+    if (!cmdOpen) restoreModalFocus();
     return;
   }
   if (mod && e.key.toLowerCase() === "n") {
@@ -1554,18 +1704,26 @@ document.addEventListener("keydown", (e) => {
   }
   if (mod && e.key === ",") {
     e.preventDefault();
-    if (settingsOpen) discardUnsavedSettingsIfOpen();
-    else settingsOpen = true;
+    if (settingsOpen) {
+      discardUnsavedSettingsIfOpen();
+    } else {
+      if (!cmdOpen) modalReturnFocusSelector = captureReturnFocusSelector();
+      settingsOpen = true;
+    }
     cmdOpen = false;
     render();
+    if (settingsOpen) focusModalDialog();
+    else restoreModalFocus();
     return;
   }
   if (e.key === "Escape") {
     if (cmdOpen || settingsOpen || modelMenuOpen) {
+      const hadModal = cmdOpen || settingsOpen;
       cmdOpen = false;
       discardUnsavedSettingsIfOpen();
       modelMenuOpen = false;
       render();
+      if (hadModal) restoreModalFocus();
     } else if (live) {
       stopStreaming();
       render();

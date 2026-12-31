@@ -62,26 +62,28 @@ export interface RemoteBridgeController {
 
 /** What the phone shows of one computer must not stay while it talks to another, or to none. */
 export function leaveComputer(store: AppStore): void {
-  store.remoteConnected.set(false);
-  store.remoteLastError.set("");
-  store.remoteAvailableModels.set([]);
-  store.remoteModelName.set("");
-  store.remoteWorkspaceDir.set("");
-  store.remoteFolders.set(null);
-  store.remotePlaces.set({});
-  store.workActions.set({});
-  store.terminalSessions.set({ state: "idle", list: [] });
-  store.awaitedReports.set([]);
-  store.unconfirmedReports.set([]);
-  store.remoteRttMs.set(null);
-  store.runningIds.set([]);
-  store.queued.set([]);
-  store.overlays.set({});
-  store.approvals.set([]);
-  store.questions.set([]);
-  store.remoteWaitingIds.set([]);
-  // Privacy: the mirrored history leaves this device with its computer
-  restoreLocalSessions(store);
+  batch(() => {
+    store.remoteConnected.set(false);
+    store.remoteLastError.set("");
+    store.remoteAvailableModels.set([]);
+    store.remoteModelName.set("");
+    store.remoteWorkspaceDir.set("");
+    store.remoteFolders.set(null);
+    store.remotePlaces.set({});
+    store.workActions.set({});
+    store.terminalSessions.set({ state: "idle", list: [] });
+    store.awaitedReports.set([]);
+    store.unconfirmedReports.set([]);
+    store.remoteRttMs.set(null);
+    store.runningIds.set([]);
+    store.queued.set([]);
+    store.overlays.set({});
+    store.approvals.set([]);
+    store.questions.set([]);
+    store.remoteWaitingIds.set([]);
+    // Privacy: the mirrored history leaves this device with its computer
+    restoreLocalSessions(store);
+  });
 }
 
 /**

@@ -57,7 +57,10 @@ function SheetContent(props: BottomSheetProps) {
           props.sheetClass ??
           "w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
         }
-        style={{ ...rise.style, paddingBottom: Math.max(safeArea().bottom, minBottom) }}
+        style={{
+          ...rise.style,
+          paddingBottom: Math.max(safeArea().bottom, minBottom),
+        }}
         onPress={() => {}}
       >
         <If when={props.showHandle !== false || Boolean(props.header)}>

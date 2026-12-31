@@ -13,6 +13,7 @@ import {
   hydrateMessageImages,
   isLeftInFile,
   readStoredThread,
+  SAFE_CHARS,
   type StoredLines,
   type ThreadPart,
   writeStoredThread,
@@ -117,6 +118,8 @@ export interface PersistedState {
   composer: Record<string, ComposerInput>;
   /** Names of attachments that could not be read back, by thread. */
   lostAttachments?: Record<string, string[]>;
+  /** Ephemeral IDs of sessions actively streaming right now (not written to index.json). */
+  streamingSessionIds?: readonly string[];
   settings: PersistedSettings;
 }
 
@@ -385,6 +388,8 @@ function linesInParts(text: string, messages: ChatMessage[], parts: ThreadPart[]
   return lines;
 }
 
+const liveCheckpointPath = (tDir: string, id: string): string => `${tDir}/${safeThreadName(id)}.live.json`;
+
 /** Reads one thread. A missing file is an empty thread; an unreadable one throws. */
 async function loadThreadMessages(
   dir: string,
@@ -395,11 +400,27 @@ async function loadThreadMessages(
   if (!(await fs.exists(file))) return { messages: [], isIntact: false };
   const { text, parts } = await readStoredThread(file);
   const { messages, corrupted } = parseThreadLines(text);
+  // Merge any crash-time in-flight streaming sidecar checkpoint.
+  const liveFile = liveCheckpointPath(dir, id);
+  let hasLiveSidecar = false;
+  if (await fs.exists(liveFile).catch(() => false)) {
+    const liveRaw = await fs.readFile(liveFile, "utf8").catch(() => "");
+    const liveMsg = parseThreadLines(liveRaw).messages[0];
+    if (liveMsg) {
+      hasLiveSidecar = true;
+      const idx = messages.findIndex((m) => m.id === liveMsg.id);
+      if (idx >= 0) messages[idx] = liveMsg;
+      else messages.push(liveMsg);
+    }
+  }
   // The next save drops unparsable lines, so keep the original next to it.
   if (corrupted) await keepCorruptThread(dir, safeThreadFile(id), parts);
-  const lines = parts.length > 0 ? linesInParts(text, messages, parts) : undefined;
+  const lines = parts.length > 0 && !hasLiveSidecar ? linesInParts(text, messages, parts) : undefined;
   const isIntact =
-    !corrupted && (parts.length === 0 || lines !== undefined) && !messages.some((m) => m.images?.some(belongsInFile));
+    !corrupted &&
+    !hasLiveSidecar &&
+    (parts.length === 0 || lines !== undefined) &&
+    !messages.some((m) => m.images?.some(belongsInFile));
   if (isIntact && lines) for (const [i, m] of messages.entries()) savedLines.set(m, lines[i]);
   return {
     messages: await hydrateMessageImages(messages, dataDir),
@@ -417,8 +438,11 @@ async function keepCorruptThread(dir: string, name: string, parts: ThreadPart[])
   }
 }
 
-/** What each thread file holds. The lines are missing for a thread in one file that was only read so far. */
-const savedThreads = new Map<string, StoredLines & { messages: ChatMessage[]; isWritten?: boolean }>();
+/** What each thread file holds. `lines` always reflects `.jsonl`/`.part` on disk; `sidecarLine` tracks `<id>.live.json`. */
+const savedThreads = new Map<
+  string,
+  StoredLines & { messages: ChatMessage[]; isWritten?: boolean; sidecarLine?: string }
+>();
 // Counts what makes a read that is still under way say nothing about the files any more
 let filesChanged = 0;
 
@@ -805,6 +829,7 @@ export function deletePersistedThread(id: string): Promise<void> {
       const composer = composerFile(process.dataDir, id);
       const pictures = attachmentNamesIn(await fs.readFile(composer, "utf8").catch(() => ""));
       await fs.unlink(composer).catch(() => undefined);
+      await fs.unlink(liveCheckpointPath(tDir, id)).catch(() => undefined);
       pictures.push(...(await deleteStoredThread(tDir, safeThreadName(id))));
       if (!(await fs.exists(file).catch(() => true))) deletedThreads.delete(id);
       await deleteUnusedAttachments(process.dataDir, pictures);
@@ -870,7 +895,7 @@ export function savePersistedState(
         }
       };
       try {
-        await fs.mkdir(tDir, { recursive: true });
+        await fs.mkdir(tDir, { recursive: true, mode: 0o700 });
         const activeIds = new Set(state.sessions.map((s) => s.id));
         const detached: string[] = [];
         for (const { id, title } of state.sessions) {
@@ -918,16 +943,48 @@ export function savePersistedState(
           if (saved?.messages === messages) continue;
           await saveThreadPart(title, async () => {
             const lines = (await externalizeMessageImages(messages, dataDir)).map(lineOf);
+            const liveFile = liveCheckpointPath(tDir, id);
+            const lastMsg = messages.at(-1);
+            const lastLine = lines.at(-1) ?? "";
+            const isStreamingSession = state.streamingSessionIds?.includes(id) === true;
+            const partedCount = (saved?.parts ?? []).reduce((sum, p) => sum + p.lines, 0);
+            // Fast sidecar path: while a single trailing assistant message is actively streaming,
+            // write only that 1 JSON line to `<id>.live.json` instead of rewriting the whole `.jsonl` file every 3s.
+            // Keep `saved.lines` strictly reflecting `.jsonl`/`.part` on disk so parted threads never lose data,
+            // and flush into `.jsonl` as soon as streaming finishes or is stopped.
+            const canUseSidecar =
+              isStreamingSession &&
+              Boolean(saved?.lines && saved.isWritten && lastMsg?.role === "assistant" && lastMsg.interrupted) &&
+              lines.length > 0 &&
+              partedCount < lines.length &&
+              lastLine.length <= SAFE_CHARS &&
+              (saved!.lines!.length === lines.length || saved!.lines!.length === lines.length - 1) &&
+              lines.slice(0, -1).every((line, i) => line === saved!.lines![i]);
+            if (canUseSidecar) {
+              if (lastLine !== saved!.sidecarLine) {
+                await atomicWriteText(liveFile, lastLine);
+                savedThreads.set(id, { ...saved!, messages, sidecarLine: lastLine });
+              } else {
+                savedThreads.set(id, { ...saved!, messages });
+              }
+              return;
+            }
             const isSame =
-              saved?.lines?.length === lines.length && lines.every((line, i) => line === saved.lines?.[i]);
+              saved?.sidecarLine === undefined &&
+              saved?.lines?.length === lines.length &&
+              lines.every((line, i) => line === saved.lines?.[i]);
             const note = tr(state.settings.locale ?? "en", "storage.earlierPartNote");
             const parts = isSame ? saved.parts : await writeStoredThread(tDir, safeThreadName(id), lines, saved, note);
+            await fs.unlink(liveFile).catch(() => undefined);
             savedThreads.set(id, { messages, lines, parts, isWritten: true });
           });
         }
         // Most pictures leave the composer because they were sent; only look for the others on disk
         const isSent = (name: string) =>
-          [...savedThreads.values()].some(({ lines }) => lines?.some((line) => line.includes(name)));
+          [...savedThreads.values()].some(
+            ({ lines, sidecarLine }) =>
+              lines?.some((line) => line.includes(name)) || Boolean(sidecarLine?.includes(name)),
+          );
         await deleteUnusedAttachments(dataDir, detached.filter((name) => !isSent(name)));
       } catch {
         hasOtherFailure = true;

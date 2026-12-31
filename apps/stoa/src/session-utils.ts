@@ -37,7 +37,7 @@ export function forkSessionAtMessage(
   messageId: string,
   newId: string,
   suffix = " (copy)",
-): { forked: Session; draftText: string } | null {
+): { forked: Session; draftText: string; images: import("./types").ImageAttachment[] } | null {
   const idx = session.messages.findIndex((m) => m.id === messageId);
   if (idx < 0) return null;
   const target = session.messages[idx];
@@ -57,5 +57,6 @@ export function forkSessionAtMessage(
       target.role === "user"
         ? wholeRequest(target.content, session.messages[idx + 1]?.supplements)
         : target.content,
+    images: target.images ? [...target.images] : [],
   };
 }

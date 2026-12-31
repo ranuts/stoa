@@ -62,13 +62,42 @@ interface ParsedPart {
   blocks: ContentBlock[];
   lists?: OpenLists;
 }
-const prefixBlockCache = new Map<string, ParsedPart>();
-let lastSplitPrefix = "";
+interface StreamSlot {
+  lastSplitPrefix: string;
+  prefixBlockCache: Map<string, ParsedPart>;
+}
+const MAX_STREAM_SLOTS = 8;
+const MAX_PREFIXES_PER_SLOT = 4;
+const streamSlots = new Map<string, StreamSlot>();
 
-/** Releases cached streaming prefixes once a turn finishes or resets. */
-export function clearStreamingBlockCache(): void {
-  prefixBlockCache.clear();
-  lastSplitPrefix = "";
+function getOrCreateSlot(cacheKey: string): StreamSlot {
+  const existing = streamSlots.get(cacheKey);
+  if (existing) {
+    // Refresh LRU order
+    streamSlots.delete(cacheKey);
+    streamSlots.set(cacheKey, existing);
+    return existing;
+  }
+  if (streamSlots.size >= MAX_STREAM_SLOTS) {
+    const oldest = streamSlots.keys().next().value;
+    if (oldest !== undefined) streamSlots.delete(oldest);
+  }
+  const created: StreamSlot = { lastSplitPrefix: "", prefixBlockCache: new Map() };
+  streamSlots.set(cacheKey, created);
+  return created;
+}
+
+/** Releases cached streaming prefixes for one stream (by key/message id) or all streams. */
+export function clearStreamingBlockCache(cacheKey?: string): void {
+  if (!cacheKey) {
+    streamSlots.clear();
+    return;
+  }
+  streamSlots.delete(cacheKey);
+  const prefix = `${cacheKey}:`;
+  for (const key of Array.from(streamSlots.keys())) {
+    if (key.startsWith(prefix)) streamSlots.delete(key);
+  }
 }
 
 const FENCE_LINE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/;
@@ -112,13 +141,15 @@ function lastBlockEnd(text: string, from: number): number {
   return end;
 }
 
-export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
+export function parseStreamingBlocksCached(raw: string, cacheKey = "default"): ContentBlock[] {
   if (!raw) return [];
   const healed = remendStreamingMarkdown(raw);
+  const slot = getOrCreateSlot(cacheKey);
 
   // Locate the last top-level `\n\n` boundary outside fenced code blocks, continuing from the
   // previous boundary when this is the same message grown longer
-  const known = lastSplitPrefix && healed.startsWith(lastSplitPrefix) ? lastSplitPrefix.length : 0;
+  const known =
+    slot.lastSplitPrefix && healed.startsWith(slot.lastSplitPrefix) ? slot.lastSplitPrefix.length : 0;
   const splitIdx = Math.max(known, lastBlockEnd(healed, known));
 
   if (splitIdx <= 0) {
@@ -127,14 +158,14 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
 
   const completedPrefix = healed.slice(0, splitIdx);
   const openTail = healed.slice(splitIdx);
-  const prevPrefix = lastSplitPrefix;
-  lastSplitPrefix = completedPrefix;
+  const prevPrefix = slot.lastSplitPrefix;
+  slot.lastSplitPrefix = completedPrefix;
 
-  let prefix = prefixBlockCache.get(completedPrefix);
+  let prefix = slot.prefixBlockCache.get(completedPrefix);
   if (!prefix) {
     const before =
       prevPrefix && completedPrefix.startsWith(prevPrefix)
-        ? prefixBlockCache.get(prevPrefix)
+        ? slot.prefixBlockCache.get(prevPrefix)
         : undefined;
     if (before) {
       const added = parseContentPart(completedPrefix.slice(prevPrefix.length), before.lists);
@@ -142,11 +173,11 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
     } else {
       prefix = parseContentPart(completedPrefix);
     }
-    if (prefixBlockCache.size >= 6) {
-      const firstKey = prefixBlockCache.keys().next().value;
-      if (firstKey !== undefined) prefixBlockCache.delete(firstKey);
+    if (slot.prefixBlockCache.size >= MAX_PREFIXES_PER_SLOT) {
+      const firstKey = slot.prefixBlockCache.keys().next().value;
+      if (firstKey !== undefined) slot.prefixBlockCache.delete(firstKey);
     }
-    prefixBlockCache.set(completedPrefix, prefix);
+    slot.prefixBlockCache.set(completedPrefix, prefix);
   }
 
   if (!openTail.trim()) return prefix.blocks;

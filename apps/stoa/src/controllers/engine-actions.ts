@@ -63,7 +63,7 @@ import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils"
 import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
 import { inFolder } from "./session-actions";
-import type { Session } from "../types";
+import type { ImageAttachment, Session } from "../types";
 
 const PAIRING_RETRY_MIN_MS = 60_000;
 // Asking a locked keychain may show the system's unlock dialog, so not too often
@@ -74,7 +74,7 @@ export interface EngineActionHooks {
   store: AppStore;
   showNotice: ShowNotice;
   onActivity: () => void;
-  onSendPrompt: (text: string) => void;
+  onSendPrompt: (text: string, images?: ImageAttachment[]) => void;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
 }
 
@@ -116,7 +116,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       store.temperature.set(p.temperature);
       store.systemPrompt.set(p.systemPrompt);
     });
-    showNotice(`${store.t().agentPreset}: ${p.label}`);
+    const PRESET_LABELS: Record<string, I18nKey> = {
+      fast: "presets.fast",
+      deep: "presets.deep",
+      extract: "presets.extract",
+      review: "presets.review",
+    };
+    const localizedName = PRESET_LABELS[p.id] ? tr(store.locale(), PRESET_LABELS[p.id]) : p.label;
+    showNotice(`${store.t().agentPreset}: ${localizedName}`);
   }
 
   async function refreshWorkspaceFiles(dir: string) {
@@ -166,10 +173,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function refreshModelsAndGgufs() {
     if (!desktop) return;
-    const [cached, external] = await Promise.all([
-      scanCachedModels(store.allModels()),
-      discoverExternalGgufs(),
-    ]);
+    // Scan external GGUFs once and reuse the listing inside scanCachedModels to avoid double disk walks.
+    const external = await discoverExternalGgufs();
+    const cached = await scanCachedModels(store.allModels(), external);
     batch(() => {
       store.cachedModels.set(cached);
       store.externalGgufs.set(external);
@@ -771,9 +777,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     const isWorkLeft = forked.messages.some((m) => m.filesElsewhere === "original");
     if (editedContent !== undefined) {
       showNotice(tr(store.locale(), isWorkLeft ? "workCopy.forkedWithout" : "notices.branchedEdited"));
-      onSendPrompt(editedContent);
+      onSendPrompt(editedContent, res.images.length > 0 ? res.images : undefined);
     } else {
       store.draft.set(res.draftText);
+      if (res.images.length > 0) store.pendingImages.set(res.images, forked.id);
       showNotice(tr(store.locale(), isWorkLeft ? "workCopy.forkedWithout" : "notices.branchedTurn"));
     }
   }

@@ -37,4 +37,25 @@ describe("web-markdown link sanitization", () => {
     expect(html).toContain('class="md-math-block"');
     expect(html).toContain("mc²");
   });
+
+  test("preserves nested list depth, continued ordered list start, and task list checkboxes", () => {
+    const md = [
+      "- [x] Done task",
+      "- [ ] Open task",
+      "  - Nested bullet",
+      "",
+      "1. First step",
+      "",
+      "   ```ts",
+      "   const a = 1;",
+      "   ```",
+      "",
+      "2. Second step",
+    ].join("\n");
+    const html = renderMarkdown(md, "Copy");
+    expect(html).toContain('class="md-task-item"');
+    expect(html).toContain("checked");
+    expect(html).toContain("md-depth-1");
+    expect(html).toContain('start="2"');
+  });
 });

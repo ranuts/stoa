@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import config from "../nsh.json";
 
 const MIN_TEXT = 4.5;
-const SURFACES = ["background", "card", "secondary", "popover", "sidebar"] as const;
+const SURFACES = ["background", "card", "secondary", "popover", "sidebar", "muted"] as const;
 
 type Rgb = number[];
 const rgb = (hex: string): Rgb => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
