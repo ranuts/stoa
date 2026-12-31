@@ -63,6 +63,7 @@ export function WorkSheet(props: {
           }`}
           role="dialog"
           focusable={false}
+          accessible={false}
           accessibilityLabel={heading()}
           style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
           onPress={() => {}}
@@ -216,6 +217,14 @@ function Changes(props: {
                 role="button"
                 accessibilityLabel={file().path}
                 accessibilityState={{ expanded: isOpen(file().path) }}
+                accessibilityActions={
+                  files().length > 1 && canUndo(file().path) && !isUndone(file().path) && !isUndoing(file().path)
+                    ? [{ name: "undo", label: L("common.undo") }]
+                    : []
+                }
+                onAccessibilityAction={(e) => {
+                  if (e.actionName === "undo" && !sheet.isBusy()) undo(file().path);
+                }}
                 class="min-h-16 px-3 py-2 flex-row items-center gap-2.5 hover:bg-muted/60 active:bg-muted"
                 onPress={() => toggled.update((t) => ({ ...t, [file().path]: !isOpen(file().path) }))}
               >

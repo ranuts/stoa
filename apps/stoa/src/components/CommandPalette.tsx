@@ -24,6 +24,8 @@ export interface CommandPaletteProps {
   onOpenSettings: () => void;
   /** Conversations the computer has beyond those searched here. */
   hiddenThreads?: () => number;
+  /** Conversations with a request that waits for an answer. */
+  waitingIds: () => readonly string[];
   hasTerminal: () => boolean;
   onOpenTerminal: () => void;
   onClose: () => void;
@@ -383,9 +385,18 @@ export function CommandPalette(props: CommandPaletteProps) {
                         >
                           {hit().session.title}
                         </Text>
-                        <If when={Boolean(hit().session.updatedAt)}>
-                          <Text class="text-xs text-muted-foreground shrink-0">
-                            {shortTime(hit().session.updatedAt ?? 0, props.locale())}
+                        <If
+                          when={props.waitingIds().includes(hit().session.id)}
+                          else={
+                            <If when={Boolean(hit().session.updatedAt)}>
+                              <Text class="text-xs text-muted-foreground shrink-0">
+                                {shortTime(hit().session.updatedAt ?? 0, props.locale())}
+                              </Text>
+                            </If>
+                          }
+                        >
+                          <Text class="text-xs text-amber-700 dark:text-amber-400 shrink-0">
+                            {L("mobileHub.sidebarNeedsApproval")}
                           </Text>
                         </If>
                       </View>

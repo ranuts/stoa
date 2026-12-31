@@ -51,6 +51,7 @@ export function TerminalSessions(props: TerminalSessionsProps) {
       <View
         role="dialog"
         focusable={false}
+        accessible={false}
         accessibilityLabel={L("terminal.title")}
         class="w-full max-w-xl h-3/4 max-h-full p-3 rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col gap-2"
         onPress={() => {}}

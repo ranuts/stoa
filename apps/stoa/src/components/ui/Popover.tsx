@@ -34,6 +34,7 @@ function PopoverCard(props: PopoverProps) {
       <View
         accessibilityLabel={props.accessibilityLabel}
         focusable={false}
+        accessible={false}
         style={{ zIndex: Z_LAYER.POPOVER, ...motion.style }}
         class={`absolute ${anchorClass()} ${props.widthClass ?? "left-0 right-0"} ${
           props.cardClass ??

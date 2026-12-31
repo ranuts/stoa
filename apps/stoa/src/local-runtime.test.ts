@@ -12,6 +12,7 @@ import {
   waitForEngineReady,
 } from "./inference/engine";
 import { buildModelSpecFromHfFile, parseHfGgufTree, splitGgufParts, type HfGgufFile } from "./inference/hf-search";
+import { evaluateModelFit } from "./inference/fit";
 import { MODELS, type ModelSpec } from "./inference/models";
 import {
   findWhisperModel,
@@ -196,6 +197,17 @@ test("a model downloaded under the name of an earlier version is still found", (
     expect(pickModelFiles([file], model)?.model).toBe(file);
     expect(pickModelFiles([file, model.hfFileHint], model)?.model).toBe(model.hfFileHint);
   }
+});
+
+test("a computer with 8 GB has a model that fits, with files of its own", () => {
+  const model = modelOf("gemma4-e2b");
+  const budget = Math.round(8 * 0.68 * 10) / 10;
+  expect(evaluateModelFit(model.rssGb, "32k-q8q4", budget).status).toBe("fits");
+  expect(evaluateModelFit(model.rssGb, "32k-q8", budget).status).not.toBe("swap");
+  // The larger Gemma speeds itself up with another file of the same name
+  expect(pickModelFiles(["gemma-4-E2B-it-Q4_K_M.gguf"], model)).toBe(null);
+  expect(pickModelFiles([model.hfFileHint], modelOf("gemma4-e4b"))).toBe(null);
+  expect(pickModelFiles([model.hfFileHint, "gemma-4-E4B-it-mmproj-BF16.gguf"], model)?.mmproj).toBe(undefined);
 });
 
 test("the first Devstral is not given the vision file of the second", () => {

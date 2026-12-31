@@ -34,7 +34,6 @@ import { detectDefaultLocale, getStrings, tr, type Locale, type UiStrings } from
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../inference/models";
-import { isDesktopPlatform, isMobilePlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../inference/presets";
 import { setProviderFailoverOrder } from "../inference/provider-pool";
 import { CLOUD_CONTEXT_TOKENS } from "../harness/context-window";
@@ -389,13 +388,16 @@ export function createAppStore(mobile: boolean) {
   const pendingWebSetup = computed(() => webSetups()[0] ?? null);
   /** True when a fullscreen drawer/sheet/modal is covering the conversation page. */
   const overlayActive = signal<boolean>(false);
+  /** Requests the user has been shown. On a phone they are not raised again over what is opened next. */
+  const shownAskIds = signal<readonly string[]>([]);
   /** The page shows approvals and questions itself, so no dialog may cover it or answer them. */
-  const asksInPage = computed(
-    () =>
-      !overlayActive() &&
-      ((isDesktopPlatform() && isGenerating() && !drawerOpen()) ||
-        (isMobilePlatform() && remoteDesktop() !== null)),
-  );
+  const asksInPage = computed(() => {
+    if (mobile) {
+      const askId = (pendingApproval() ?? pendingAskUser())?.id;
+      return remoteDesktop() !== null && (!overlayActive() || (askId !== undefined && shownAskIds().includes(askId)));
+    }
+    return !overlayActive() && isGenerating() && !drawerOpen();
+  });
 
   const taskActivity = computed<TaskActivity>(() => ({
     runningIds: runningIds(),
@@ -640,6 +642,7 @@ export function createAppStore(mobile: boolean) {
     pendingWebSetup,
     overlayActive,
     asksInPage,
+    shownAskIds,
     openQuestion,
     taskActivity,
     shortcutsOpen,

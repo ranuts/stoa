@@ -48,6 +48,7 @@ import { WorkSheet } from "./src/components/WorkSheet";
 import { suggestedMessage } from "./src/commit-request";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { closeActionMenu, isActionMenuOpen, openActionMenu } from "./src/components/ui/ActionMenu";
+import { trackAskCover } from "./src/controllers/ask-cover";
 import { createComputerRequests } from "./src/controllers/computer-requests";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
@@ -251,17 +252,19 @@ function App() {
     store.searchOpen,
     store.sidebarOpen,
   ];
+  /** These lead to other conversations, so a request is not raised over them; the list marks who waits. */
+  const threadLists = [store.searchOpen, store.sidebarOpen];
 
-  // Keep `store.overlayActive` in sync so AskSheet surfaces above covering drawers/modals on mobile
-  effect(() => {
-    const covered =
+  trackAskCover(
+    store,
+    () =>
       store.drawerOpen() ||
       (mobile &&
-        (phoneOverlays().some((o) => o()) ||
+        (phoneOverlays().some((o) => o() && !threadLists.includes(o)) ||
           workSheet.view() !== null ||
-          Boolean(activeSourcesPanel())));
-    store.overlayActive.set(covered);
-  });
+          Boolean(activeSourcesPanel()))),
+    () => store.searchOpen() || isActionMenuOpen(),
+  );
 
   // Android native system back-button stack (sorted strictly descending by Z_LAYER)
   effect(() => {
@@ -726,6 +729,13 @@ function App() {
         if (!remoteBridge.remoteScreenOpen()) return false;
         remoteBridge.remoteScreenOpen.set(false);
         return true;
+      },
+      dismissPhonePage: () => {
+        const page = mobile
+          ? [remoteModelSheetOpen, terminalListOpen, store.sidebarOpen, computerPageOpen].find((open) => open())
+          : undefined;
+        page?.set(false);
+        return page !== undefined;
       },
       dismissSourcesDrawer: () => {
         if (!activeSourcesPanel()) return false;
@@ -1211,7 +1221,7 @@ function App() {
       isGenerating={() => store.isOpenRunning() || store.startingIds().includes(store.activeSessionId())}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
-      isCovered={() => mobile && (store.overlayActive() || isActionMenuOpen())}
+      isCovered={() => mobile && (store.overlayActive() || threadLists.some((o) => o()) || isActionMenuOpen())}
       contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();

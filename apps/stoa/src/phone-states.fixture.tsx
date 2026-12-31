@@ -117,6 +117,7 @@ function App() {
           isWebSearchOn={isWebSearchOn}
           onOpenSettings={nothing}
           hiddenThreads={() => 7}
+          waitingIds={() => ["read"]}
           hasTerminal={() => false}
           onOpenTerminal={nothing}
           onClose={() => isSearchOpen.set(false)}

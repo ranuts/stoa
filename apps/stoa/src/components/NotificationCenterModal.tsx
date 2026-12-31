@@ -96,18 +96,19 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
   return (
     <If when={props.open()}>
       <View
-        role="button"
-        focusable={false}
-        class={`absolute inset-0 ${
-          props.desktop
-            ? "bg-transparent items-end justify-start pt-14 pr-3.5"
-            : "bg-black/35 justify-end"
-        }`}
+        class={`absolute inset-0 ${props.desktop ? "items-end justify-start pt-14 pr-3.5" : "justify-end"}`}
         style={{ zIndex: Z_LAYER.NOTIFICATIONS }}
-        onPress={props.onClose}
       >
         <View
+          role="button"
           focusable={false}
+          accessibilityLabel={L("common.close")}
+          class={`absolute inset-0 ${props.desktop ? "bg-transparent" : "bg-black/35"}`}
+          onPress={props.onClose}
+        />
+        <View
+          focusable={false}
+          accessible={false}
           class={
             props.desktop
               ? "w-96 h-96 rounded-2xl bg-card border border-border/85 shadow-2xl flex-col overflow-hidden"
@@ -230,6 +231,10 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                   return (
                     <View
                       role="button"
+                      accessibilityActions={[{ name: "remove", label: L("notifications.remove") }]}
+                      onAccessibilityAction={(e) => {
+                        if (e.actionName === "remove") dismissNotification(item().id);
+                      }}
                       class={`px-4 py-3 border-b border-border/45 flex-row gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                         hasBody() ? "items-start" : "items-center"
                       } ${

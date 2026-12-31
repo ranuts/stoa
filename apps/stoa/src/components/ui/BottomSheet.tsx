@@ -51,6 +51,7 @@ function SheetContent(props: BottomSheetProps) {
       <View
         role="dialog"
         focusable={false}
+        accessible={false}
         accessibilityLabel={props.titleLabel?.()}
         class={
           props.sheetClass ??

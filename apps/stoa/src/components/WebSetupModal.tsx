@@ -29,6 +29,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
     >
       <View
         focusable={false}
+        accessible={false}
         class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3"
         onPress={() => {}}
       >

@@ -187,6 +187,16 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     expect(longOffline.suggestedModelId).toBe("big-128k");
   });
 
+  test("a small model only answers when no larger one can", () => {
+    const small = { id: "small", supportsVision: true, ramGb: 3.4 };
+    const large = { id: "large", supportsVision: true, ramGb: 7.7 };
+    const picks = (cachedLocalModels: (typeof small & { fits?: boolean })[]) =>
+      [false, true].map((hasImage) => recommendRoute("Hello there", hasImage, { cachedLocalModels }).suggestedModelId);
+    expect(picks([large, small])).toEqual(["large", "large"]);
+    expect(picks([{ ...large, fits: false }, small])).toEqual(["small", "small"]);
+    expect(picks([{ ...large, supportsVision: false }, small])).toEqual(["large", "small"]);
+  });
+
   test("versionedApiBase and buildChatUrl preserve Azure-style query strings", () => {
     const azureBase = "https://my-res.openai.azure.com/openai/deployments/gpt4?api-version=2024-06-01";
     expect(versionedApiBase(azureBase)).toBe(

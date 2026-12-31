@@ -64,15 +64,17 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
   if (!desktop) {
     return (
       <If when={props.open()}>
-        <View
-          role="button"
-          focusable={false}
-          class="absolute inset-0 bg-black/35 justify-end"
-          style={{ zIndex: Z_LAYER.SHEET }}
-          onPress={props.onClose}
-        >
+        <View class="absolute inset-0 justify-end" style={{ zIndex: Z_LAYER.SHEET }}>
+          <View
+            role="button"
+            focusable={false}
+            accessibilityLabel={tr(props.locale(), "common.close")}
+            class="absolute inset-0 bg-black/35"
+            onPress={props.onClose}
+          />
           <View
             focusable={false}
+            accessible={false}
             class="w-full h-3/4 rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
             style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
             onPress={() => {}}

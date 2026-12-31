@@ -30,8 +30,8 @@ import { keyCheckState, recordKeyCheck } from "./key-check";
 import { ProviderKeyField } from "./ProviderKeyField";
 import { FIT_TEXTS, FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
-const PRIMARY_MODELS = MODELS.slice(0, 3);
-const EXTRA_MODELS = MODELS.slice(3);
+const PRIMARY_MODELS = MODELS.slice(0, 4);
+const EXTRA_MODELS = MODELS.slice(4);
 
 export function ModelsTab(props: SettingsModalProps) {
   const cloudOnly = !props.desktop;

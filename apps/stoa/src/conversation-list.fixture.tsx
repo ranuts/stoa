@@ -66,6 +66,7 @@ function App() {
           onToggleWeb={nothing}
           isWebSearchOn={() => true}
           onOpenSettings={nothing}
+          waitingIds={() => []}
           hasTerminal={() => true}
           onOpenTerminal={() => log.set("terminal")}
           onClose={() => open.set(false)}

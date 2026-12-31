@@ -245,6 +245,7 @@ export function CompareModal(props: CompareModalProps) {
         />
         <View
           focusable={false}
+          accessible={false}
           class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3"
           onPress={() => {}}
         >

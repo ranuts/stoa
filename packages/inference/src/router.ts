@@ -42,12 +42,17 @@ export interface LocalModelCandidate {
   supportsVision?: boolean;
   ramGb?: number;
   maxContextTokens?: number;
+  /** False when it needs more memory than this computer can spare. */
+  fits?: boolean;
 }
 
 export interface RouterPoolHints {
   cachedLocalModels?: LocalModelCandidate[];
   hasReadyCloud?: boolean;
 }
+
+/** Below this a model has about 2 to 3 billion parameters. */
+const SMALL_MODEL_GB = 4;
 
 const CATALOG_SEED_MODEL: Record<"vision" | "hard" | "chat", string> = {
   vision: "gemma4-e4b",
@@ -70,7 +75,11 @@ function pickLocalModel(
   if (!cached || cached.length === 0) {
     return tier === "long" ? CATALOG_SEED_MODEL.hard : CATALOG_SEED_MODEL[tier];
   }
-  const scored = cached.map((m) => {
+  // A small model answers noticeably worse, so it is only suggested when it has to be
+  const larger = cached.filter((m) => (m.ramGb ?? 6) >= SMALL_MODEL_GB && m.fits !== false);
+  const canAnswer = tier === "chat" ? larger.length > 0 : tier === "vision" && larger.some((m) => m.supportsVision);
+  const pool = canAnswer ? larger : cached;
+  const scored = pool.map((m) => {
     let score = 0;
     const ram = m.ramGb ?? 6;
     const ctx = m.maxContextTokens ?? 32_768;

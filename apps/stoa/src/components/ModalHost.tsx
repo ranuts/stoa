@@ -98,6 +98,7 @@ export function ModalHost(props: ModalHostProps) {
           onToggleWeb={props.onToggleWeb}
           isWebSearchOn={props.isWebSearchOn}
           hiddenThreads={store.remoteHiddenThreads}
+          waitingIds={() => store.taskActivity().needsUserIds}
           onOpenSettings={() => openDrawer("general")}
           hasTerminal={props.hasTerminal}
           onOpenTerminal={props.onOpenTerminal}
@@ -124,6 +125,7 @@ export function ModalHost(props: ModalHostProps) {
         >
           <View
             focusable={false}
+            accessible={false}
             class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden"
             onPress={() => {}}
           >

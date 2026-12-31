@@ -24,6 +24,8 @@ export interface GlobalShortcutContext {
   dismissRemoteScreen?: () => boolean;
   dismissSourcesDrawer?: () => boolean;
   dismissWorkSheet?: () => boolean;
+  /** Closes the sidebar or a page that only a phone lays over the conversation. */
+  dismissPhonePage?: () => boolean;
 }
 
 export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
@@ -64,6 +66,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     } else {
       store.drawerOpen.set(false);
     }
+  } else if (ctx.dismissPhonePage?.()) {
+    return;
   } else if (isAskShown && store.pendingApproval()) {
     if (isRunningItemShown) store.pendingApproval()?.resolve({ decision: "deny" });
   } else if (isAskShown && store.pendingAskUser()) {

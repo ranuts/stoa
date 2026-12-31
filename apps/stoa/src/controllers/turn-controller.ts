@@ -389,6 +389,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         supportsVision: canSee(m),
         ramGb: m.rssGb,
         maxContextTokens: store.localContextTokens(),
+        fits: m.rssGb <= store.hardware().usableBudgetGb,
       }));
     const builtinCtx = { gmailSession: store.gmailSession() };
     const builtinTools = listBuiltinConnectors().flatMap((p) =>

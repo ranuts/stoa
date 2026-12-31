@@ -49,6 +49,7 @@ test("search on the phone shows the recent conversations first, then what can be
   const recent = texts.indexOf(en.palette.recentThreads);
   expect(recent).toBeGreaterThan(-1);
   expect(texts.indexOf(en.palette.quickActions)).toBeGreaterThan(recent);
+  expect(texts.slice(recent)).toContain(en.mobileHub.sidebarNeedsApproval);
   expect(texts).not.toContain(en.palette.hintDesktop);
   expect(app.layout(`text:${en.palette.actionSettings}`)?.clipped).toBe(false);
 });
