@@ -11,6 +11,10 @@ beforeAll(async () => {
     `${DIR}/threads/s19.jsonl`,
     JSON.stringify({ id: "m", role: "user", content: "the walrus sings" }),
   );
+  await fs.writeFile(
+    `${DIR}/threads/s18.jsonl`,
+    JSON.stringify({ id: "m", role: "user", content: "the ocelot sings" }),
+  );
 });
 afterAll(() => removeTestDir(DIR));
 
@@ -90,4 +94,15 @@ test("the row picked with the arrows is scrolled into view, and results show the
   });
   await app.keyboard.press("enter");
   expect(log(app)).toBe("log open:s11");
+});
+
+test("words in an open conversation are found at once, and those on disk join in the order of the list", async () => {
+  const app = await openApp();
+  await search(app, "ocelot");
+  expect(app.texts()).toContain("an ocelot naps");
+  expect(app.texts()).not.toContain("the ocelot sings");
+  await finishSearch(app);
+  const texts = app.texts();
+  expect(texts).toContain("2 found");
+  expect(texts.indexOf("the ocelot sings")).toBeLessThan(texts.indexOf("an ocelot naps"));
 });

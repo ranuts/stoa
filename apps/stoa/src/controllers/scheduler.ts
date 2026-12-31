@@ -8,6 +8,7 @@ import {
   planAfterCutOff,
   planRetry,
   withoutPlannedRetry,
+  withoutWrongTimes,
   type TaskDraft,
   type TaskRecord,
 } from "../schedule";
@@ -162,6 +163,8 @@ export function runTask(store: AppStore, task: TaskRecord, sendPrompt: SendPromp
 /** Notes failed runs, then starts the first task that is due, or a planned retry when none is. */
 export function checkTasks(store: AppStore, sendPrompt: SendPrompt, now: number): void {
   releaseStalledRuns(store, now);
+  const tasks = store.scheduledTasks().map((task) => withoutWrongTimes(task, now));
+  if (tasks.some((task, i) => task !== store.scheduledTasks()[i])) store.scheduledTasks.set(tasks);
   for (const task of store.scheduledTasks()) {
     const thread = threadOf(store, task);
     if (thread && taskStateOf(thread.id, store.taskActivity()) !== "done") continue;
@@ -175,7 +178,9 @@ export function checkTasks(store: AppStore, sendPrompt: SendPrompt, now: number)
     if (thread && makesUpForCutOff(task) && isLastRequest(task, thread)) continue;
     const isPlanned = nextRetryAt(task) !== null;
     const failed = Boolean(thread && hasFailedRun(task, thread));
-    if (failed && !isPlanned) updateTask(store, task.id, (t) => planRetry(t, now));
+    // It may have done part of the task before it declined the rest
+    const isRefused = failed && thread?.messages.at(-1)?.refused;
+    if (failed && !isPlanned && !isRefused) updateTask(store, task.id, (t) => planRetry(t, now));
     // Stopped, answered or deleted by the user in the meantime
     if (!failed && isPlanned) updateTask(store, task.id, withoutPlannedRetry);
   }

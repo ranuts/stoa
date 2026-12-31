@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { downloadHfFile, parseHfFileHeaders, type ModelDownloadIo } from "./model-file-download";
+import { DiskFullError, downloadHfFile, freeDiskBytes, parseHfFileHeaders, type ModelDownloadIo } from "./model-file-download";
 
 const REV = "a".repeat(40);
 const GOOD = "good-model";
@@ -31,8 +31,11 @@ function fakeDisk(initial: Record<string, string>, headers: string | null, serve
       files.delete(path);
     },
   };
-  const download = (keepExisting = false) =>
-    downloadHfFile({ repo: "org/x", path: "x.gguf", destPath: DEST, keepExisting }, io);
+  const download = (keepExisting = false, freeBytes?: number | null) =>
+    downloadHfFile(
+      { repo: "org/x", path: "x.gguf", destPath: DEST, keepExisting },
+      freeBytes === undefined ? io : { ...io, freeBytes: async () => freeBytes },
+    );
   return { files, urls, download };
 }
 
@@ -71,6 +74,31 @@ describe("model file download", () => {
     const older = fakeDisk({ [DEST]: "older-file" }, HEADERS);
     await older.download(true);
     expect(older.files.get(DEST)).toBe(GOOD);
+  });
+
+  test("a disk with too little space is reported before anything is downloaded", async () => {
+    const full = fakeDisk({}, HEADERS);
+    const err = await full.download(false, GOOD.length - 1).catch((e) => e);
+    expect(err instanceof DiskFullError).toBe(true);
+    expect([err.neededBytes, err.freeBytes]).toEqual([GOOD.length, GOOD.length - 1]);
+    expect(full.urls.length).toBe(0);
+
+    // What an earlier attempt left does not need its space again
+    const half = fakeDisk({ [PART]: "good-" }, HEADERS);
+    await half.download(false, GOOD.length - 5);
+    expect(half.files.get(DEST)).toBe(GOOD);
+
+    const unknown = fakeDisk({}, HEADERS);
+    await unknown.download(false, null);
+    expect(unknown.files.get(DEST)).toBe(GOOD);
+  });
+
+  test("free space counts only when the system names it", async () => {
+    const ask = (stdout: string, code = 0) =>
+      freeDiskBytes("/m", "macos", async () => ({ code, signal: null, stdout, stderr: "", timedOut: false }));
+    expect(await ask("116326565465\n")).toBe(116326565465);
+    expect(await ask("0")).toBe(null);
+    expect(await ask("", 1)).toBe(null);
   });
 
   test("nothing is downloaded unchecked because the site did not answer", async () => {

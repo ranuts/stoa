@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-30 | [safer-and-clearer](2026-12-30-safer-and-clearer.md) | Undo clearing and bulk deletion, never repeat an action that may have run, keep a damaged service list, make every local model downloadable and able to see, and ease search, contrast and large text |
 | 2026-12-30 | [honest-states](2026-12-30-honest-states.md) | Answer a question from the message field, tell connecting from unreachable with a way to try again, name the state of conversations in words, and let the phone's search page act on the computer |
 | 2026-12-30 | [phone-result](2026-12-30-phone-result.md) | Show on the phone at once what the newest reply changed, by how much and whether it is committed, commit from its card, and give that moment the app's one motion |
 | 2026-12-30 | [phone-polish](2026-12-30-phone-polish.md) | Keep notices off the content, say on the row what undoing, merging and discarding are at, size pages to what they hold, show changed lines per file, and take taps while the keyboard is open |

@@ -80,3 +80,12 @@ test("only an address known to check keys proves one, and Grok refuses with 400"
   expect(state("custom", "https://openrouter.ai/api/v1", { ok: true })).toBe("unknown");
   expect(state("grok", "https://api.x.ai", { ok: false, error: "HTTP 400" })).toBe("refused");
 });
+
+test("a model says in words whether it fits, and a downloaded one offers its missing vision file", async () => {
+  const app = await openSettings();
+  expect(app.texts().filter((t) => /(Fits|Tight|Too big) \(\d+(\.\d+)? GB\)/.test(t)).length).toBe(3);
+  expect(app.shows("Add image reading (0.9 GB)")).toBe(false);
+  await app.press("finish a download");
+  await app.press("Add image reading (0.9 GB)");
+  expect(app.shows("notice download qwen3.5-9b")).toBe(true);
+});

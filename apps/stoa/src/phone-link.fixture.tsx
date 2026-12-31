@@ -42,6 +42,8 @@ function App() {
     phoneScreenControl: store.phoneScreenControl,
     onTogglePhoneScreenControl: () => store.phoneScreenControl.update((on) => !on),
     cloudConfig: store.cloudConfig,
+    connectedMobilePeers: () => [{ id: "p", name: "My phone", ip: "192.168.1.9", platform: "ios", lastSeenAt: 0, transport: "lan" }],
+    onRevokeMobilePeer: () => {},
     onNotice: () => {},
   };
   return (

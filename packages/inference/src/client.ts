@@ -188,10 +188,13 @@ export interface StreamChatParams {
   signal: AbortSignal;
   /** Optional per-chunk idle timeout in ms (defaults to 90_000) to abort stalled SSE streams. */
   streamIdleTimeoutMs?: number;
+  /** How long a cloud service may take until it begins to answer (defaults to 240_000). Models on this computer or network have no limit. */
+  responseTimeoutMs?: number;
   onDelta: (patch: { content?: string; reasoning?: string }) => void;
 }
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+const DEFAULT_RESPONSE_TIMEOUT_MS = 240_000;
 
 /**
  * Consumes an SSE stream with a single reusable abort listener + idle watchdog
@@ -508,14 +511,43 @@ function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unkn
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 
+/** Whether the address is on this computer or in the home network, where a model may load for long before it answers. */
+function isNearby(url: string): boolean {
+  const host = new URL(url).hostname.toLowerCase();
+  return (
+    !host.includes(".") ||
+    /\.(?:local|localhost|lan|internal|home\.arpa)$/.test(host) ||
+    /^(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+$/.test(host)
+  );
+}
+
+/** Limits only the wait for the headers; the body goes on for as long as the caller's signal allows. */
+async function fetchWithin(url: string, init: RequestInit, limitMs: number): Promise<Response> {
+  const ending = new AbortController();
+  // Stays after the headers, so that the caller can also end the body
+  init.signal?.addEventListener("abort", () => ending.abort(), { once: true });
+  if (init.signal?.aborted) ending.abort();
+  const timer = setTimeout(() => ending.abort(), limitMs);
+  try {
+    return await fetch(url, { ...init, signal: ending.signal });
+  } catch (err) {
+    if (!ending.signal.aborted || init.signal?.aborted) throw err;
+    throw new Error(`Cloud API timed out: no answer for ${Math.round(limitMs / 1000)}s`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchWithTransientRetry(
   url: string,
   init: RequestInit,
-  maxRetries = 2,
+  { route, responseTimeoutMs = DEFAULT_RESPONSE_TIMEOUT_MS }: Pick<StreamChatParams, "route" | "responseTimeoutMs">,
 ): Promise<Response> {
+  const maxRetries = route === "cloud" ? 2 : 0;
+  const isUnlimited = route !== "cloud" || isNearby(url);
   let attempt = 0;
   while (true) {
-    const res = await fetch(url, init);
+    const res = await (isUnlimited ? fetch(url, init) : fetchWithin(url, init, responseTimeoutMs));
     if (!TRANSIENT_HTTP_STATUSES.has(res.status) || attempt >= maxRetries || init.signal?.aborted) {
       return res;
     }
@@ -722,12 +754,7 @@ async function streamAnthropicChat(
   };
 
   const { response, errorBody } = await sendAccepted(sourceOf(params), payload, (body) =>
-    fetchWithTransientRetry(endpoint, {
-      method: "POST",
-      headers,
-      signal: params.signal,
-      body,
-    }),
+    fetchWithTransientRetry(endpoint, { method: "POST", headers, signal: params.signal, body }, params),
   );
 
   if (!response.ok) {
@@ -1238,11 +1265,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
   const source = sourceOf(params);
   const { response, errorBody } = await sendAccepted(source, payload, (body) =>
-    fetchWithTransientRetry(
-      endpoint,
-      { method: "POST", headers, signal: params.signal, body },
-      params.route === "cloud" ? 2 : 0,
-    ),
+    fetchWithTransientRetry(endpoint, { method: "POST", headers, signal: params.signal, body }, params),
   );
 
   if (!response.ok) {

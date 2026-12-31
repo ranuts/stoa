@@ -142,6 +142,12 @@ bun run test
 bun run dev
 ```
 
+检查模型目录里的文件是否都还能下载（需要联网，不在 `verify:all` 里）：
+
+```bash
+bun run check:models
+```
+
 构建或本地验证 Web 工作台与 `/download` 下载站（`stoa.chaxus.com`）：
 
 ```bash

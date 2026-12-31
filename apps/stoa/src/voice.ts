@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
 import { versionedApiBase } from "./inference/client";
-import { resolveProviderCapabilities } from "./inference/cloud-presets";
+import { detectCloudProvider, resolveProviderCapabilities } from "./inference/cloud-presets";
 import { detectPlatform } from "./platform";
 import {
   findWhisperModel,
@@ -158,6 +158,12 @@ export async function findLocalWhisperModel(): Promise<string | null> {
   return await findWhisperModel(dirs);
 }
 
+/** Whether a service turns speech into text; an address Stoa does not know may, so it is asked. */
+export function offersCloudSpeech(baseUrl: string, customUrls?: Record<string, string>): boolean {
+  const preset = detectCloudProvider(baseUrl, customUrls);
+  return !preset || preset.isCustom === true || resolveProviderCapabilities(baseUrl, { customUrls }).stt !== undefined;
+}
+
 /**
  * Pre-flight resolution of the best available STT backend BEFORE starting a
  * recording so the user never speaks for 10 seconds only to hit an error.
@@ -165,6 +171,7 @@ export async function findLocalWhisperModel(): Promise<string | null> {
 export async function resolveBestSttBackend(cloud?: {
   baseUrl?: string;
   apiKey?: string;
+  customUrls?: Record<string, string>;
 }): Promise<SttBackendResolution> {
   const deps = await findSttBinaries();
   const model = deps.whisperCli ? await findLocalWhisperModel() : null;
@@ -184,8 +191,7 @@ export async function resolveBestSttBackend(cloud?: {
     Boolean(deps.recorder) &&
     Boolean(cloudUrl) &&
     Boolean(cloudKey) &&
-    !cloudUrl.includes("anthropic.com") &&
-    !cloudUrl.includes("deepseek.com");
+    offersCloudSpeech(cloudUrl, cloud?.customUrls);
   if (supportsCloudWhisper) {
     return {
       kind: "cloud-whisper",
@@ -289,6 +295,9 @@ export function stopVoiceRecording(): void {
   }
 }
 
+/** A recorder that may not use the microphone ends at once and may leave little more than a file header. */
+const MIN_WAV_BYTES = 4096;
+
 export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRecordingHandle> {
   const rec = recorderBin ?? (await findSttBinaries()).recorder;
   if (!rec) {
@@ -331,6 +340,7 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
           })
         : stopPromise;
     }
+    const endedEarly = exited;
     stopPromise = new Promise<string | null>((resolve) => {
       const finish = async () => {
         if (shouldRemoveOnFinish) {
@@ -338,8 +348,10 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
           resolve(null);
           return;
         }
-        const exists = await fs.exists(wavPath).catch(() => false);
-        resolve(exists ? wavPath : null);
+        const bytes = (await fs.stat(wavPath).catch(() => null))?.size ?? 0;
+        const hasAudio = endedEarly ? bytes > MIN_WAV_BYTES : bytes > 0;
+        if (!hasAudio) await fs.unlink(wavPath).catch(() => undefined);
+        resolve(hasAudio ? wavPath : null);
       };
 
       // Always act on THIS recording's own child process so a late stop/cancel never kills a newer recording

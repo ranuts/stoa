@@ -1,8 +1,13 @@
+import * as fs from "fs/promises";
 import { expect, test } from "nsh/test";
+import os from "os";
+import process from "process";
 import {
   assertPortFree,
   buildEngineArgs,
   buildResumableDownloadArgs,
+  canAddVision,
+  findLocalModel,
   pickModelFiles,
   waitForEngineReady,
 } from "./inference/engine";
@@ -19,6 +24,7 @@ import {
   type RuntimeEnvironment,
 } from "./runtime-installer";
 import type { StoaPlatform } from "./platform";
+import { removeTestDir, setDataDir } from "./test-fs";
 import type { ServerStatus } from "./types";
 
 function environment(platform: StoaPlatform, arch: CpuArch, gpu: GpuBackend): RuntimeEnvironment {
@@ -174,6 +180,54 @@ test("a shared folder never lends another model's vision projector", () => {
   expect(pickModelFiles([model.hfFileHint, other, "mmproj-F16.gguf"], model)?.mmproj).toBe(undefined);
   expect(pickModelFiles([other, own, model.hfFileHint], model)?.mmproj).toBe(own);
   expect(pickModelFiles([model.hfFileHint, "mmproj-F16.gguf"], model, true)?.mmproj).toBe("mmproj-F16.gguf");
+});
+
+const modelOf = (id: string) => MODELS.find((m) => m.id === id) as ModelSpec;
+
+test("a model downloaded under the name of an earlier version is still found", () => {
+  const earlier = {
+    "gemma4-e4b": "gemma-4-E4B-it-Q6_K.gguf",
+    "ministral-3-14b": "Ministral-3-14B-Instruct-Q4_K_M.gguf",
+    "devstral-small-24b": "Devstral-Small-24B-Instruct-Q4_K_M.gguf",
+    "gemma4-26b-moe": "gemma-4-26B-A4B-it-Q4_K_M.gguf",
+  };
+  for (const [id, file] of Object.entries(earlier)) {
+    const model = modelOf(id);
+    expect(pickModelFiles([file], model)?.model).toBe(file);
+    expect(pickModelFiles([file, model.hfFileHint], model)?.model).toBe(model.hfFileHint);
+  }
+});
+
+test("the first Devstral is not given the vision file of the second", () => {
+  const model = modelOf("devstral-small-24b");
+  const vision = "Devstral-Small-2-24B-Instruct-2512-mmproj-BF16.gguf";
+  const earlier = "Devstral-Small-24B-Instruct-Q4_K_M.gguf";
+  expect(pickModelFiles([model.hfFileHint, vision], model)?.mmproj).toBe(vision);
+  expect(pickModelFiles([earlier, vision], model)?.mmproj).toBe(undefined);
+  expect(canAddVision(model, { modelPath: `/m/${earlier}` })).toBe(false);
+  expect(canAddVision(model, { modelPath: `/m/${model.hfFileHint}` })).toBe(true);
+  expect(canAddVision(model, { modelPath: `/m/${model.hfFileHint}`, mmprojPath: `/m/${vision}` })).toBe(false);
+});
+
+test("a model without a vision file starts without one, and with its own once that is there", async () => {
+  const dataDir = process.dataDir;
+  const root = `${dataDir || os.homedir()}/stoa-vision-test-${Math.random().toString(36).slice(2)}`;
+  setDataDir(root);
+  try {
+    await fs.mkdir(`${root}/models`, { recursive: true });
+    const model = modelOf("ministral-3-14b");
+    const put = (name: string) => fs.writeFile(`${root}/models/${name}`, "x");
+    await put(model.hfFileHint);
+    await put("Devstral-Small-2-24B-Instruct-2512-mmproj-BF16.gguf");
+    const start = { model, port: 8080, contextMode: "16k", specMode: "ngram", cpuMoeOffload: false } as const;
+    expect(buildEngineArgs(start, await findLocalModel(model, []))).not.toContain("--mmproj");
+    await put("Ministral-3-14B-Instruct-2512-mmproj-BF16.gguf");
+    const args = buildEngineArgs(start, await findLocalModel(model, []));
+    expect(args[args.indexOf("--mmproj") + 1]).toBe(`${root}/models/Ministral-3-14B-Instruct-2512-mmproj-BF16.gguf`);
+  } finally {
+    setDataDir(dataDir);
+    await removeTestDir(root);
+  }
 });
 
 const online = (modelName: string): ServerStatus => ({ state: "online", modelName, detail: "Ready" });

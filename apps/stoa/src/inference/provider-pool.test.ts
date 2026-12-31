@@ -31,6 +31,8 @@ describe("Compliant multi-provider pool, presets & gateway translation", () => {
     expect(isFailoverEligibleError("Anthropic API HTTP 529: overloaded")).toBe(true);
     expect(isFailoverEligibleError("insufficient_quota on billing account")).toBe(true);
     expect(isFailoverEligibleError("fetch failed: ECONNREFUSED")).toBe(true);
+    expect(isFailoverEligibleError("Cloud API timed out: no answer for 240s")).toBe(true);
+    expect(isFailoverEligibleError("Stream stalled: no data received for 90s")).toBe(true);
     expect(isFailoverEligibleError("Cloud API HTTP 401: invalid api key")).toBe(false);
     expect(isFailoverEligibleError("Cloud API HTTP 400: max_tokens is over 500 for this network")).toBe(false);
     expect(isFailoverEligibleError("Anthropic API HTTP 400: Your credit balance is too low")).toBe(true);

@@ -58,12 +58,12 @@ import { createTerminalSessions } from "./src/controllers/terminal-sessions";
 import { dispatchRemoteCommand } from "./src/controllers/remote-command-handler";
 import {
   deleteSessionsWithUndo,
-  DELETE_UNDO_MS,
   finishPendingDeletes,
   keepDeletedSession,
   clearWorkspace,
   forkSessionAtMessage,
   handleDroppedFileUris,
+  offerUndo,
 } from "./src/controllers/session-actions";
 import { addTask, editTask, runTask } from "./src/controllers/scheduler";
 import { formatMoment, nextRunAt } from "./src/schedule";
@@ -455,20 +455,12 @@ function App() {
       count === 1
         ? tr(store.locale(), "notices.deletedThread", { title })
         : tr(store.locale(), "notices.deletedThreads", { count });
-    const offer = {
-      text: [deleted, lost].filter(Boolean).join(" "),
-      undo: () => {
-        store.undoOffer.set(null);
-        bringBack();
-        queueAgain();
-        earlier?.offer.undo();
-      },
+    const undo = () => {
+      bringBack();
+      queueAgain();
     };
+    const offer = offerUndo(store, [deleted, lost].filter(Boolean).join(" "), undo, earlier !== null);
     deletedNow = { offer, count };
-    store.undoOffer.set(offer);
-    setTimeout(() => {
-      if (store.undoOffer() === offer) store.undoOffer.set(null);
-    }, DELETE_UNDO_MS);
   }
 
   const actions = createEngineActions({
@@ -513,6 +505,7 @@ function App() {
       openCompare: (prompt) => store.compareModalPrompt.set(prompt),
       toggleVoice: () => void handleToggleVoiceDictation(),
       showNotice,
+      offerUndo: (text, undo) => void offerUndo(store, text, undo),
     });
   }
 
@@ -970,6 +963,7 @@ function App() {
       .map((q) => ({ id: q.id, text: q.text, willRead: q.supplement && isRunning }));
   });
 
+  const isWebSearchOn = () => (paired() ? store.remoteWebSearchEnabled() : store.webSearchEnabled());
   /** Returns whether it is on now, or null when the computer could not be told. */
   const toggleWebSearch = async (): Promise<boolean | null> => {
     const cfg = mobile ? store.remoteDesktop() : null;
@@ -1151,7 +1145,7 @@ function App() {
       onRemoveImage={(id) =>
         store.pendingImages.update((list) => list.filter((i) => i.id !== id))
       }
-      webSearchEnabled={() => (paired() ? store.remoteWebSearchEnabled() : store.webSearchEnabled())}
+      webSearchEnabled={isWebSearchOn}
       onToggleWebSearch={() => void toggleWebSearch()}
       enableThinking={() =>
         mobile && store.remoteConnected() ? store.remoteEnableThinking() : store.enableThinking()
@@ -1925,11 +1919,13 @@ function App() {
           remoteBridge={remoteBridge}
           setPermissionMode={setPermissionMode}
           activateCloudModel={activateCloudModel}
+          onDeleteSessions={deleteSessions}
           showNotice={showNotice}
         />
 
       <ModalHost
         desktop={desktop}
+        isWebSearchOn={isWebSearchOn}
         onToggleWeb={() =>
           void toggleWebSearch().then((isOn) => {
             if (isOn !== null) showNotice(tr(store.locale(), isOn ? "notices.webOn" : "notices.webOff"));

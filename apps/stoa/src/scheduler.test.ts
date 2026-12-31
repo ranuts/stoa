@@ -65,6 +65,12 @@ test("a failed run is tried again three times, each after a longer wait, in the 
   expect(d.startsUntil(1440, 1445)).toEqual([1440, 1443]);
 });
 
+test("a run that the model declined is not sent again", () => {
+  const d = desk();
+  d.next.reply = { error: "declined", refused: true };
+  expect(d.startsUntil(0, 600)).toEqual([0]);
+});
+
 test("a retry that works is the last one", () => {
   const d = desk();
   d.next.reply = failure;
@@ -267,4 +273,15 @@ test("a retry stopped before its reply began does not start again by itself", ()
   expect(starts).toBe(1);
   checkTasks(d.store, stopped, T0 + 1440 * MIN);
   expect(starts).toBe(2);
+});
+
+test("a task that ran while the clock was a year ahead goes on once the clock is right", () => {
+  const ahead = T0 + 365 * 1440 * MIN;
+  const d = desk({ dailyAtMin: 540, createdAt: T0 - 1440 * MIN, lastRunAt: ahead, retry: { runAt: ahead, count: 0, at: ahead + 2 * MIN } });
+  expect(d.startsUntil(-60, 2 * 1440)).toEqual([0, 1440, 2 * 1440]);
+});
+
+test("a time a day ahead does not count as the next run once it is near", () => {
+  const d = desk({ dailyAtMin: 660, createdAt: T0 - 1440 * MIN, lastRunAt: T0 + 1500 * MIN });
+  expect(d.startsUntil(0, 1600)).toEqual([120, 1560]);
 });

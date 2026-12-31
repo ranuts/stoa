@@ -169,23 +169,58 @@ function lastSlot({ dailyAtMin = 0, weekday }: ScheduleTiming, now: number): Dat
   return slot;
 }
 
-/** Tasks saved by older versions may have neither time. */
-const countsFrom = (task: ScheduledTask) => Math.max(task.lastRunAt ?? 0, task.createdAt ?? 0);
+const roundDays = ({ weekday }: ScheduleTiming) => (weekday === undefined ? 1 : 7);
+
+const roundMinsOf = (timing: ScheduleTiming) =>
+  timing.dailyAtMin === undefined ? timing.intervalMins : roundDays(timing) * DAY_MINS;
+
+/** The first time of day after `after` at which the task runs. */
+function nextSlot(timing: ScheduleTiming, after: number): Date {
+  const slot = lastSlot(timing, after);
+  slot.setDate(slot.getDate() + roundDays(timing));
+  return slot;
+}
+
+/**
+ * What the rhythm counts from. A clock that was ahead leaves times that are still to come. One less
+ * than a round away stands for the next run, which has taken place; a later one says nothing.
+ * Tasks saved by older versions may have neither time.
+ */
+function countsFrom(task: ScheduledTask, now: number): number {
+  const known = [task.lastRunAt ?? 0, task.createdAt ?? 0].filter((at) => at < now + roundMinsOf(task) * 60_000);
+  return Math.max(0, ...known);
+}
+
+/**
+ * Forgets times left by a clock that was far ahead. Judged anew at every check, they would count as
+ * the next run once they are less than a round away.
+ */
+export function withoutWrongTimes(task: TaskRecord, now: number): TaskRecord {
+  const isWrong = (at = 0) => at >= now + roundMinsOf(task) * 60_000;
+  if (!isWrong(task.lastRunAt) && !isWrong(task.createdAt)) return task;
+  // A time of day that is still to come today is waited for
+  const instead = task.dailyAtMin === undefined || isTaskDue({ ...task, enabled: true }, now) ? 0 : now;
+  const righted = (at?: number) => (isWrong(at) ? instead : at);
+  return { ...task, lastRunAt: righted(task.lastRunAt), createdAt: righted(task.createdAt) };
+}
 
 /** Whether a task should run now. A time missed while the computer was off runs once afterwards. */
 export function isTaskDue(task: ScheduledTask, now: number): boolean {
   if (!task.enabled) return false;
-  if (task.dailyAtMin === undefined) return now - countsFrom(task) >= task.intervalMins * 60_000;
-  return countsFrom(task) < lastSlot(task, now).getTime();
+  const from = countsFrom(task, now);
+  if (task.dailyAtMin === undefined) return now - from >= task.intervalMins * 60_000;
+  if (from >= lastSlot(task, now).getTime()) return false;
+  // After the clock was wrong nobody knows what was missed, and the run still to come today will do
+  const isClockCorrected = Math.max(task.lastRunAt ?? 0, task.createdAt ?? 0) > now;
+  return !isClockCorrected || nextSlot(task, now).toDateString() !== new Date(now).toDateString();
 }
 
 /** When a task runs next. */
 export function nextRunAt(task: ScheduledTask, now: number): number {
   if (isTaskDue(task, now)) return now;
-  if (task.dailyAtMin === undefined) return countsFrom(task) + task.intervalMins * 60_000;
-  const slot = lastSlot(task, now);
-  slot.setDate(slot.getDate() + (task.weekday === undefined ? 1 : 7));
-  return slot.getTime();
+  const from = countsFrom(task, now);
+  if (task.dailyAtMin === undefined) return from + task.intervalMins * 60_000;
+  return nextSlot(task, Math.max(from, now)).getTime();
 }
 
 const RETRY_DELAYS_MS = [2, 10, 30].map((mins) => mins * 60_000);

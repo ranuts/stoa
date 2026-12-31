@@ -1,5 +1,6 @@
 import { isContextOverflowError, OUT_OF_CREDIT } from "@stoa/core";
 import { CLI_AGENT_DEFINITIONS } from "../cli-backend";
+import { OUT_OF_MEMORY } from "../inference/engine";
 import { type I18nKey, type Locale, tr } from "../i18n";
 
 export interface ExplainedError {
@@ -12,7 +13,13 @@ export interface ExplainedError {
 const NOT_AS_USUAL = /unsupported_country|not supported in your|no endpoints found/i;
 const NOT_SIGNED_IN = /HTTP 401|\b401\b|authenticat|invalid api key|not logged in|\/login/i;
 
+/** llama.cpp and the services say it in their own ways, some only by refusing the field. */
+const CANNOT_SEE =
+  /image[^.]{0,40}(not supported|unsupported)|not support[^.]{0,40}(image|vision|multimodal)|unknown variant `image_url`|mmproj/i;
+
 const DETAIL_CHARS = 200;
+const withDetail = (text: string, raw: string) =>
+  `${text}\n${raw.length > DETAIL_CHARS ? `${raw.slice(0, DETAIL_CHARS)}…` : raw}`;
 
 interface Rule {
   when: RegExp;
@@ -33,7 +40,7 @@ const SERVICE_RULES: Rule[] = [
   { when: /HTTP 403|permission_error/i, key: "errors.notAllowed", fix: "settings" },
   { when: /model[\s_-]?not[\s_-]?found|HTTP 404|model .{0,80}does not exist/i, key: "errors.modelGone", fix: "settings" },
   { when: /HTTP 5\d\d|overloaded|temporarily unavailable/i, key: "errors.serviceDown" },
-  { when: /timed? ?out/i, key: "errors.timeout" },
+  { when: /timed? ?out|stream stalled/i, key: "errors.timeout" },
 ];
 
 const programName = (label: string) => label.replace(/ CLI\b.*$/, "");
@@ -56,7 +63,7 @@ export function commandInError(text: string): { kind: "install" | "login"; comma
 /** Says what went wrong and what to do about it, with the program's own words behind it. Null when it is not known. */
 export function explainError(raw: string, opts: { locale: Locale; cloud: boolean; model: string; cliLogin?: string }): ExplainedError | null {
   const say = (key: I18nKey, params?: Record<string, string>, fix?: "settings"): ExplainedError => ({
-    text: `${tr(opts.locale, key, params)}\n${raw.length > DETAIL_CHARS ? `${raw.slice(0, DETAIL_CHARS)}…` : raw}`,
+    text: withDetail(tr(opts.locale, key, params), raw),
     fix,
   });
   const missing = raw.match(/^(.+?) not found on this machine\. Install via `(.+?)` and sign in with `(.+?)`/);
@@ -71,5 +78,36 @@ export function explainError(raw: string, opts: { locale: Locale; cloud: boolean
   if (login) return say("errors.cliLogin", signInText(login[1]), "settings");
   if (opts.cliLogin && NOT_SIGNED_IN.test(raw)) return say("errors.cliLogin", signInText(opts.cliLogin), "settings");
   if (isContextOverflowError(raw)) return say("errors.tooLong");
+  if (CANNOT_SEE.test(raw)) return say("errors.cannotSee", { model: opts.model }, "settings");
   return NOT_AS_USUAL.test(raw) ? null : byRule(SERVICE_RULES);
+}
+
+const CONNECTION_LOST = [5, 6, 7, 18, 28, 35, 56];
+
+/** Why a model file did not arrive. What curl and Hugging Face say stays behind it as the detail. */
+export function explainDownloadError(raw: string, locale: Locale): string {
+  const curlCode = Number(raw.match(/^curl(?: exited with code |: \()(\d+)/)?.[1] ?? 0);
+  const key: I18nKey | null =
+    curlCode === 23
+      ? "errors.diskFull"
+      : CONNECTION_LOST.includes(curlCode)
+        ? "errors.downloadCut"
+        : /\bHTTP 40[14]\b|returned error: 40[14]\b/.test(raw)
+          ? "errors.fileGone"
+          : null;
+  return key ? withDetail(tr(locale, key), raw) : raw;
+}
+
+/** Why a local model did not start, with the engine's own words behind it. */
+export function explainStartError(raw: string, isEngineStopped: boolean, locale: Locale): string {
+  const key: I18nKey | null = OUT_OF_MEMORY.test(raw)
+    ? "errors.outOfMemory"
+    : /already used by another server|server on this port runs|address already in use|couldn't bind/i.test(raw)
+      ? "errors.portTaken"
+      : isEngineStopped
+        ? "errors.engineStopped"
+        : /^Timed out waiting/.test(raw)
+          ? "errors.startTimeout"
+          : null;
+  return key ? withDetail(tr(locale, key), raw) : raw;
 }

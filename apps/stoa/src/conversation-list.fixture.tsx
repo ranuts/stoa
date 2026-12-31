@@ -22,9 +22,13 @@ const list: Session[] = [
   session("old", "Same title", 60 * 24 * 400, { pinned: true, unread: true }),
   session("long", LONG_TITLE, 0),
   ...Array.from({ length: 20 }, (_, n) => session(`s${n}`, `Item ${n}`, 60 * 24 * 40)),
+  session("loaded", "Loaded talk", 60 * 24 * 40, {
+    messages: [{ id: "l", role: "user", content: "an ocelot naps" }],
+    messagesLoaded: true,
+  }),
 ];
 
-/** The list of conversations and the search over it; the text of "Item 19" is only on disk. */
+/** The list of conversations and the search over it; the text of "Item 18" and "Item 19" is only on disk. */
 function App() {
   const log = signal("");
   const open = signal(false);
@@ -60,6 +64,7 @@ function App() {
           onNewThread={nothing}
           onOpenModels={nothing}
           onToggleWeb={nothing}
+          isWebSearchOn={() => true}
           onOpenSettings={nothing}
           hasTerminal={() => true}
           onOpenTerminal={() => log.set("terminal")}

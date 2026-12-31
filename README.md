@@ -142,6 +142,12 @@ bun run test
 bun run dev
 ```
 
+To check that every file in the model catalog can still be downloaded (needs the network, not part of `verify:all`):
+
+```bash
+bun run check:models
+```
+
 To build or preview the unified Web Workbench + `/download` site (`stoa.chaxus.com`):
 
 ```bash

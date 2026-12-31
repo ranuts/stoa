@@ -34,7 +34,7 @@ export function TopBar(props: TopBarProps) {
   /* [menu] [title] [new] */
   return (
     <View class="px-3 pb-1.5" style={{ paddingTop: Math.max(safeArea().top, 12) }}>
-      <View class="h-11 flex-row items-center justify-between gap-2">
+      <View class="min-h-11 flex-row items-center justify-between gap-2">
         <View class="flex-row items-center gap-1">
           <View
             role="button"
@@ -57,7 +57,7 @@ export function TopBar(props: TopBarProps) {
             <View
               role="button"
               accessibilityLabel={`${props.sessionTitle()}, ${tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}`}
-              class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
+              class="min-h-11 py-0.5 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
               onPress={() => {
                 if (props.isModelReady?.() || !props.onOpenNetwork) props.onOpenModels();
                 else props.onOpenNetwork();
@@ -80,7 +80,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
-            class="h-11 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
+            class="min-h-11 py-0.5 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
             onPress={() => {
               if (props.isModelReady?.()) {
                 props.onOpenModels();
@@ -113,7 +113,7 @@ export function TopBar(props: TopBarProps) {
             <View
               role="button"
               accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.chooseDesktopModel")}
-              class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
+              class="min-h-11 py-0.5 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
               onPress={() => {
                 if (props.remoteConnected?.()) props.onOpenRemoteModels?.();
                 else props.onOpenNetwork?.();

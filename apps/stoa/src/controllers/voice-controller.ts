@@ -2,6 +2,7 @@ import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { cleanup, effect, signal } from "nsh";
 import { tr } from "../i18n";
+import { detectPlatform } from "../platform";
 import type { AppStore } from "../store/useAppStore";
 import {
   ensureWarmWhisperServer,
@@ -30,6 +31,7 @@ const defaultIo = {
   resolveBackend: resolveBestSttBackend,
   record: startVoiceRecording,
   transcribe: transcribeAudioFile,
+  platform: detectPlatform,
   remove: (wav: string): Promise<void> => fs.unlink(wav).catch(() => undefined),
 };
 export type VoiceIo = typeof defaultIo;
@@ -117,7 +119,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     try {
       const wav = await h.stop();
       if (wav) await transcribe(wav, threadId, backend, false);
-      else showNotice(tr(store.locale(), "voice.noAudio"), true);
+      else showNotice(tr(store.locale(), io.platform() === "macos" ? "voice.noMicAccess" : "voice.noAudio"), true);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       showNotice(tr(store.locale(), "voice.failed", { error }), true);
@@ -181,6 +183,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       const backend = await io.resolveBackend({
         baseUrl: store.cloudConfig().baseUrl,
         apiKey: store.cloudConfig().apiKey,
+        customUrls: store.cloudProviderUrls(),
       });
       if (voiceStartCancelled) return;
 

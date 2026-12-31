@@ -1,4 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
+import process from "process";
 import { CommandPalette } from "./components/CommandPalette";
 import { MessageList } from "./components/MessageList";
 import { Sidebar } from "./components/Sidebar";
@@ -29,6 +30,8 @@ function App() {
   const isListOpen = signal(false);
   const isSearchOpen = signal(false);
   const retries = signal(0);
+  const opened = signal("none");
+  const isWebSearchOn = signal(true);
   const t = () => getStrings("en");
   const locale = () => "en" as const;
   const connection = {
@@ -64,6 +67,8 @@ function App() {
           hiddenThreads={() => 7}
           onOpenComputer={nothing}
           onOpenSearch={() => isSearchOpen.set(true)}
+          onOpenTerminal={nothing}
+          hasTerminal={() => true}
           onNewThread={nothing}
           onSelectSession={nothing}
           onDeleteSession={nothing}
@@ -98,16 +103,18 @@ function App() {
       <Text onPress={() => isListOpen.set(true)}>open list</Text>
       <Text onPress={() => isSearchOpen.set(true)}>open search</Text>
       <Text>{`retries ${retries()}`}</Text>
+      <Text>{`opened ${opened()}`}</Text>
       <If when={isSearchOpen()}>
         <CommandPalette
           t={t}
           locale={locale}
           sessions={() => list}
           activeSessionId={() => "read"}
-          onSelectSession={nothing}
+          onSelectSession={(id) => opened.set(id)}
           onNewThread={nothing}
           onOpenModels={nothing}
-          onToggleWeb={nothing}
+          onToggleWeb={() => isWebSearchOn.update((on) => !on)}
+          isWebSearchOn={isWebSearchOn}
           onOpenSettings={nothing}
           hiddenThreads={() => 7}
           hasTerminal={() => false}
@@ -119,4 +126,6 @@ function App() {
   );
 }
 
+// Under test this names the computer
+Object.defineProperty(process, "platform", { value: "ios" });
 mount(() => <App />);

@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import { spawn, type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
+import { cancelledNotice, MAY_HAVE_RUN } from "./mcp";
 import { extractJsonArray } from "ranlexer/stream";
 import {
   detectPlatform,
@@ -11,6 +12,8 @@ import {
   type StoaPlatform,
 } from "./platform";
 import type { WebSearchResult } from "./web";
+
+const CHROME_ENDED = "Chrome MCP exited";
 
 export interface StdioMcpTool {
   name: string;
@@ -27,7 +30,8 @@ export interface StdioMcpConnection {
 interface PendingReq {
   resolve: (val: unknown) => void;
   reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  /** Stops the time limit, or listening to the caller. */
+  settle: () => void;
 }
 
 let activeProc: ChildProcess | null = null;
@@ -47,23 +51,41 @@ const CURATED_CHROME_TOOLS = new Set([
   "fill",
 ]);
 
-function sendJsonRpc(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<unknown> {
+/** `limit` is a time in milliseconds, or a signal that ends the request when it aborts. */
+function sendJsonRpc(
+  method: string,
+  params: Record<string, unknown> = {},
+  limit: number | AbortSignal = 15_000,
+): Promise<unknown> {
   if (!activeProc) {
     return Promise.reject(new Error("Chrome MCP process is not running"));
   }
+  if (typeof limit !== "number" && limit.aborted) return Promise.reject(new Error("Stopped before it was sent"));
   const id = reqId++;
   const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
 
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const giveUp = () => {
       pending.delete(id);
       reject(new Error(`Chrome MCP timeout on ${method}`));
-    }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
+      if (typeof limit === "number") return;
+      try {
+        activeProc?.write(`${cancelledNotice(id)}\n`);
+      } catch {
+        // The program has just ended
+      }
+    };
+    const timer = typeof limit === "number" ? setTimeout(giveUp, limit) : undefined;
+    if (typeof limit !== "number") limit.addEventListener("abort", giveUp, { once: true });
+    const settle = () => {
+      clearTimeout(timer);
+      if (typeof limit !== "number") limit.removeEventListener("abort", giveUp);
+    };
+    pending.set(id, { resolve, reject, settle });
     try {
       activeProc!.write(payload);
     } catch (err) {
-      clearTimeout(timer);
+      settle();
       pending.delete(id);
       reject(err instanceof Error ? err : new Error(String(err)));
     }
@@ -184,7 +206,7 @@ let chromeConnectGen = 0;
 export function disconnectChromeMcp(): void {
   chromeConnectGen++;
   for (const [, p] of pending) {
-    clearTimeout(p.timer);
+    p.settle();
     p.reject(new Error("Chrome MCP disconnected"));
   }
   pending.clear();
@@ -256,7 +278,7 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
       if (typeof msg.id === "number") {
         const entry = pending.get(msg.id);
         if (entry) {
-          clearTimeout(entry.timer);
+          entry.settle();
           pending.delete(msg.id);
           if (msg.error) {
             entry.reject(new Error(msg.error.message ?? "Chrome MCP error"));
@@ -279,8 +301,8 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
       activeProc = null;
       activeConn = null;
       for (const [, p] of pending) {
-        clearTimeout(p.timer);
-        p.reject(new Error("Chrome MCP exited"));
+        p.settle();
+        p.reject(new Error(CHROME_ENDED));
       }
       pending.clear();
       onExit?.();
@@ -344,7 +366,11 @@ export function chromeMcpToolsToOpenAI(tools: StdioMcpTool[]): OpenAIToolDef[] {
   }));
 }
 
-export async function callChromeMcpTool(prefixedName: string, rawArgs: string): Promise<string> {
+export async function callChromeMcpTool(
+  prefixedName: string,
+  rawArgs: string,
+  limit: number | AbortSignal = 20_000,
+): Promise<string> {
   const realName = prefixedName.startsWith("chrome__")
     ? prefixedName.slice("chrome__".length)
     : prefixedName;
@@ -359,7 +385,11 @@ export async function callChromeMcpTool(prefixedName: string, rawArgs: string): 
       return `Error: invalid JSON args for ${realName}`;
     }
   }
-  const res = (await sendJsonRpc("tools/call", { name: realName, arguments: parsedArgs }, 20_000)) as {
+  const params = { name: realName, arguments: parsedArgs };
+  const res = (await sendJsonRpc("tools/call", params, limit).catch((err: unknown) => {
+    const isEnded = err instanceof Error && err.message === CHROME_ENDED;
+    throw isEnded ? new Error(`${CHROME_ENDED}. ${MAY_HAVE_RUN}`) : err;
+  })) as {
     isError?: boolean;
     content?: Array<{ type?: string; text?: string }>;
   };

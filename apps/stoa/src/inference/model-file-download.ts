@@ -19,8 +19,20 @@ export interface ModelDownloadIo {
   size: (path: string) => Promise<number | null>;
   rename: (from: string, to: string) => Promise<void>;
   unlink: (path: string) => Promise<void>;
+  /** What still fits on the disk; null when it cannot be told, and then the download simply starts. */
+  freeBytes?: () => Promise<number | null>;
   /** Optional content sanity check for unchecked downloads (e.g. GGUF magic header). */
   validateUnchecked?: (path: string) => Promise<void>;
+}
+
+/** The file is larger than what is left on the disk. */
+export class DiskFullError extends Error {
+  constructor(
+    readonly neededBytes: number,
+    readonly freeBytes: number,
+  ) {
+    super(`Not enough disk space: ${neededBytes} bytes needed, ${freeBytes} free`);
+  }
 }
 
 const HEADERS_RETRY_MS = 1000;
@@ -81,6 +93,37 @@ export const modelDownloadIo: Omit<ModelDownloadIo, "fetchTo"> = {
   },
 };
 
+// macOS frees up what other programs only keep in reserve, which `df` does not count
+const MACOS_FREE_SPACE = `ObjC.import("Foundation");
+function run([dir]) {
+  const key = "NSURLVolumeAvailableCapacityForImportantUsageKey";
+  const values = $.NSURL.fileURLWithPath(dir).URLByResolvingSymlinksInPath.resourceValuesForKeysError($([key]), null);
+  return String(ObjC.deepUnwrap(values)[key]);
+}`;
+
+/** Bytes a download to `dir` can take; null when the system does not say. */
+export async function freeDiskBytes(dir: string, platform = detectPlatform(), execute = run): Promise<number | null> {
+  const [cmd, ...args] =
+    platform === "macos"
+      ? ["/usr/bin/osascript", "-l", "JavaScript", "-e", MACOS_FREE_SPACE, dir]
+      : platform === "windows"
+        ? [
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            `([System.IO.DriveInfo][System.IO.Path]::GetPathRoot('${dir.replaceAll("'", "''")}')).AvailableFreeSpace`,
+          ]
+        : ["sh", "-c", `df -Pk "$1" | awk 'NR==2 {printf "%.0f", $4 * 1024}'`, "sh", dir];
+  try {
+    const res = await execute(cmd, args, { timeoutMs: 5000 });
+    const bytes = Number(res.stdout.trim());
+    // macOS says 0 for disks it cannot judge
+    return res.code === 0 && bytes > 0 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 export function hfFileUrl(repo: string, path: string, revision = "main"): string {
   return `https://huggingface.co/${repo}/resolve/${revision}/${path}`;
 }
@@ -106,7 +149,15 @@ async function matches(path: string, info: HfFileInfo, io: ModelDownloadIo): Pro
  * When Hugging Face does not describe the file, it is downloaded as it is, unchecked.
  */
 export async function downloadHfFile(
-  file: { repo: string; path: string; destPath: string; revision?: string; keepExisting: boolean },
+  file: {
+    repo: string;
+    path: string;
+    destPath: string;
+    revision?: string;
+    keepExisting: boolean;
+    /** What else is downloaded after this file and needs space too. */
+    bytesToFollow?: number;
+  },
   io: ModelDownloadIo,
   onVerify: () => void = () => {},
 ): Promise<string | undefined> {
@@ -160,6 +211,10 @@ export async function downloadHfFile(
   if ((await io.size(partPath)) === null && (await io.size(`${destPath}.part`)) !== null) {
     await io.rename(`${destPath}.part`, partPath);
   }
+  const missingBytes = info.size - ((await io.size(partPath)) ?? 0);
+  const neededBytes = missingBytes + (file.bytesToFollow ?? 0);
+  const free = missingBytes > 0 ? await io.freeBytes?.() : null;
+  if (typeof free === "number" && free < neededBytes) throw new DiskFullError(neededBytes, free);
   for (;;) {
     const had = (await io.size(partPath)) ?? 0;
     // curl reports an error when asked to continue a file that is already whole

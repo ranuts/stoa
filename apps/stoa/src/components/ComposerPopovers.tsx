@@ -333,6 +333,8 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               value={modelFilter()}
               onChange={(e) => modelFilter.set(e.value)}
               onSubmit={() => {
+                // With nothing typed, the first one is not what anybody chose
+                if (!modelFilter().trim()) return;
                 const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
                 const firstCloud = configuredCloudModels()[0];
                 if (firstLocal) {

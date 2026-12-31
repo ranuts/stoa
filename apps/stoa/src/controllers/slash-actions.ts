@@ -20,7 +20,8 @@ export interface SlashActionContext {
   stopEngine: () => void;
   openCompare?: (initialPrompt: string) => void;
   toggleVoice?: () => void;
-  showNotice: (msg: string) => void;
+  showNotice: (msg: string, isFailure?: boolean) => void;
+  offerUndo: (text: string, undo: () => void) => void;
 }
 
 export function dispatchSlashCommand(
@@ -52,8 +53,24 @@ export function dispatchSlashCommand(
     return;
   }
   if (cmd.id === "clear") {
-    ctx.updateSession(ctx.sessionId, (s) => ({ ...s, messages: [], messagesLoaded: true }));
-    ctx.showNotice(tr(store.locale(), "notices.clearedThread"));
+    const cur = store.sessions().find((s) => s.id === ctx.sessionId);
+    if (!cur) return;
+    // The end of a running reply would be written to a message that is no longer there
+    if (ctx.fromComposer && (store.runningIds().includes(cur.id) || store.startingIds().includes(cur.id))) {
+      ctx.sendPrompt("/clear");
+      return;
+    }
+    // Emptied unread, it would be saved over what is on disk, with nothing to undo it from
+    if (cur.messagesLoaded === false) {
+      ctx.showNotice(tr(store.locale(), "notices.threadReadFailed"), true);
+      return;
+    }
+    const cleared = cur.messages;
+    if (cleared.length === 0) return;
+    ctx.updateSession(cur.id, (s) => ({ ...s, messages: [] }));
+    ctx.offerUndo(tr(store.locale(), "notices.clearedThread"), () =>
+      ctx.updateSession(cur.id, (s) => ({ ...s, messages: [...cleared, ...s.messages] })),
+    );
     return;
   }
   if (cmd.id === "compact") {

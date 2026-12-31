@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "nsh/test";
 import { AcpClient, type AcpTurnCallbacks, type AgentProcess } from "./acp-client";
 import { cliOfferedModes, cliRefusedModels, detectedCliAgents, listCliAgentDrivers } from "./cli-backend";
+import { isCutOff, isRefusal } from "./inference/client";
 import { createAppStore } from "./store/useAppStore";
 import type { ReasoningEffort } from "./types";
 
@@ -393,4 +394,21 @@ test("a session that could not be opened ahead is opened by the turn", async () 
   await a.turn(undefined);
   expect([tries, a.sent("session/prompt").map((p) => p.sessionId)]).toEqual([2, ["ok"]]);
   a.client.close();
+});
+
+test("a turn that the agent declined or left unfinished says so", async () => {
+  const endings: unknown[] = [];
+  for (const stopReason of ["end_turn", "refusal", "max_tokens", "max_turn_requests", "cancelled"]) {
+    const a = agent({ "session/prompt": () => ({ stopReason }) });
+    const { finishReason, incomplete } = await a.turn(undefined);
+    endings.push([isRefusal(finishReason), isCutOff(finishReason), Boolean(incomplete)]);
+    a.client.close();
+  }
+  expect(endings).toEqual([
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [false, true, false],
+    [false, false, true],
+  ]);
 });

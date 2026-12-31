@@ -868,7 +868,12 @@ export class AcpClient {
       return {
         metrics,
         toolCalls: [],
-        finishReason: stopReason === "max_tokens" ? "length" : "stop",
+        finishReason:
+          stopReason === "refusal"
+            ? "refusal"
+            : stopReason === "max_tokens" || stopReason === "max_turn_requests"
+              ? "length"
+              : "stop",
         incomplete: stopReason === "cancelled" ? true : undefined,
       };
     } finally {

@@ -505,7 +505,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
-                zoomed() ? "bg-sky-500/80" : "bg-zinc-800"
+                zoomed() ? "bg-sky-700" : "bg-zinc-800"
               }`}
               onPress={() => zoomed.update((v) => !v)}
             >
@@ -523,7 +523,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
-                liveMode() ? "bg-emerald-600/90" : "bg-zinc-800"
+                liveMode() ? "bg-emerald-700" : "bg-zinc-800"
               }`}
               onPress={() => liveMode.update((v) => !v)}
             >
@@ -566,7 +566,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 <If when={Boolean(imageError() || frame()?.error) && !isSharingOff()}>
                   <View
                     role="button"
-                    class="mt-1 px-4 py-2 rounded-full bg-sky-500 active:scale-95"
+                    class="mt-1 min-h-11 px-4 py-2 rounded-full bg-sky-700 items-center justify-center active:scale-95"
                     onPress={handleWakeAndRetry}
                   >
                     <Text class="text-xs font-medium text-white">{L("remote.wakeAndRetry")}</Text>
@@ -712,7 +712,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           </If>
 
           <If when={Boolean(frame()?.dataUrl) && keyboardFrame().height === 0}>
-            <Text class="text-xs text-zinc-500 mt-2">{L("remote.gestureHint")}</Text>
+            <Text class="text-xs text-zinc-400 mt-2">{L("remote.gestureHint")}</Text>
           </If>
         </View>
 
@@ -784,7 +784,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class={`h-11 px-3.5 rounded-lg items-center justify-center active:scale-95 shrink-0 ${
-                passwordMode() ? "bg-amber-500" : "bg-sky-500"
+                passwordMode() ? "bg-amber-700" : "bg-sky-700"
               }`}
               onPress={sendTypedText}
             >

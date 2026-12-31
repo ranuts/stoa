@@ -58,13 +58,13 @@ export function PermissionsCard(props: { locale: () => Locale }) {
 
   const permBadge = (status: SystemPermissionStatus["status"]) => {
     if (status === "granted") {
-      return { text: L("permissions.granted"), dotClass: "bg-emerald-500", textClass: "text-emerald-500" };
+      return { text: L("permissions.granted"), dotClass: "bg-emerald-500", textClass: "text-emerald-700 dark:text-emerald-400" };
     }
     if (status === "denied") {
-      return { text: L("permissions.denied"), dotClass: "bg-amber-500", textClass: "text-amber-500" };
+      return { text: L("permissions.denied"), dotClass: "bg-amber-500", textClass: "text-amber-700 dark:text-amber-400" };
     }
     if (status === "needs_setup") {
-      return { text: L("permissions.needsSetup"), dotClass: "bg-amber-500", textClass: "text-amber-500" };
+      return { text: L("permissions.needsSetup"), dotClass: "bg-amber-500", textClass: "text-amber-700 dark:text-amber-400" };
     }
     return { text: L("permissions.onDemand"), dotClass: "bg-muted-foreground/50", textClass: "text-muted-foreground" };
   };
@@ -83,7 +83,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
           >
             <Text
               class={`text-xs font-medium ${
-                permCheckState() === "done" ? "text-accent" : "text-muted-foreground"
+                permCheckState() === "done" ? "text-accent dark:text-foreground" : "text-muted-foreground"
               }`}
             >
               {permCheckState() === "checking"

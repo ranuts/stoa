@@ -90,14 +90,14 @@ export function ResultCard(props: {
   const button = (label: string, onPress: () => void, isMain = false) => (
     <View
       role="button"
-      class={`flex-1 h-11 px-3 rounded-xl items-center justify-center active:scale-95 transition-all ${
+      class={`flex-1 min-h-11 px-3 py-1 rounded-xl items-center justify-center active:scale-95 transition-all ${
         isMain ? "bg-primary" : "bg-card border border-border"
       }`}
       onPress={onPress}
     >
       <Text
-        class={`text-sm font-medium ${isMain ? "text-primary-foreground" : "text-foreground"}`}
-        style={{ numberOfLines: 1 }}
+        class={`text-sm font-medium text-center ${isMain ? "text-primary-foreground" : "text-foreground"}`}
+        style={{ numberOfLines: 2 }}
       >
         {label}
       </Text>
@@ -187,10 +187,10 @@ function Lines(props: { lines: () => { added: number; removed: number } | undefi
   return (
     <View class="shrink-0 flex-row items-center gap-1.5">
       <If when={added() > 0}>
-        <Text class={`${size} font-medium text-emerald-600 dark:text-emerald-400`}>{`+${added()}`}</Text>
+        <Text class={`${size} font-medium text-emerald-700 dark:text-emerald-400`}>{`+${added()}`}</Text>
       </If>
       <If when={removed() > 0}>
-        <Text class={`${size} font-medium text-red-600 dark:text-red-400`}>{`−${removed()}`}</Text>
+        <Text class={`${size} font-medium text-red-700 dark:text-red-400`}>{`−${removed()}`}</Text>
       </If>
     </View>
   );

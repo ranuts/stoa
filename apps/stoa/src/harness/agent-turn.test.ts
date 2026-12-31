@@ -14,9 +14,9 @@ import { changedFiles } from "../task-state";
 import type { ChatMessage, Session } from "../types";
 
 type Call = { id?: string; name: string; args: Record<string, unknown> };
-type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none"; finish?: string; status?: number };
+type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none"; finish?: string; status?: number; stalls?: boolean };
 
-const sse = ({ text, calls, end = "both", finish = calls ? "tool_calls" : "stop", status }: Reply) => {
+const sse = ({ text, calls, end = "both", finish = calls ? "tool_calls" : "stop", status, stalls }: Reply) => {
   if (status) return new Response(text, { status });
   const chunk = (delta: object, reason?: string) =>
     `data: ${JSON.stringify({ choices: [{ delta, finish_reason: reason ?? null }] })}\n\n`;
@@ -25,6 +25,10 @@ const sse = ({ text, calls, end = "both", finish = calls ? "tool_calls" : "stop"
     id: c.id ?? `call_${index}`,
     function: { name: c.name, arguments: JSON.stringify(c.args) },
   }));
+  if (stalls) {
+    const start = (c: ReadableStreamDefaultController<Uint8Array>) => text && c.enqueue(new TextEncoder().encode(chunk({ content: text })));
+    return new Response(new ReadableStream<Uint8Array>({ start: (c) => void start(c) }));
+  }
   return new Response(
     (text ? chunk({ content: text }) : "") +
       (tool_calls ? chunk({ tool_calls }) : "") +
@@ -683,4 +687,54 @@ test("going on after a stop tells which step did not finish", async () => {
   ];
   const { sent } = await runTurn([{ text: "ok" }], {}, past);
   expect(textOf(sent)).toContain("write_text_file {} (it did not finish)");
+});
+
+test("a service that stops sending is replaced by another, unless its text was already shown", async () => {
+  const real = globalThis.setTimeout;
+  const run = async (first: Reply) => {
+    resetProviderPoolForTests();
+    globalThis.setTimeout = ((work: () => void, ms = 0) => real(work, ms / 1000)) as typeof setTimeout;
+    try {
+      return await runTurn([first, { text: "from the other" }], {
+        routeTarget: "cloud",
+        cloudConfig: { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", apiKey: "a" },
+        cloudProviderKeys: { deepseek: "a", openrouter: "b" },
+      });
+    } finally {
+      globalThis.setTimeout = real;
+      resetProviderPoolForTests();
+    }
+  };
+  const silent = await run({ stalls: true });
+  expect([silent.sent.length, silent.reply?.content, silent.reply?.error]).toEqual([2, "from the other", undefined]);
+  const begun = await run({ stalls: true, text: "It is" });
+  expect(begun.sent.length).toBe(1);
+  expect(begun.reply?.content).toContain("It is");
+  expect(begun.reply?.error).toContain("took too long");
+});
+
+const picture = { id: "i1", name: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" };
+const blind: Reply = { status: 500, text: "image input is not supported - hint: you may need to provide the mmproj" };
+
+test("a picture the model cannot look at is not silently left out of the question", async () => {
+  const { reply, sent } = await runTurn([blind, { text: "A cat." }], { images: [picture], modelName: "M" });
+  expect(sent.length).toBe(1);
+  expect(reply?.error?.split("\n")[0]).toBe(en.errors.cannotSee.replace("{{model}}", "M"));
+});
+
+test("a service that takes one picture gets the one that was asked about", async () => {
+  const past = [{ ...message("user", "look"), images: [picture] }, message("assistant", "ok")];
+  const tooMany: Reply = { status: 400, text: "At most 1 image(s) may be provided in one prompt." };
+  const { reply, sent } = await runTurn([tooMany, { text: "A dog." }], { images: [{ ...picture, id: "i2", name: "b.png" }] }, past);
+  expect(sent.length).toBe(2);
+  expect(textOf(sent.slice(1))).toContain("[Image omitted: a.png]");
+  expect(textOf(sent.slice(1))).not.toContain("[Image omitted: b.png]");
+  expect(reply?.content).toBe("A dog.");
+});
+
+test("an earlier picture does not keep a model that cannot see from answering", async () => {
+  const past = [{ ...message("user", "look"), images: [picture] }, message("assistant", "ok")];
+  const { reply, sent } = await runTurn([blind, { text: "Fine." }], {}, past);
+  expect(sent.length).toBe(2);
+  expect(reply?.content).toBe("Fine.");
 });

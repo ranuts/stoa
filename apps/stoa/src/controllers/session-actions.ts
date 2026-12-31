@@ -100,6 +100,33 @@ async function deleteFiles({ store, ids, threads }: PendingDelete): Promise<void
   ]);
 }
 
+function restartDeleteTimer(): void {
+  clearTimeout(deleteTimer);
+  if (awaitingDelete.length > 0) deleteTimer = setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS);
+}
+
+/**
+ * Offers to undo what was just done, together with what the offer still on screen would undo, so
+ * that a new one never takes the earlier away. `text` stands for both when `isSummary`.
+ */
+export function offerUndo(store: AppStore, text: string, undo: () => void, isSummary = false) {
+  const earlier = store.undoOffer();
+  const offer = {
+    text: earlier && !isSummary ? `${text} ${earlier.text}` : text,
+    undo: () => {
+      undo();
+      earlier?.undo();
+      store.undoOffer.set(null);
+    },
+  };
+  store.undoOffer.set(offer);
+  restartDeleteTimer();
+  setTimeout(() => {
+    if (store.undoOffer() === offer) store.undoOffer.set(null);
+  }, DELETE_UNDO_MS);
+  return offer;
+}
+
 /**
  * Takes threads off the list, always leaving one to work in. Their files stay for
  * `DELETE_UNDO_MS`; the returned function brings the threads back until then.
@@ -135,8 +162,7 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
   };
   const entry: PendingDelete = { store, ids, restore, threads: before.filter((s) => removeSet.has(s.id)) };
   awaitingDelete = [...awaitingDelete, entry];
-  clearTimeout(deleteTimer);
-  deleteTimer = setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS);
+  restartDeleteTimer();
   return () => {
     if (!awaitingDelete.includes(entry)) return;
     awaitingDelete = awaitingDelete.filter((d) => d !== entry);

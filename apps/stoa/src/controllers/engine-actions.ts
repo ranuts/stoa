@@ -10,11 +10,15 @@ import {
   discoverExternalGgufs,
   downloadModelResumable,
   EngineMissingError,
+  EngineStoppedError,
   readGgufHeaderFromFile,
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
+  watchForCancel,
 } from "../inference/engine";
+import { explainDownloadError, explainStartError } from "../harness/error-help";
+import { DiskFullError } from "../inference/model-file-download";
 import {
   generateGatewayToken,
   getGatewayAuthToken,
@@ -29,7 +33,7 @@ import { createGatewayRestarter } from "./gateway-restart";
 import { SecretReadError } from "../gateway-credentials";
 import { loadRfbCredentialsSecure } from "../keychain";
 import { type I18nKey, tr } from "../i18n";
-import { isThreadOnScreen, notifyUser } from "../notifications";
+import { isThreadOnScreen, notifyUser, pushAppNotification } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
 import { lastReply } from "../task-state";
 import { McpClosedError } from "../mcp";
@@ -250,14 +254,24 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     return deps.find((d) => d.id === "llama-server")?.installed ?? true;
   }
 
+  let engineInstall: ReturnType<typeof installRuntimeDependencies> | null = null;
+
   /** Installs a missing engine before gigabytes of model are downloaded for it. */
-  async function prepareEngine(): Promise<void> {
-    if (await engineInstalled()) return;
+  async function prepareEngine(isCancelled: () => boolean): Promise<void> {
+    if (!engineInstall && (await engineInstalled())) return;
     showNotice(tr(store.locale(), "notices.installingEngine"));
-    const { failed } = await installRuntimeDependencies(["llama-server"], (ev) =>
+    engineInstall ??= installRuntimeDependencies(["llama-server"], (ev) =>
       store.engineLog.set([ev.phase, ev.detail].filter(Boolean).join(" · ")),
-    );
-    if (failed.length === 0) return;
+    ).finally(() => {
+      engineInstall = null;
+    });
+    // The install itself cannot be stopped; the next download joins it
+    let watch: ReturnType<typeof setInterval> | undefined;
+    const cancelled = new Promise<{ failed: never[] }>((resolve) => {
+      watch = setInterval(() => isCancelled() && resolve({ failed: [] }), 200);
+    });
+    const { failed } = await Promise.race([engineInstall, cancelled]).finally(() => clearInterval(watch));
+    if (failed.length === 0 || isCancelled()) return;
     // The model is still useful: starting it opens the engine page again
     showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }), true);
   }
@@ -312,7 +326,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         if (!background) showNotice(missing, true);
         return missing;
       }
-      const failed = tr(store.locale(), "notices.modelStartFailed", { name: model.name, error });
+      const failed = tr(store.locale(), "notices.modelStartFailed", {
+        name: model.name,
+        error: explainStartError(error, err instanceof EngineStoppedError, store.locale()),
+      });
       showNotice(failed, true);
       return failed;
     } finally {
@@ -342,8 +359,11 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       return;
     }
     modelDownloadInFlight = true;
+    const isCancelled = watchForCancel();
+    store.downloadProgress.set({ modelId: model.id, percent: 0, detail: "" });
     try {
-      await prepareEngine();
+      await prepareEngine(isCancelled);
+      if (isCancelled()) return;
       await downloadModelResumable(model, (line, prog) => {
         store.engineLog.set(line);
         if (prog) store.downloadProgress.set(prog);
@@ -354,6 +374,11 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         "Stoa",
         tr(store.locale(), "notices.modelDownloaded", { name: `${model.name} (${model.quant})` }),
       );
+      if (model.mmproj && store.runningModelId() === model.id) {
+        // It was started without the vision file that has just arrived, and reads it only at the start
+        if (store.ownWork().runningIds.length === 0) void handleStartModel(model);
+        else showNotice(tr(store.locale(), "notices.restartForVision", { name: model.name }));
+      }
       // The first model is what the person is waiting to talk to
       if (store.routeTarget() === "local" && !store.runningModelId() && !modelStart) {
         void handleStartModel(model);
@@ -361,8 +386,19 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       store.engineLog.set(error);
-      if (!/cancel|abort/i.test(error)) {
-        showNotice(tr(store.locale(), "notices.modelDownloadFailed", { name: model.name, error }), true);
+      // The model itself may have arrived before its vision file failed
+      await refreshModelsAndGgufs().catch(() => undefined);
+      if (error !== "Download cancelled") {
+        const reason =
+          err instanceof DiskFullError
+            ? tr(store.locale(), "errors.noSpace", {
+                needed: (err.neededBytes / 1e9).toFixed(1),
+                free: (err.freeBytes / 1e9).toFixed(1),
+              })
+            : explainDownloadError(error, store.locale());
+        const local = store.cachedModels()[model.id];
+        const key = model.mmproj && local && !local.mmprojPath ? "notices.visionDownloadFailed" : "notices.modelDownloadFailed";
+        showNotice(tr(store.locale(), key, { name: model.name, error: reason }), true);
       }
     } finally {
       modelDownloadInFlight = false;
@@ -650,7 +686,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       await saveMcpCredentials(entry, {});
       return;
     }
-    await saveMcpRegistryEntries(store.mcpRegistryEntries());
+    await saveServices();
   }
 
   /** What an app was signed in with; earlier versions saved that under its address. */
@@ -820,7 +856,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       );
     });
     await Promise.all(owners.map((owner) => saveMcpCredentials(owner, {})));
-    await saveMcpRegistryEntries(store.mcpRegistryEntries());
+    await saveServices();
     // An account written into mcp.json was not cleared, so its service goes on
     for (const entry of store.mcpRegistryEntries()) {
       if (entry.transport !== "http" || !entry.enabled || !hasOwnSignIn(entry)) continue;
@@ -828,8 +864,29 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     }
   }
 
+  /** Stays in the list of notifications, as the notices of the services that connect next take its place. */
+  function showServiceListProblem(text: string) {
+    showNotice(text, true);
+    pushAppNotification({ category: "error", title: text });
+  }
+
+  /** Saves the list as it is by now: another service may have changed meanwhile. */
+  async function saveServices(): Promise<boolean> {
+    try {
+      await saveMcpRegistryEntries(store.mcpRegistryEntries());
+      return true;
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      showServiceListProblem(tr(store.locale(), "notices.mcpListNotSaved", { error }));
+      return false;
+    }
+  }
+
   async function handleLoadMcpRegistry() {
-    const entries = await loadMcpRegistryEntries();
+    const { entries, unreadable } = await loadMcpRegistryEntries();
+    if (unreadable) {
+      showServiceListProblem(tr(store.locale(), "notices.mcpListUnreadable", { path: unreadable }));
+    }
     store.mcpRegistryEntries.set(entries);
     // Each on its own: a first start may download the server for a minute
     await Promise.all(
@@ -848,8 +905,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     const saving = saveMcpCredentials(entry, typed);
     store.mcpRegistryEntries.update((list) => [...list.filter((e) => e.name !== entry.name), entry]);
     const typedKept = await saving;
-    // The list as it is by now: another service may have changed meanwhile
-    await saveMcpRegistryEntries(store.mcpRegistryEntries());
+    await saveServices();
     if (entry.enabled) {
       showNotice(tr(store.locale(), "notices.mcpConnecting", { name: entry.name }));
       const { conn, kept } = await connectMcpEntry(entry, !authToken, typed);
@@ -863,11 +919,11 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     const updated: McpRegistryEntry = { ...current, enabled: !current.enabled };
     const next = store.mcpRegistryEntries().map((e) => (e.id === id ? updated : e));
     store.mcpRegistryEntries.set(next);
-    await saveMcpRegistryEntries(next);
+    const isSaved = await saveServices();
     if (!updated.enabled) {
       disconnectRegistryServer(id);
       store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
-      showNotice(tr(store.locale(), "notices.mcpDisabled", { name: updated.name }));
+      if (isSaved) showNotice(tr(store.locale(), "notices.mcpDisabled", { name: updated.name }));
     } else {
       const { conn, kept } = await connectMcpEntry(updated, true);
       showEntryConnection(updated, conn, kept);
@@ -881,8 +937,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
     if (removed) await saveMcpCredentials(removed, {});
     if (removed?.url) await saveMcpCredentials(earlierOwner(removed), {});
-    await saveMcpRegistryEntries(store.mcpRegistryEntries());
-    showNotice(tr(store.locale(), "notices.mcpRemoved"));
+    if (await saveServices()) showNotice(tr(store.locale(), "notices.mcpRemoved"));
   }
 
   function handleAddHfModel(spec: ModelSpec) {

@@ -11,6 +11,7 @@ import {
 } from "../../inference/hf-search";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import type { ModelSpec } from "../../inference/models";
+import { FIT_TEXTS } from "./shared";
 
 export interface HfHubSearchCardProps {
   locale: () => Locale;
@@ -130,13 +131,7 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
                             );
                           const fitLabel = () => {
                             const f = fit();
-                            const key =
-                              f.status === "fits"
-                                ? "hf.fitFits"
-                                : f.status === "tight"
-                                  ? "hf.fitTight"
-                                  : "hf.fitSwap";
-                            return L(key, { gb: f.neededGb });
+                            return L(FIT_TEXTS[f.status], { gb: f.neededGb });
                           };
                           return (
                             <View class="flex-row items-center justify-between gap-2 py-1">

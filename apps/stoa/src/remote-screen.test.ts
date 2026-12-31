@@ -21,6 +21,14 @@ test("Enter follows a typed password once the computer has taken it", async () =
   expect(app.texts()).toContain("log secret,Enter");
 });
 
+test("the button that wakes the computer is tall enough for a finger", async () => {
+  const app = await open("./remote-screen.fixture.tsx", { platform: "ios", width: 390, height: 844 });
+  await app.waitFor(words.wakeAndRetry);
+  const button = app.accessibility(`role:button[${words.wakeAndRetry}]`);
+  expect(button?.name).toBe(words.wakeAndRetry);
+  expect((app.layout(`role:button[${words.wakeAndRetry}]`)?.height ?? 0) >= 44).toBe(true);
+});
+
 test("a refused password is not followed by Enter, and stays to be sent again", async () => {
   const app = await typePassword(true);
   await wait(700);

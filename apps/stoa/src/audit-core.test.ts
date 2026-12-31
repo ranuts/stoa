@@ -139,6 +139,7 @@ describe("Compacting a thread", () => {
         sendPrompt: () => undefined,
         openDrawer: () => undefined,
         exportSession: () => undefined,
+        offerUndo: () => undefined,
         stopEngine: () => undefined,
       });
     run();

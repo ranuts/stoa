@@ -165,8 +165,8 @@ export function ApprovalCard(props: {
             </Text>
             <If when={desktop && hasShortcut()}>
               <Text
-                class={`text-xs opacity-60 ${
-                  isHighRisk() && !wantsOther() ? "text-destructive-foreground" : "text-primary-foreground"
+                class={`text-xs ${
+                  isHighRisk() && !wantsOther() ? "text-destructive-foreground" : "opacity-60 text-primary-foreground"
                 }`}
               >
                 {keys}

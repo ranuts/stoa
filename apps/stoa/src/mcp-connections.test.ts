@@ -2,9 +2,11 @@ import { expect, test } from "nsh/test";
 import { connectorToolsText } from "./components/settings/ConnectorsTab";
 import { CONNECTOR_CATALOG } from "./connectors";
 import { createEngineActions } from "./controllers/engine-actions";
+import { executeSingleToolCall } from "./harness/tool-loop";
 import * as fs from "fs/promises";
 import os from "os";
-import { MAX_MCP_TOOLS, type McpTokenSource, pickMcpTools } from "./mcp";
+import process, { type ChildProcess } from "process";
+import { callMcpHttpTool, createMcpHttpClient, MAX_MCP_TOOLS, type McpTokenSource, pickMcpTools } from "./mcp";
 import {
   decodeMcpCredentials,
   encodeMcpCredentials,
@@ -18,7 +20,9 @@ import {
   callRegistryMcpTool,
   connectMcpRegistryEntry,
   describeMcpExit,
+  disconnectAllRegistryStdio,
   disconnectRegistryServer,
+  type McpRegistryConnection,
   mcpServerId,
   parseMcpRegistryJson,
   registryToolsToOpenAI,
@@ -26,6 +30,7 @@ import {
 } from "./mcp-registry";
 import { mcpEnvironmentInput, mcpServerCommand, parseEnvLines } from "./mcp-stdio";
 import { createAppStore } from "./store/useAppStore";
+import type { ToolCallRecord } from "./types";
 import { removeTestDir, setDataDir } from "./test-fs";
 import en from "../locales/en.json";
 import nshConfig from "../nsh.json";
@@ -39,6 +44,8 @@ interface Seen {
   token: string | null;
   session: string | null;
   headers: Headers;
+  id?: number;
+  params?: { requestId?: number };
 }
 
 /** An MCP server in memory. `refuse` may answer a request with an HTTP status instead. */
@@ -47,6 +54,8 @@ async function withServer<T>(
     tools?: number;
     refuse?: (seen: Seen) => number | undefined;
     onTokenRequest?: (form: URLSearchParams) => Response | Promise<Response>;
+    /** The result of a tool, which may come late or never. */
+    onCall?: () => unknown;
   },
   body: (seen: Seen[]) => Promise<T>,
 ): Promise<T> {
@@ -59,13 +68,15 @@ async function withServer<T>(
       return opts.onTokenRequest(new URLSearchParams(String(init?.body)));
     }
     const headers = new Headers(init?.headers);
-    const { method } = JSON.parse(String(init?.body)) as { method: string };
+    const { method, id, params } = JSON.parse(String(init?.body)) as Pick<Seen, "method" | "id" | "params">;
     const request = {
       url,
       method,
       token: headers.get("authorization"),
       session: headers.get("mcp-session-id"),
       headers,
+      id,
+      params,
     };
     seen.push(request);
     const status = opts.refuse?.(request);
@@ -75,6 +86,10 @@ async function withServer<T>(
     if (method === "initialize") return answer({}, { "Mcp-Session-Id": `s${++sessions}` });
     if (method === "tools/list") {
       return answer({ tools: Array.from({ length: opts.tools ?? 1 }, (_, i) => ({ name: `t${i}` })) });
+    }
+    if (method === "tools/call" && opts.onCall) {
+      const stopped = new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      return answer(await Promise.race([opts.onCall(), stopped]));
     }
     return answer({ content: [{ type: "text", text: "done" }] });
   }) as typeof fetch;
@@ -549,5 +564,259 @@ test("a service with an account in mcp.json goes on after all sign-ins were clea
     await actions.clearMcpTokens();
     for (let i = 0; i < 100 && connectedNames(store).length === 0; i++) await new Promise((r) => setTimeout(r, 5));
     expect([connectedNames(store), store.mcpRegistryEntries()[0].enabled]).toEqual([["gh"], true]);
+  });
+});
+
+/** What the model reads of a call, and the state of its step. */
+async function runStep(conns: () => McpRegistryConnection[], tool: string, stop = new AbortController()) {
+  const steps: ToolCallRecord[] = [];
+  let changes = 0;
+  const ctx = {
+    sessionId: "s", assistantMsgId: "m", permissionMode: "auto", workspaceDir: "/w", contextTokens: 8000,
+    executedTools: steps, publishedArtifacts: [], nextId: (p: string) => p, updateSession: () => undefined,
+    requestToolApproval: async () => ({ decision: "allow-once" }), onRecordDeliverable: () => undefined,
+    onChanged: () => changes++, chromeMcpConn: null, abortSignal: stop.signal,
+    callExtraMcpTool: (name: string, args: string, signal?: AbortSignal) => callRegistryMcpTool(conns(), name, args, signal),
+  } as unknown as Parameters<typeof executeSingleToolCall>[0];
+  await executeSingleToolCall(ctx, { id: "c", name: tool, args: "{}" }, { repeated: false });
+  return { status: steps[0].status, result: steps[0].result ?? "", changes };
+}
+
+/** Lets a second pass in ten milliseconds. */
+async function atSpeed<T>(body: () => Promise<T>): Promise<T> {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((work: () => void, ms = 0) => real(work, ms / 100)) as typeof setTimeout;
+  try {
+    return await body();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+
+const UNCLEAR = "may still have been carried out";
+
+test("a slow tool has a minute, and after that the model reads that it may have been carried out", async () => {
+  const later = (ms: number) => () => new Promise((r) => setTimeout(() => r({ content: [{ text: "done" }] }), ms));
+  await withServer({ onCall: later(40_000) }, async () => {
+    const conn = await connectA();
+    expect(await atSpeed(() => runStep(() => [conn], "mcp_a__t0"))).toMatchObject({ status: "done", result: "done" });
+  });
+  await withServer({ onCall: () => new Promise(() => undefined) }, async (seen) => {
+    const conn = await connectA();
+    const step = await atSpeed(() => runStep(() => [conn], "mcp_a__t0"));
+    expect([step.status, step.changes]).toEqual(["error", 1]);
+    expect(step.result).toContain("timed out after 60s");
+    expect(step.result).toContain(UNCLEAR);
+    const calls = seen.filter((s) => s.method === "tools/call");
+    expect(calls.length).toBe(1);
+    expect(seen.at(-1)).toMatchObject({ method: "notifications/cancelled", session: "s1", params: { requestId: calls[0].id } });
+  });
+});
+
+test("a tool that the user stops is cancelled at the service", async () => {
+  await withServer({ onCall: () => new Promise(() => undefined) }, async (seen) => {
+    const conn = await connectA();
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 20);
+    const step = await runStep(() => [conn], "mcp_a__t0", stop);
+    expect(step.result).toContain("stopped by the user");
+    expect(step.result).toContain(UNCLEAR);
+    expect(seen.at(-1)?.method).toBe("notifications/cancelled");
+  });
+});
+
+test("a call that never went out is not said to have run perhaps", async () => {
+  const client = createMcpHttpClient("https://a.example/mcp", async () => {
+    throw new Error("sign-in expired");
+  });
+  const answer = await callMcpHttpTool(client, "send", "{}", AbortSignal.timeout(1_000));
+  expect(answer).toBe("Error: MCP tool send failed: sign-in expired");
+});
+
+test("a tool that reports an error, or is refused, is a failed step", async () => {
+  await withServer({ onCall: () => ({ isError: true, content: [{ type: "text", text: "no such issue" }] }) }, async () => {
+    const conn = await connectA();
+    const step = await runStep(() => [conn], "mcp_a__t0");
+    expect([step.status, step.changes]).toEqual(["error", 0]);
+    expect(step.result).toContain("no such issue");
+    expect(step.result).not.toContain(UNCLEAR);
+  });
+  await withServer({ refuse: (s) => (s.method === "tools/call" ? 403 : undefined) }, async () => {
+    const conn = await connectA();
+    const step = await runStep(() => [conn], "mcp_a__t0");
+    expect(step.status).toBe("error");
+    expect(step.result).not.toContain(UNCLEAR);
+  });
+});
+
+type Request = Pick<Seen, "id" | "method"> & { params?: { name?: string; requestId?: number } };
+
+/** A program that is an MCP service. Its tool `die` ends it, `slow` never answers. */
+async function withLocalService(
+  body: (s: {
+    conns: () => McpRegistryConnection[];
+    call: (tool: string) => Promise<string | null>;
+    log: Request[];
+    state: { isBroken: boolean };
+  }) => Promise<void>,
+) {
+  const log: Request[] = [];
+  const state = { isBroken: false };
+  const start = async () => {
+    const on: { stdout?: (line: string) => void; stderr?: (line: string) => void; exit?: (res: { code: number }) => void } = {};
+    const end = (reason: string) => {
+      on.stderr?.(reason);
+      on.exit?.({ code: 1 });
+    };
+    const answers: Record<string, unknown> = {
+      initialize: {},
+      "tools/list": { tools: ["ok", "bad", "slow", "die"].map((name) => ({ name })) },
+      ok: { content: [{ text: "fine" }] },
+      bad: { isError: true, content: [{ text: "no such file" }] },
+    };
+    if (state.isBroken) setTimeout(() => end("no config"), 5);
+    return {
+      on: (event: "stdout" | "stderr" | "exit", fn: () => void) => void (on[event] = fn),
+      kill: () => undefined,
+      write: (text: string) => {
+        const request = JSON.parse(text) as Request;
+        log.push(request);
+        const result = answers[request.params?.name ?? request.method];
+        if (state.isBroken || request.id === undefined) return;
+        if (request.params?.name === "die") setTimeout(() => end("out of memory"), 5);
+        else if (result) setTimeout(() => on.stdout?.(JSON.stringify({ jsonrpc: "2.0", id: request.id, result })), 1);
+      },
+    } as unknown as ChildProcess;
+  };
+  const entry = { id: "sh", name: "Shell", transport: "stdio" as const, enabled: true, command: "tool" };
+  let conns = [await connectMcpRegistryEntry(entry, undefined, start)];
+  try {
+    await body({
+      conns: () => conns,
+      call: (tool) =>
+        callRegistryMcpTool(conns, `mcp_sh__${tool}`, "{}", undefined, (before, now) => {
+          conns = conns.map((c) => (c === before ? now : c));
+        }),
+      log,
+      state,
+    });
+  } finally {
+    disconnectAllRegistryStdio();
+  }
+}
+
+const starts = (log: Request[]) => log.filter((r) => r.method === "initialize").length;
+
+test("a local service says that a tool failed, and hears when nobody waits any more", async () => {
+  await withLocalService(async ({ conns, log }) => {
+    expect((await runStep(conns, "mcp_sh__ok")).status).toBe("done");
+    const bad = await runStep(conns, "mcp_sh__bad");
+    expect([bad.status, bad.result.includes("no such file")]).toEqual(["error", true]);
+    const slow = await atSpeed(() => runStep(conns, "mcp_sh__slow"));
+    expect([slow.status, slow.result.includes(UNCLEAR)]).toEqual(["error", true]);
+    expect((await runStep(conns, "mcp_sh__ok")).status).toBe("done");
+    const cancelled = log.find((r) => r.method === "notifications/cancelled");
+    expect(cancelled?.params?.requestId).toBe(log.find((r) => r.params?.name === "slow")?.id);
+  });
+});
+
+test("a local service that ended is started again by the next call, and no call is repeated", async () => {
+  await withLocalService(async ({ conns, call, log }) => {
+    const died = await call("die");
+    expect(died).toContain("out of memory");
+    expect(died).toContain(UNCLEAR);
+    expect(await Promise.all([call("ok"), call("ok")])).toEqual(["fine", "fine"]);
+    expect(conns().map((c) => c.status)).toEqual(["connected"]);
+    expect([log.filter((r) => r.params?.name === "die").length, starts(log)]).toEqual([1, 2]);
+  });
+});
+
+test("a local service that does not start again is shown as failed, with the reason", async () => {
+  await withLocalService(async ({ conns, call, state }) => {
+    await call("die");
+    state.isBroken = true;
+    expect(await call("ok")).toContain("no config");
+    expect(conns()[0]).toMatchObject({ status: "error", error: "tool stopped (no config)" });
+    expect(registryToolsToOpenAI(conns(), [])).toEqual([]);
+    expect((await call("ok"))?.startsWith("Error")).toBe(true);
+  });
+});
+
+test("a service that was disconnected is not started again by a call", async () => {
+  await withLocalService(async ({ call, log }) => {
+    await call("die");
+    disconnectRegistryServer("sh");
+    expect(await call("ok")).toContain("disconnected");
+    expect(starts(log)).toBe(1);
+  });
+});
+
+/** Services kept in mcp.json, with the notices shown about them. */
+function listActions() {
+  const store = createAppStore(false);
+  const notices: string[] = [];
+  const actions = createEngineActions({
+    desktop: true, store, showNotice: (msg: string) => void notices.push(msg), onActivity: () => undefined, onSendPrompt: () => undefined,
+  });
+  const add = (name: string) => actions.handleAddMcpRegistryEntry({ ...service(name), enabled: false });
+  return { store, notices, actions, add };
+}
+
+test("a list of services that cannot be read is kept, and the user hears where", async () => {
+  await withDataDir(async () => {
+    const path = `${process.dataDir}/mcp.json`;
+    const kept = (name: string) => fs.readFile(`${process.dataDir}/${name}`, "utf8");
+    const broken = '{"mcpServers": {"mine": {"command": "npx"},}}';
+    await fs.writeFile(path, broken);
+    const a = listActions();
+    await a.actions.handleLoadMcpRegistry();
+    expect(a.notices).toEqual([en.notices.mcpListUnreadable.replace("{{path}}", `${path}.bak`)]);
+    await a.add("new");
+    expect(await kept("mcp.json.bak")).toBe(broken);
+    expect(parseMcpRegistryJson(await kept("mcp.json")).map((e) => e.name)).toEqual(["new"]);
+
+    // Another mistake later does not take the first copy's place, nor does the same one make more copies
+    for (const text of ['{"mcpServers": []}', '{"mcpServers": []}', broken]) {
+      await fs.writeFile(path, text);
+      await listActions().actions.handleLoadMcpRegistry();
+    }
+    expect([await kept("mcp.json.bak"), await kept("mcp.json.bak2")]).toEqual([broken, '{"mcpServers": []}']);
+    expect((await fs.readdir(process.dataDir!)).filter((f) => f.startsWith("mcp.json")).sort()).toEqual(["mcp.json", "mcp.json.bak", "mcp.json.bak2"]);
+  });
+});
+
+test("a list that could not be read at the start is kept before it is replaced, also once it can be read", async () => {
+  await withDataDir(async () => {
+    const path = `${process.dataDir}/mcp.json`;
+    await fs.mkdir(path);
+    const a = listActions();
+    await a.actions.handleLoadMcpRegistry();
+    await fs.rename(path, `${process.dataDir}/away`);
+    const mine = '{"mcpServers": {"mine": {"command": "npx"}}}';
+    await fs.writeFile(path, mine);
+    await a.add("new");
+    await a.add("newer");
+    expect(await fs.readFile(`${path}.bak`, "utf8")).toBe(mine);
+    expect((await fs.readdir(process.dataDir!)).filter((f) => f.startsWith("mcp.json")).length).toBe(2);
+  });
+});
+
+test("an empty list of services is no mistake", async () => {
+  await withDataDir(async () => {
+    for (const text of ["", "{}", '{"mcpServers": {}}']) {
+      await fs.writeFile(`${process.dataDir}/mcp.json`, text);
+      const a = listActions();
+      await a.actions.handleLoadMcpRegistry();
+      expect(a.notices).toEqual([]);
+    }
+  });
+});
+
+test("a list of services that cannot be saved is told to the user", async () => {
+  await withDataDir(async () => {
+    await fs.mkdir(`${process.dataDir}/mcp.json`);
+    const a = listActions();
+    await a.add("new");
+    expect(a.notices.some((n) => n.startsWith(en.notices.mcpListNotSaved.split("{{")[0]))).toBe(true);
   });
 });

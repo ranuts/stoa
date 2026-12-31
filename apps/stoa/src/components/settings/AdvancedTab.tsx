@@ -5,6 +5,7 @@ import type { SpecMode } from "../../inference/engine";
 import type { ContextMode } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
 import {
+  HOMEBREW_MISSING,
   detectRuntimeEnvironment,
   inspectRuntimeDependencies,
   installRuntimeDependencies,
@@ -71,7 +72,10 @@ export function AdvancedTab(props: SettingsModalProps) {
           L("runtime.partialNotice", {
             ok: res.installed.length,
             fail: res.failed.length,
-            error: res.failed[0]?.error ?? "",
+            error:
+              res.failed[0]?.error === HOMEBREW_MISSING
+                ? L("runtime.needsHomebrew")
+                : (res.failed[0]?.error ?? ""),
           }),
         );
       }
@@ -107,7 +111,7 @@ export function AdvancedTab(props: SettingsModalProps) {
             label={L("advanced.contextKv")}
             desc={L("advanced.contextKvDesc")}
             value={props.contextMode}
-            options={CONTEXT_MODES.map((id) => ({ id, label: CTX_LABELS[id] }))}
+            options={CONTEXT_MODES.map((id) => ({ id, label: L(CTX_LABELS[id]) }))}
             last
             onChange={props.onSelectContextMode}
           />

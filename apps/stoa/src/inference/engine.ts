@@ -12,7 +12,7 @@ import {
 import { parseGgufHeader, type GgufHeaderMetadata } from "@stoa/inference/gguf-header";
 import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
-import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
+import { downloadHfFile, freeDiskBytes, hfFileUrl, modelDownloadIo } from "./model-file-download";
 import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "../platform";
 import { engineCommand, forgetLlamaServer, llamaServerToStart } from "../runtime-installer";
@@ -47,6 +47,12 @@ export interface DownloadProgress {
   modelId: string;
   percent: number;
   detail: string;
+}
+
+/** Tells whether a download was cancelled after this call, also while nothing was being downloaded yet. */
+export function watchForCancel(): () => boolean {
+  const gen = downloadGen;
+  return () => gen !== downloadGen;
 }
 
 export function cancelActiveDownload(): boolean {
@@ -233,9 +239,11 @@ function downloadFile(
   return new Promise<void>((resolve, reject) => {
     const child = spawn("curl", args, { lines: true });
     activeDownloadChild = child;
+    let problem = "";
     child.on("stderr", (line) => {
       const t = line.trim();
       if (!t) return;
+      if (t.startsWith("curl: (")) problem = t;
       const pctMatch = t.match(/(\d+(?:\.\d+)?)%/);
       onLine(t.slice(0, 64), pctMatch ? Math.min(100, parseFloat(pctMatch[1])) : undefined);
     });
@@ -244,31 +252,58 @@ function downloadFile(
       if (res.code === 0) {
         resolve();
       } else {
-        reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
+        reject(new Error(res.code === null ? "Download cancelled" : problem || `curl exited with code ${res.code}`));
       }
     });
   });
 }
 
+function stoaModelsDir(): string {
+  return process.dataDir
+    ? `${process.dataDir}/models`
+    : `${safeHomedir() ?? "."}/Library/Application Support/Stoa/models`;
+}
+
+/** Several repositories call their file just `mmproj-BF16.gguf`, which says nothing in a shared folder. */
+function localMmprojName(model: ModelSpec): string | null {
+  if (!model.mmproj) return null;
+  const name = repoFileName(model.mmproj.file);
+  return matchesMmprojFilename(name, model) ? name : `${hfRepoName(model)}-${name}`;
+}
+
+/** Whether a downloaded model has no vision file, and the one in the catalog belongs to it. */
+export function canAddVision(model: ModelSpec, local: LocalModelPaths | undefined): boolean {
+  const mmproj = localMmprojName(model);
+  if (!mmproj || !local || local.mmprojPath) return false;
+  const parts = splitGgufParts(local.modelPath.split(/[/\\]/).pop() ?? "");
+  return pickModelFiles([...parts, mmproj], model)?.mmproj === mmproj;
+}
+
+/** What is still to come of a file whose rounded size is known. */
+async function bytesLeft(dir: string, name: string | null, sizeGb: number): Promise<number> {
+  if (!name) return 0;
+  const there = (await fs.readdir(dir)).filter((f) => f === name || (f.startsWith(`${name}.`) && f.endsWith(".part")));
+  if (there.includes(name)) return 0;
+  const sizes = await Promise.all(there.map((f) => modelDownloadIo.size(`${dir}/${f}`)));
+  return Math.max(0, sizeGb * 1e9 - Math.max(0, ...sizes.map((size) => size ?? 0)));
+}
+
 /**
- * Downloads a model GGUF, every part of it when it is split, into Stoa's local
- * model directory with HTTP Range resume (`curl -C -`) so interrupted multi-GB
- * transfers never start over. A file is put in place only after its checksum was
- * checked. Resolves with the path to load.
+ * Downloads a model GGUF, every part of it when it is split, and its vision file into
+ * Stoa's local model directory with HTTP Range resume (`curl -C -`) so interrupted
+ * multi-GB transfers never start over. Of a model that only lacks its vision file,
+ * nothing else is downloaded. A file is put in place only after its checksum was checked.
  */
 export async function downloadModelResumable(
   model: ModelSpec,
   onProgress: (line: string, progress?: DownloadProgress) => void,
-): Promise<string> {
+): Promise<void> {
   if (!isDesktopPlatform()) {
     throw new Error("Resumable GGUF download is only available on desktop.");
   }
   cancelActiveDownload();
-  const gen = downloadGen;
-  const home = safeHomedir();
-  const dir = process.dataDir
-    ? `${process.dataDir}/models`
-    : `${home ?? "."}/Library/Application Support/Stoa/models`;
+  const isCancelled = watchForCancel();
+  const dir = stoaModelsDir();
   await fs.mkdir(dir, { recursive: true });
 
   onProgress(`Downloading ${model.name} (resumable)…`, {
@@ -276,28 +311,43 @@ export async function downloadModelResumable(
     percent: 0,
     detail: "Connecting…",
   });
-  const parts = splitGgufParts(model.hfFileHint);
+  const modelParts = splitGgufParts(model.hfFileHint);
+  const mmprojName = localMmprojName(model);
+  const isVisionOnly = mmprojName !== null && canAddVision(model, (await findLocalModel(model)) ?? undefined);
+  const visionShare = isVisionOnly ? 1 : model.mmproj ? model.mmproj.sizeGb / parseFloat(model.sizeLabel) : 0;
+  const files = [
+    ...(isVisionOnly ? [] : modelParts).map((path) => ({
+      path,
+      name: repoFileName(path),
+      share: (1 - visionShare) / modelParts.length,
+    })),
+    ...(model.mmproj && mmprojName ? [{ path: model.mmproj.file, name: mmprojName, share: visionShare }] : []),
+  ];
   let revision: string | undefined;
+  let shareDone = 0;
   const stopIfCancelled = () => {
-    if (gen !== downloadGen) throw new Error("Download cancelled");
+    if (isCancelled()) throw new Error("Download cancelled");
   };
-  for (const [i, repoPath] of parts.entries()) {
+  for (const [i, { path: repoPath, name, share }] of files.entries()) {
     stopIfCancelled();
-    const label = parts.length > 1 ? ` (${i + 1}/${parts.length})` : "";
+    const label = files.length > 1 ? ` (${i + 1}/${files.length})` : "";
+    const before = shareDone;
     const report = (line: string, filePercent: number, detail?: string) => {
-      const percent = Math.round((i * 100 + filePercent) / parts.length);
+      const percent = Math.round(before * 100 + filePercent * share);
       onProgress(line, { modelId: model.id, percent, detail: `${detail ?? `${percent}%`}${label}` });
     };
     revision = await downloadHfFile(
       {
         repo: model.hfRepo,
         path: repoPath,
-        destPath: `${dir}/${repoFileName(repoPath)}`,
+        destPath: `${dir}/${name}`,
         revision,
-        keepExisting: parts.length > 1,
+        keepExisting: files.length > 1,
+        bytesToFollow: i === 0 && files.length > 1 && model.mmproj ? await bytesLeft(dir, mmprojName, model.mmproj.sizeGb) : 0,
       },
       {
         ...modelDownloadIo,
+        freeBytes: () => freeDiskBytes(dir),
         fetchTo: async (url, partPath) => {
           stopIfCancelled();
           const { args } = buildResumableDownloadArgs(model, partPath, repoPath, url);
@@ -313,9 +363,9 @@ export async function downloadModelResumable(
       },
       () => report(`Checking ${model.name}…`, 100, "Checking…"),
     );
+    shareDone += share;
   }
   onProgress(`Downloaded ${model.name}`, { modelId: model.id, percent: 100, detail: "Done" });
-  return `${dir}/${repoFileName(parts[0])}`;
 }
 
 function normalizeModelToken(s: string): string {
@@ -349,6 +399,10 @@ export function matchesModelFilename(
   return hasModelIdentity && (quantLower === "gguf" || lower.includes(quantLower));
 }
 
+function hfRepoName(model: ModelSpec): string {
+  return (model.hfRepo.split("/").pop() ?? "").replace(/-gguf$/i, "");
+}
+
 /**
  * Whether an `mmproj` file belongs to a model. In a directory shared by several
  * models its name must carry the model's or repository's name.
@@ -357,13 +411,14 @@ export function matchesMmprojFilename(
   fileName: string,
   model: ModelSpec,
   insideOwnHfRepo = false,
+  isCatalogFile = true,
 ): boolean {
   const lower = fileName.toLowerCase();
   if (!lower.endsWith(".gguf") || !lower.includes("mmproj")) return false;
   if (insideOwnHfRepo) return true;
   const file = normalizeModelToken(fileName);
-  const repoName = (model.hfRepo.split("/").pop() ?? "").replace(/-gguf$/i, "");
-  return [repoName, model.id.replace(/-moe$/, ""), model.name.replace(/-qat$/i, "")]
+  // The repository may hold a newer version than a file from elsewhere, such as Devstral 2 next to the first
+  return [isCatalogFile ? hfRepoName(model) : "", model.id.replace(/-moe$/, ""), model.name.replace(/-qat$/i, "")]
     .map(normalizeModelToken)
     .some((identity) => identity.length >= 6 && file.includes(identity));
 }
@@ -386,7 +441,9 @@ export function pickModelFiles(
   if (!chosen) return null;
   return {
     model: chosen,
-    mmproj: entries.find((name) => matchesMmprojFilename(name, model, insideOwnHfRepo)),
+    mmproj: entries.find((name) =>
+      matchesMmprojFilename(name, model, insideOwnHfRepo, chosen.toLowerCase() === hint),
+    ),
   };
 }
 
@@ -469,7 +526,7 @@ export async function findLocalModel(
 
   for (const c of candidates) {
     const found = await findGgufInDir(c.dir, model, c.ownRepo);
-    if (found) return found;
+    if (found) return withDownloadedVision(model, found);
   }
 
   // Fallback: match against LM Studio / external GGUF caches already on disk
@@ -481,9 +538,18 @@ export async function findLocalModel(
     return parts[0] === g.path && parts.every((p) => paths.has(p));
   });
   if (hit) {
-    return { modelPath: hit.path };
+    const dir = hit.path.slice(0, hit.path.lastIndexOf("/"));
+    const found = await findGgufInDir(dir, model, dir.endsWith(`/${model.hfRepo}`));
+    return withDownloadedVision(model, found ?? { modelPath: hit.path });
   }
   return null;
+}
+
+/** The model may be in another program's folder, and its vision file in Stoa's. */
+async function withDownloadedVision(model: ModelSpec, local: LocalModelPaths): Promise<LocalModelPaths> {
+  if (!canAddVision(model, local)) return local;
+  const mmprojPath = `${stoaModelsDir()}/${localMmprojName(model)}`;
+  return (await fs.exists(mmprojPath).catch(() => false)) ? { ...local, mmprojPath } : local;
 }
 
 export async function scanCachedModels(models: ModelSpec[]): Promise<Record<string, LocalModelPaths>> {
@@ -638,6 +704,13 @@ let launchGen = 0;
 
 /** The engine program itself could not be found or started. */
 export class EngineMissingError extends Error {}
+
+/** How llama.cpp, Metal, CUDA and Vulkan say that a model does not fit. */
+export const OUT_OF_MEMORY =
+  /out of ?memory|(insufficient|not enough) memory|(failed|unable|cannot) to allocate|cannot allocate|bad_alloc/i;
+
+/** The engine ended by itself while a model was being loaded. */
+export class EngineStoppedError extends Error {}
 
 function spawnEngine(binary: string, binaryArgs: string[]): ChildProcess {
   try {
@@ -822,7 +895,10 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   child.on("stderr", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    if (/error|failed|unable|cannot/i.test(trimmed)) lastErrorLine = trimmed.slice(0, 240);
+    // "failed to load model" follows, which no longer says that memory was the reason
+    if (/error|failed|unable|cannot|out of memory/i.test(trimmed) && !OUT_OF_MEMORY.test(lastErrorLine)) {
+      lastErrorLine = trimmed.slice(0, 240);
+    }
     if (
       trimmed.includes("%") ||
       trimmed.includes("loading") ||
@@ -863,7 +939,8 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     } else {
       try { killEngineProcess(child); } catch { /* ignore */ }
     }
-    throw exited && lastErrorLine ? new Error(lastErrorLine) : err;
+    if (!exited || myGen !== launchGen) throw err;
+    throw new EngineStoppedError(lastErrorLine || (err instanceof Error ? err.message : String(err)));
   }
   opts.onLog(`Ready: ${opts.model.name} on :${opts.port}`);
 }

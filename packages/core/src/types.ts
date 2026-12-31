@@ -228,6 +228,8 @@ export interface ChatMessage {
   interrupted?: boolean;
   truncated?: boolean;
   error?: string;
+  /** The model declined to answer, so the same request is not sent again by itself. */
+  refused?: boolean;
   /** Where the person can put the error right. */
   errorFix?: "settings";
   /** Why the files this reply changed are not in the conversation's folder. */

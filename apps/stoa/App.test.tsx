@@ -336,12 +336,12 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   // Switch to Runtime & Storage tab and verify grouped form controls
   await app.press("Engine & storage");
   expect(app.texts()).toContain("Conversation length");
-  expect(app.texts()).toContain("32K Q8");
-  await app.press("32K Q8");
-  expect(app.texts()).toContain("32K Q8/Q4");
-  await app.press("32K Q8/Q4");
-  expect(app.texts()).toContain("64K Q4");
-  await app.press("64K Q4");
+  expect(app.texts()).toContain("32K");
+  await app.press("32K");
+  expect(app.texts()).toContain("32K, less memory");
+  await app.press("32K, less memory");
+  expect(app.texts()).toContain("64K");
+  await app.press("64K");
   expect(app.texts()).toContain("16K");
 
   if (app.texts().includes("Configure")) {

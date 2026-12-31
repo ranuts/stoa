@@ -1026,7 +1026,7 @@ export function MessageList(props: MessageListProps) {
                         class="px-1.5 py-0.5 rounded-md flex-row items-center gap-1.5"
                       >
                         <If when={Boolean(msg().failoverFrom)}>
-                          <Text class="text-xs font-medium text-amber-500">
+                          <Text class="text-xs font-medium text-amber-700 dark:text-amber-400">
                             ↪ {friendlyModelName(msg().failoverFrom ?? "")}
                           </Text>
                         </If>
@@ -1034,7 +1034,7 @@ export function MessageList(props: MessageListProps) {
                           <Text class="text-xs text-accent">✨</Text>
                         </If>
                         <Text
-                          class="text-xs text-muted-foreground/75"
+                          class="text-xs text-muted-foreground"
                         >
                           {friendlyModelName(msg().modelName ?? "")}
                         </Text>

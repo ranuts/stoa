@@ -292,7 +292,7 @@ export function StorageCard(props: SettingsModalProps) {
               <If when={(storageUsage()?.runtimeCount ?? 0) > 0}>
                 <ConfirmActionButton
                   label={L("storage.clearRuntimeBtn")}
-                  confirmLabel={L("common.deleteShort")}
+                  confirmLabel={L("common.removeShort")}
                   onConfirm={handleClearRuntimeBinaries}
                 />
               </If>
@@ -318,9 +318,9 @@ export function StorageCard(props: SettingsModalProps) {
                   </Text>
                 </View>
               </If>
-              <If when={Boolean(props.onPruneOldThreads)}>
+              <If when={(props.oldThreadCount?.() ?? 0) > 0}>
                 <ConfirmActionButton
-                  label={L("storage.pruneOldThreadsBtn")}
+                  label={L("storage.pruneOldThreadsBtn", { count: props.oldThreadCount?.() ?? 0 })}
                   confirmLabel={L("common.deleteShort")}
                   onConfirm={() => props.onPruneOldThreads?.()}
                 />
@@ -382,7 +382,7 @@ export function StorageCard(props: SettingsModalProps) {
               </View>
               <ConfirmActionButton
                 label={L("notifications.clearAll")}
-                confirmLabel={L("common.deleteShort")}
+                confirmLabel={L("common.clearShort")}
                 onConfirm={() => {
                   clearAllNotifications();
                   props.onNotice(L("storage.mobileClearedNotice"));
@@ -395,7 +395,7 @@ export function StorageCard(props: SettingsModalProps) {
                 <If when={Boolean(props.onExportThreadsBackup)}>
                   <View
                     role="button"
-                    class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 active:scale-95"
+                    class="min-h-11 px-3 justify-center rounded-lg bg-background border border-border/80 active:scale-95"
                     onPress={props.onExportThreadsBackup}
                   >
                     <Text class="text-xs font-medium text-foreground">
@@ -406,7 +406,7 @@ export function StorageCard(props: SettingsModalProps) {
                 <If when={Boolean(props.onImportThreadsBackup)}>
                   <View
                     role="button"
-                    class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 active:scale-95"
+                    class="min-h-11 px-3 justify-center rounded-lg bg-background border border-border/80 active:scale-95"
                     onPress={props.onImportThreadsBackup}
                   >
                     <Text class="text-xs font-medium text-foreground">
@@ -414,9 +414,9 @@ export function StorageCard(props: SettingsModalProps) {
                     </Text>
                   </View>
                 </If>
-                <If when={Boolean(props.onPruneOldThreads)}>
+                <If when={(props.oldThreadCount?.() ?? 0) > 0}>
                   <ConfirmActionButton
-                    label={L("storage.pruneOldThreadsBtn")}
+                    label={L("storage.pruneOldThreadsBtn", { count: props.oldThreadCount?.() ?? 0 })}
                     confirmLabel={L("common.deleteShort")}
                     onConfirm={() => props.onPruneOldThreads?.()}
                   />

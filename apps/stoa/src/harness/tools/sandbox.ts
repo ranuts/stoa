@@ -54,12 +54,13 @@ export async function withToolTimeout<T>(
       fn(),
       new Promise<T>((_, reject) => {
         const stop = (reason: string) => {
+          // First, as what `onTimeout` ends may fail with words of its own
+          reject(new Error(`Tool "${toolName}" ${reason}`));
           try {
             onTimeout?.();
           } catch {
             // The process may already be gone.
           }
-          reject(new Error(`Tool "${toolName}" ${reason}`));
         };
         if (timeoutMs > 0) {
           timer = setTimeout(
@@ -68,7 +69,9 @@ export async function withToolTimeout<T>(
           );
         }
         onAbort = () => stop("was stopped by the user");
-        signal?.addEventListener("abort", onAbort, { once: true });
+        // Stopped while `fn` was starting
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
       }),
     ]);
   } finally {

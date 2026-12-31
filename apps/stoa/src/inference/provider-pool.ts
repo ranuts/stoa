@@ -217,7 +217,7 @@ export function isFailoverEligibleError(errMsg: string): boolean {
   if (status === "400" || status === "403") return OUT_OF_CREDIT.test(errMsg) || /usage[\s_-]?limit/i.test(errMsg);
   if (status) return /^(402|429|500|502|503|504|529)$/.test(status);
   if (LIMIT_RE.test(errMsg) || OUT_OF_CREDIT.test(errMsg)) return true;
-  return /\b(402|429|500|502|503|504|529)\b|fetch failed|econnrefused|network|timed out/i.test(errMsg);
+  return /\b(402|429|500|502|503|504|529)\b|fetch failed|econnrefused|network|timed out|stream stalled/i.test(errMsg);
 }
 
 export function recordProviderFailure(

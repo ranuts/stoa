@@ -234,7 +234,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
             {summaryHeaderLabel()}
           </Text>
           <If when={props.running() && elapsedSec() > 0}>
-            <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+            <Text class="text-xs text-muted-foreground" style={monoFont()}>
               {elapsedSec()}s
             </Text>
           </If>
@@ -266,7 +266,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                     <If when={!props.reasoningExpanded() && Boolean(reasoningSummary())}>
                       <View class="w-1 h-1 rounded-full bg-muted-foreground/40" />
                       <Text
-                        class="text-xs text-muted-foreground/80 flex-1"
+                        class="text-xs text-muted-foreground flex-1"
                         style={{ numberOfLines: 1 }}
                       >
                         {reasoningSummary()}
@@ -302,7 +302,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                   <Text class="text-xs font-medium text-muted-foreground">
                     {tr(props.locale(), "tools.taskPlan")}
                   </Text>
-                  <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+                  <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {planSteps().filter((s) => s.status === "done").length} / {planSteps().length}
                   </Text>
                 </View>
@@ -363,7 +363,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                   <Text class="text-sm text-muted-foreground">
                     {tr(props.locale(), "process.recalledContext")}
                   </Text>
-                  <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+                  <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {[
                       memories().length > 0
                         ? tr(props.locale(), "process.memoriesUsed", { count: memories().length })

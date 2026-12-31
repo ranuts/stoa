@@ -278,7 +278,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                             {item().title}
                           </Text>
                           <View class="flex-row items-center gap-1.5 shrink-0">
-                            <Text class="text-xs text-muted-foreground/75">
+                            <Text class="text-xs text-muted-foreground">
                               {(() => {
                                 nowTick();
                                 return formatNotificationRelativeTime(item().createdAt, props.locale());
@@ -290,7 +290,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                               class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-1.5 -mr-1.5"} rounded-md items-center justify-center hover:bg-muted active:scale-90 focus-visible:ring-2 focus-visible:ring-ring`}
                               onPress={() => dismissNotification(item().id)}
                             >
-                              <Text class="text-xs text-muted-foreground/70">×</Text>
+                              <Text class="text-xs text-muted-foreground">×</Text>
                             </View>
                           </View>
                         </View>

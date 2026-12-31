@@ -54,7 +54,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
         <View class="flex-col gap-1.5">
           <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
-              <Text class="text-xs font-semibold text-accent">{L("models.primaryBadge")}</Text>
+              <Text class="text-xs font-semibold text-accent dark:text-foreground">{L("models.primaryBadge")}</Text>
               <Text class="shrink min-w-0 text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
                 {primaryLabel()}
                 {props.cloudConfig().model ? ` · ${friendlyModelName(props.cloudConfig().model)}` : ""}
@@ -94,7 +94,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                         class={`${isMobilePlatform() ? "min-h-11 px-3 justify-center" : "px-1.5 py-0.5"} rounded bg-amber-500/15 active:opacity-80 shrink-0`}
                         onPress={() => resetProviderCooldown(cand().providerId)}
                       >
-                        <Text class="text-xs font-medium text-amber-600 dark:text-amber-400">
+                        <Text class="text-xs font-medium text-amber-800 dark:text-amber-400">
                           {L("models.cooldownReset", { sec: cooldownSec() })}
                         </Text>
                       </View>

@@ -546,10 +546,13 @@ export function NetworkTab(props: SettingsModalProps) {
                       })}
                     </Text>
                   </View>
+                  <If when={(props.connectedMobilePeers?.().length ?? 0) > 0 && Boolean(props.onRevokeMobilePeer)}>
+                    <Text class="text-xs leading-5 text-muted-foreground">{L("settings.disconnectPeerHint")}</Text>
+                  </If>
                   <If
                     when={(props.connectedMobilePeers?.().length ?? 0) > 0}
                     else={
-                      <Text class="text-xs text-muted-foreground/80">
+                      <Text class="text-xs text-muted-foreground">
                         {L("settings.connectedPhonesEmpty")}
                       </Text>
                     }
@@ -761,7 +764,7 @@ export function NetworkTab(props: SettingsModalProps) {
                               }
                             >
                               <View class="px-2 py-0.5 rounded-full bg-emerald-500/15">
-                                <Text class="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                                <Text class="text-xs font-medium text-emerald-800 dark:text-emerald-400">
                                   {L("remote.activeDevice")}
                                 </Text>
                               </View>
@@ -788,7 +791,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   class="w-full h-11 px-4 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
                   onPress={props.onOpenRemoteScreen}
                 >
-                  <Text class="text-sm font-semibold text-white">
+                  <Text class="text-sm font-semibold text-accent-foreground">
                     {L("mobileOnboard.openRemoteScreenBtn")}
                   </Text>
                 </View>

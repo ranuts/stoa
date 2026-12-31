@@ -157,7 +157,7 @@ function ChangedFileCard(
             </View>
           </If>
           <If when={added() > 0}>
-            <Text class="text-xs text-emerald-600 dark:text-emerald-400">{`+${added()}`}</Text>
+            <Text class="text-xs text-emerald-700 dark:text-emerald-400">{`+${added()}`}</Text>
           </If>
           <If when={removed() > 0}>
             <Text class="text-xs text-destructive">{`−${removed()}`}</Text>

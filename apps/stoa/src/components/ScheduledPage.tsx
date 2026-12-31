@@ -249,7 +249,7 @@ function TaskForm(props: TaskFormProps) {
           <Icon name="folder" size={13} tone="muted" />
           <Text
             class={`shrink min-w-0 text-xs ${
-              needsFolder() ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+              needsFolder() ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
             }`}
             style={{ numberOfLines: 2 }}
           >
@@ -401,7 +401,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                             <Icon name="folder" size={12} tone="muted" />
                             <Text
                               class={`shrink min-w-0 text-xs ${
-                                lacksFolder(tk()) ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+                                lacksFolder(tk()) ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
                               }`}
                               style={{ numberOfLines: tk().workspaceDir ? 1 : 2 }}
                             >
@@ -443,7 +443,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                         </View>
                         <ConfirmActionButton
                           label={L("common.delete")}
-                          confirmLabel={L("common.confirmDelete")}
+                          confirmLabel={L("common.deleteShort")}
                           onConfirm={() => props.onDeleteTask(tk().id)}
                         />
                       </View>

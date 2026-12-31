@@ -35,8 +35,8 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     <View
       class={
         props.size === "sm"
-          ? "p-1 rounded-xl bg-secondary flex-row gap-1"
-          : "p-0.5 rounded-lg bg-foreground/5 flex-row gap-0.5"
+          ? "max-w-full p-1 rounded-xl bg-secondary flex-row flex-wrap gap-1"
+          : "max-w-full p-0.5 rounded-lg bg-foreground/5 flex-row flex-wrap gap-0.5"
       }
     >
       <Each of={props.options()} key={(opt) => opt.id}>

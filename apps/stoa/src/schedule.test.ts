@@ -123,6 +123,47 @@ describe("Schedules written in plain words", () => {
     expect(isTaskDue(task({}), at(2026, 12, 30, 18))).toBe(true);
   });
 
+  describe("after the clock was ahead", () => {
+    /** The times at which the task runs between two moments, looked at every minute. */
+    const runsBetween = (start: ScheduledTask, from: number, to: number) => {
+      const runs: string[] = [];
+      let now = start;
+      for (let t = from; t <= to; t += 60_000) {
+        if (!isTaskDue(now, t)) continue;
+        runs.push(formatMoment(t, from, "en"));
+        now = { ...now, lastRunAt: t };
+      }
+      return runs;
+    };
+    const createdAt = at(2026, 12, 1, 10);
+    const lastRunAt = at(2028, 3, 1, 9);
+
+    test("a daily task runs at its time again, and once on the day of the correction", () => {
+      const daily = task({ dailyAtMin: 540, createdAt, lastRunAt });
+      const until = at(2027, 1, 1, 12);
+      expect(runsBetween(daily, at(2026, 12, 30, 7), until)).toEqual(["today at 9:00", "tomorrow at 9:00", "Friday 9:00"]);
+      expect(runsBetween(daily, at(2026, 12, 30, 14), until)).toEqual(["today at 14:00", "tomorrow at 9:00", "Friday 9:00"]);
+      expect(runsBetween({ ...daily, createdAt: lastRunAt }, at(2026, 12, 30, 7), until).length).toBe(3);
+    });
+
+    test("weekly and repeating tasks go on too", () => {
+      const friday = task({ dailyAtMin: 900, weekday: 5, intervalMins: 10080, createdAt, lastRunAt });
+      const runs = runsBetween(friday, at(2027, 1, 1, 8), at(2027, 1, 8, 23));
+      expect(runs).toEqual(["today at 15:00", "01-08 15:00"]);
+      const often = task({ intervalMins: 240, createdAt, lastRunAt });
+      expect(runsBetween(often, at(2026, 12, 30, 8), at(2026, 12, 30, 17))).toEqual(["today at 8:00", "today at 12:00", "today at 16:00"]);
+    });
+
+    test("a run made a little early is not made again when its time really comes", () => {
+      const early = task({ dailyAtMin: 540, createdAt, lastRunAt: at(2026, 12, 30, 9) });
+      const now = at(2026, 12, 30, 7);
+      expect(runsBetween(early, now, at(2026, 12, 31, 12))).toEqual(["tomorrow at 9:00"]);
+      expect(formatMoment(nextRunAt(early, now), now, "en")).toBe("tomorrow at 9:00");
+      const hourly = task({ intervalMins: 60, createdAt, lastRunAt: at(2026, 12, 30, 7, 5) });
+      expect(runsBetween(hourly, now, at(2026, 12, 30, 8, 30))).toEqual(["today at 8:05"]);
+    });
+  });
+
   test("reads a time of day as people write it", () => {
     expect(["9", "9:05", "21：30", " 0:00 "].map(parseClock)).toEqual([540, 545, 1290, 0]);
     expect(["", "24:00", "9:60", "9:5", "soon"].map(parseClock)).toEqual([null, null, null, null, null]);

@@ -32,7 +32,7 @@ export function CliModePicker(props: CliModePickerProps) {
               }`}
               onPress={() => props.onPick(mode())}
             >
-              <Text class={`text-xs font-medium ${isPicked() ? "text-accent" : "text-muted-foreground"}`}>
+              <Text class={`text-xs font-medium ${isPicked() ? "text-accent dark:text-foreground" : "text-muted-foreground"}`}>
                 {label(mode())}
               </Text>
             </View>

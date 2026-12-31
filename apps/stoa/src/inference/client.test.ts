@@ -1,4 +1,5 @@
 import en from "../../locales/en.json";
+import zh from "../../locales/zh-CN.json";
 import { explainError } from "../harness/error-help";
 import { isContextOverflowError } from "../secret-mask";
 import { isFailoverEligibleError } from "./provider-pool";
@@ -444,4 +445,61 @@ test("the model list of a provider is kept whole", async () => {
   } finally {
     globalThis.fetch = original;
   }
+});
+
+/** Asks a service that takes `answerMs` until it begins to answer; the first word comes after another `bodyMs`. */
+async function askSlow(over: Partial<StreamChatParams>, answerMs: number, bodyMs = 0): Promise<string> {
+  const original = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init?: RequestInit) =>
+    new Promise((resolve, reject) => {
+      const headers = { "Content-Type": "text/event-stream" };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n'));
+            controller.close();
+          }, answerMs + bodyMs);
+        },
+      });
+      setTimeout(() => resolve(new Response(stream, { headers })), answerMs);
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    })) as typeof fetch;
+  let said = "";
+  try {
+    await ask({ baseUrl: "https://api.deepseek.com/v1", responseTimeoutMs: 40, onDelta: (d) => (said += d.content ?? ""), ...over });
+    return said;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test("a cloud service that never begins to answer is given up, so that another can take over", async () => {
+  for (const baseUrl of ["https://api.deepseek.com/v1", "https://api.anthropic.com/v1"]) {
+    const error = await askSlow({ baseUrl }, 400);
+    expect(isFailoverEligibleError(error)).toBe(true);
+    const told = (locale: "en" | "zh") => explainError(error, { locale, cloud: true, model: "M" })?.text.split("\n")[0];
+    expect([told("en"), told("zh")]).toEqual([en.errors.timeout, zh.errors.timeout].map((t) => t.replace("{{model}}", "M")));
+  }
+});
+
+test("only the wait for the first sign counts, and only for services on the internet", async () => {
+  expect(await askSlow({}, 5, 120)).toBe("ok");
+  for (const baseUrl of ["http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "http://192.168.1.20:8000/v1", "http://studio.local:8000/v1", "http://[::1]:8000/v1"]) {
+    expect([baseUrl, await askSlow({ baseUrl }, 120)]).toEqual([baseUrl, "ok"]);
+  }
+  expect(await askSlow({ route: "local", baseUrl: "http://127.0.0.1:8080" }, 120)).toBe("ok");
+});
+
+test("the user's own stop is not a service that took too long", async () => {
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 10);
+  const error = await askSlow({ signal: stop.signal }, 400);
+  expect(error).toContain("Aborted");
+  expect(isFailoverEligibleError(error)).toBe(false);
+  // Also while the answer is under way
+  const later = new AbortController();
+  setTimeout(() => later.abort(), 30);
+  expect(await askSlow({ signal: later.signal }, 5, 400)).not.toContain("timed out");
 });

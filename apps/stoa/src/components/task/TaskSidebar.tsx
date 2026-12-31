@@ -43,7 +43,7 @@ function GroupLabel(props: { label: string; count?: number; urgent?: boolean }) 
         {props.label}
       </Text>
       <If when={Boolean(props.count)}>
-        <Text class="text-xs text-muted-foreground/70">{String(props.count ?? "")}</Text>
+        <Text class="text-xs text-muted-foreground">{String(props.count ?? "")}</Text>
       </If>
     </View>
   );
@@ -131,7 +131,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
       </Text>
       {/* What is still going on shows its state instead */}
       <If when={Boolean(s().updatedAt) && (mark() === null || mark() === "failed" || mark() === "unread")}>
-        <Text class="text-xs text-muted-foreground/70 shrink-0" style={{ numberOfLines: 1 }}>
+        <Text class="text-xs text-muted-foreground shrink-0" style={{ numberOfLines: 1 }}>
           {shortTime(s().updatedAt ?? 0, props.locale(), Math.max(now(), s().updatedAt ?? 0))}
         </Text>
       </If>
@@ -172,7 +172,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <Text class="flex-1 text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
             {L("task.newOrFind")}
           </Text>
-          <Text class="text-xs text-muted-foreground/70">{mac ? "⌘K" : "Ctrl+K"}</Text>
+          <Text class="text-xs text-muted-foreground">{mac ? "⌘K" : "Ctrl+K"}</Text>
         </View>
         <View
           role="button"
@@ -281,10 +281,10 @@ export function TaskSidebar(props: TaskSidebarProps) {
               onPress={() => props.onApplyUpdate?.()}
             >
               <Icon name="download" size={14} tone="accent" />
-              <Text class="flex-1 text-sm font-medium text-accent" style={{ numberOfLines: 1 }}>
+              <Text class="flex-1 text-sm font-medium text-accent dark:text-foreground" style={{ numberOfLines: 1 }}>
                 {L("ota.restartPill")}
               </Text>
-              <Text class="text-xs font-medium text-accent/80 shrink-0">
+              <Text class="text-xs font-medium text-accent dark:text-foreground shrink-0">
                 {`#${otaReadyInfo()?.build ?? ""}`}
               </Text>
             </View>

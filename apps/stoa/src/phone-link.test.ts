@@ -116,3 +116,13 @@ test("a phone shows every running conversation, also of a computer that tells on
   phone.work = {};
   await shows("running:  waiting: ");
 });
+
+test("before a phone is disconnected it is said that all phones must pair again", async () => {
+  const { app } = await openPhone();
+  await app.press("open settings");
+  await app.press(en.settings.mobileBridgeHostTitle);
+  expect(app.texts()).toContain(en.settings.disconnectPeerHint);
+  await app.press(en.settings.disconnectPeerBtn);
+  expect(app.texts()).toContain(en.settings.disconnectPeerConfirm);
+  expect(app.texts()).toContain(en.settings.disconnectPeerHint);
+});

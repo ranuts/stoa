@@ -5,7 +5,7 @@ import { isMobilePlatform } from "../../platform";
 import type { JSX } from "nsh/jsx-runtime";
 import type { CustomSkill } from "../../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../inference/engine";
-import type { ContextMode, HardwareProfile } from "../../inference/fit";
+import type { ContextMode, FitStatus, HardwareProfile } from "../../inference/fit";
 import type { ConnectedMobilePeer } from "../../gateway";
 import type { GmailSession } from "../../gmail";
 import { Icon } from "../Icon";
@@ -20,6 +20,12 @@ import type { SearchApiProvider } from "../../web";
 import type { DoneAlert, MidStreamBehavior, ProcessView } from "../../storage";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
 import { SegmentedControl } from "../ui/SegmentedControl";
+
+export const FIT_TEXTS: Record<FitStatus, I18nKey> = {
+  fits: "hf.fitFits",
+  tight: "hf.fitTight",
+  swap: "hf.fitSwap",
+};
 
 export type SettingsTab =
   | "general"
@@ -170,6 +176,7 @@ export interface SettingsModalProps {
   onSetSettingsSearchQuery?: (q: string) => void;
   onExportThreadsBackup?: () => void;
   onImportThreadsBackup?: () => void;
+  oldThreadCount?: () => number;
   onPruneOldThreads?: () => void;
   onCredentialsCleared?: () => void;
   onCheckUpdates: () => void;
@@ -179,11 +186,11 @@ export interface SettingsModalProps {
   onSetMobileDetailOpen?: (open: boolean) => void;
 }
 
-export const CTX_LABELS: Record<ContextMode, string> = {
-  "16k": "16K",
-  "32k-q8": "32K Q8",
-  "32k-q8q4": "32K Q8/Q4",
-  "64k-q4": "64K Q4",
+export const CTX_LABELS: Record<ContextMode, I18nKey> = {
+  "16k": "advanced.length16k",
+  "32k-q8": "advanced.length32k",
+  "32k-q8q4": "advanced.length32kSmall",
+  "64k-q4": "advanced.length64k",
 };
 
 export const SPEC_LABELS: Record<SpecMode, string> = {
@@ -305,6 +312,9 @@ export function SegmentedRow<T extends string>(p: {
   );
 }
 
+/** Long enough to read the question before it goes away. */
+const CONFIRM_MS = 5000;
+
 export function ConfirmActionButton(p: {
   label: string;
   confirmLabel?: string;
@@ -335,7 +345,7 @@ export function ConfirmActionButton(p: {
     armTimer = setTimeout(() => {
       armed.set(false);
       armTimer = null;
-    }, 2500);
+    }, CONFIRM_MS);
   };
   return (
     <View
@@ -388,7 +398,7 @@ export function FormRow(p: {
       >
         <Text
           class={`text-xs font-medium ${
-            p.active ? "text-accent" : "text-foreground"
+            p.active ? "text-accent dark:text-foreground" : "text-foreground"
           }`}
         >
           {p.value}
@@ -406,10 +416,16 @@ export function SwitchRow(p: {
   onToggle: () => void;
 }) {
   return (
-    <View
-      class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-        p.last ? "" : "border-b border-border/60"
-      }`}
+    <Switch
+      class={`px-4 py-3 flex-row-reverse items-center justify-between gap-3 focus-visible:ring-2 focus-visible:ring-ring ${
+        isMobilePlatform() ? "min-h-11" : ""
+      } ${p.last ? "" : "border-b border-border/60"}`}
+      checked={p.checked}
+      onChange={() => p.onToggle()}
+      accessibilityLabel={p.label}
+      accessibilityDescription={p.desc}
+      trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
+      thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
     >
       <View class="flex-1 min-w-0">
         <Text class="text-sm font-medium text-foreground">{p.label}</Text>
@@ -417,13 +433,6 @@ export function SwitchRow(p: {
           <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
-      <Switch
-        checked={p.checked}
-        onChange={() => p.onToggle()}
-        accessibilityLabel={p.label}
-        trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
-        thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
-      />
-    </View>
+    </Switch>
   );
 }

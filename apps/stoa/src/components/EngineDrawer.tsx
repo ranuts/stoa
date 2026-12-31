@@ -426,7 +426,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                               ? L("ota.readyPill", { build: otaReadyInfo()!.build })
                               : otaState() === "downloading"
                                 ? L("ota.downloadingPct", { pct: otaProgressPct() })
-                                : L("settings.checkUpdates")}
+                                : L("settings.checkForUpdates")}
                           </Text>
                           <Text class="text-xs text-muted-foreground mt-0.5">
                             Stoa {getRunningBuildLabel()}
@@ -484,7 +484,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                       {L("settings.backToChat")}
                     </Text>
                   </View>
-                  <Text class="text-xs text-muted-foreground/65">Esc</Text>
+                  <Text class="text-xs text-muted-foreground">Esc</Text>
                 </View>
 
                 {/* Global Settings Search (⌘F) */}
@@ -589,7 +589,7 @@ export function EngineDrawer(props: SettingsModalProps) {
 
             {/* Quiet Version & OTA Hot-Update Footer */}
             <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between gap-2">
-              <Text class="text-xs text-muted-foreground/75" style={{ numberOfLines: 1 }}>
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                 Stoa {getRunningBuildLabel()}
               </Text>
               <View
@@ -604,7 +604,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <Text
                   class={`text-xs ${
                     otaState() === "ready"
-                      ? "font-semibold text-accent"
+                      ? "font-semibold text-accent dark:text-foreground"
                       : "text-muted-foreground"
                   }`}
                 >

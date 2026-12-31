@@ -83,7 +83,7 @@ export function VoiceRecordingBar(props: VoiceRecordingBarProps) {
       </View>
 
       <View class="flex-row items-center gap-2">
-        <Text class="text-xs text-muted-foreground/70">Esc · ↵</Text>
+        <Text class="text-xs text-muted-foreground">Esc · ↵</Text>
         <View
           role="button"
           accessibilityLabel={L("voice.done")}

@@ -20,7 +20,9 @@ import {
   workspaceScopeName,
 } from "../harness/memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
+import { resolveEffectiveBackend } from "../inference/backends";
 import type { ModelSpec } from "../inference/models";
+import { detectPlatform } from "../platform";
 import { sendRemoteAbort, sendRemotePrompt, type RemoteDesktopConfig } from "../remote-client";
 import { compactForNewRun, wholeRequest, type AttachedDocument } from "../harness/rag";
 import { lastReply } from "../task-state";
@@ -384,7 +386,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       .filter((m) => Boolean(cachedMap[m.id]))
       .map((m) => ({
         id: m.id,
-        supportsVision: /vision|vl|e4b|gemma4|llava|pixtral|qwen.*vl/i.test(`${m.id} ${m.name} ${m.description}`),
+        supportsVision: canSee(m),
         ramGb: m.rssGb,
         maxContextTokens: store.localContextTokens(),
       }));
@@ -446,7 +448,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           ...registryToolsToOpenAI(store.mcpRegistryConns(), store.mcpRegistryEntries()),
           ...builtinTools,
         ],
-        callExtraMcpTool: async (toolName, rawArgs) => {
+        callExtraMcpTool: async (toolName, rawArgs, signal) => {
           const liveCtx = { gmailSession: store.gmailSession() };
           for (const provider of listBuiltinConnectors()) {
             if (toolName.startsWith(provider.toolPrefix) && provider.isConnected(liveCtx)) {
@@ -454,7 +456,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
               if (out !== null) return out;
             }
           }
-          return callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs);
+          return callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs, signal, (before, now) =>
+            store.mcpRegistryConns.update((list) => list.map((c) => (c === before ? now : c))),
+          );
         },
         setStreamingOverlay: (overlay) => setOverlay(sessionId, overlay),
         updateSession: updateOwn,
@@ -751,7 +755,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         showNotice(tr(store.locale(), "notices.waitsForFolder", { folder: folderName(workspaceDir) }));
         return;
       }
-      const modelProblem = await raceWithAbort(ensureLocalModel(), run.abort.signal, null);
+      const modelProblem = await raceWithAbort(ensureLocalModel(images.length > 0), run.abort.signal, null);
       if (run.abort.signal.aborted && ownThread(sessionId)) return await callOff();
       rememberExplicit(text, workspaceDir);
       if (modelProblem) {
@@ -866,12 +870,35 @@ export function createTurnController(hooks: TurnControllerHooks) {
     };
   }
 
+  /** Without its vision file llama.cpp refuses images, and the other engines never take any. */
+  const canSee = (model: ModelSpec) =>
+    Boolean(store.cachedModels()[model.id]?.mmprojPath) &&
+    resolveEffectiveBackend(model, store.engineBackend(), detectPlatform()) === "llama.cpp";
+
+  /** Says so when neither this model nor one that Stoa may switch to can look at the attached images. */
+  async function visionProblem(model: ModelSpec): Promise<string | null> {
+    const isSeen = () => canSee(model) || (store.autoRoute() && store.allModels().some(canSee));
+    if (isSeen()) return null;
+    await hooks.onRefreshModelsAndGgufs();
+    if (isSeen()) return null;
+    const other = store.allModels().find(canSee);
+    const problem = other
+      ? tr(store.locale(), "notices.otherModelSees", { model: model.name, other: other.name })
+      : tr(store.locale(), "notices.noModelSees", { model: model.name });
+    showNotice(problem, true);
+    return problem;
+  }
+
   /** Wakes a downloaded model when none answers. Resolves with what went wrong, or null. */
-  async function ensureLocalModel(): Promise<string | null> {
+  async function ensureLocalModel(hasImages = false): Promise<string | null> {
     if (!desktop || store.routeTarget() !== "local") return null;
     const health = await checkServerHealth(store.baseUrl());
     store.status.set(health);
-    if (health.state === "online") return null;
+    if (health.state === "online") {
+      // Of a server the user started, or a model whose files are not known, only the server knows whether it can see
+      const running = store.allModels().find((m) => m.id === store.runningModelId());
+      return hasImages && running && store.cachedModels()[running.id] ? await visionProblem(running) : null;
+    }
     const catalog = store.allModels();
     const idleId = hooks.consumeIdleUnloadedModelId();
     let spec = idleId ? catalog.find((m) => m.id === idleId) : undefined;
@@ -892,6 +919,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
       openDrawer("models");
       showNotice(tr(store.locale(), "notices.noCachedLocal"));
       return tr(store.locale(), "task.needsModel");
+    }
+    if (hasImages) {
+      const problem = await visionProblem(spec);
+      if (problem) return problem;
     }
     showNotice(tr(store.locale(), "notices.autoStarting", { model: spec.name }));
     const problem = await hooks.onStartModel(spec);
@@ -962,7 +993,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         showNotice(tr(store.locale(), "notices.retryWhileFolderBusy", { folder: folderName(project) }), true);
         return;
       }
-      const modelProblem = await raceWithAbort(ensureLocalModel(), run.abort.signal, null);
+      const hasImages = (prevUser.images?.length ?? 0) > 0;
+      const modelProblem = await raceWithAbort(ensureLocalModel(hasImages), run.abort.signal, null);
       if (modelProblem) {
         await copies.settle(cur.id);
         updateOwn(cur.id, (s) => ({

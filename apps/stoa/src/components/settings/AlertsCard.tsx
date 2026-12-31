@@ -39,7 +39,7 @@ export function AlertsCard(props: SettingsModalProps) {
         </If>
         <SegmentedRow
           label={L("notify.doneLabel")}
-          desc={L("notify.doneDesc")}
+          desc={L(props.desktop ? "notify.doneDesc" : "notify.doneDescPhone")}
           value={props.notifyDone}
           options={[
             { id: "never", label: L("notify.never") },

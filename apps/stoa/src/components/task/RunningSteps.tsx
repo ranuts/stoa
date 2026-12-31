@@ -175,7 +175,7 @@ export function RunningSteps(props: {
                       />
                     }
                   >
-                    <Text class="text-xs text-emerald-600 dark:text-emerald-400">✓</Text>
+                    <Text class="text-xs text-emerald-700 dark:text-emerald-400">✓</Text>
                   </If>
                 </View>
                 <Text

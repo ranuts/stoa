@@ -334,7 +334,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
-                <Text class="text-xs font-medium text-accent">{L("ota.restartPill")}</Text>
+                <Text class="text-xs font-medium text-accent dark:text-foreground">{L("ota.restartPill")}</Text>
               </View>
             </If>
             <View
@@ -483,7 +483,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                     <View class="px-1 flex-row items-center gap-3">
                       <View class="h-7 pl-2.5 pr-1 rounded-lg bg-accent/10 flex-row items-center gap-1.5">
                         <Icon name="clock" size={12} tone="accent" />
-                        <Text class="text-xs font-medium text-accent">
+                        <Text class="text-xs font-medium text-accent dark:text-foreground">
                           {((s) => (s ? formatSchedule(s, store.locale()) : ""))(schedule())}
                         </Text>
                         <View
@@ -493,7 +493,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           class="w-5 h-5 rounded items-center justify-center hover:bg-accent/15 focus-visible:ring-2 focus-visible:ring-ring"
                           onPress={() => scheduleOff.set(true)}
                         >
-                          <Text class="text-xs text-accent">×</Text>
+                          <Text class="text-xs text-accent dark:text-foreground">×</Text>
                         </View>
                       </View>
                       <Text class="flex-1 text-xs text-muted-foreground">{L("task.scheduleHint")}</Text>

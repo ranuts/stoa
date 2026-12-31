@@ -361,3 +361,58 @@ test("how full a conversation is goes by the model that answers", () => {
   store.cloudConfig.set({ baseUrl: "cli://claude", model: "opus", apiKey: "" });
   expect([store.contextPercent(), store.contextOccupancyLabel()]).toEqual([0, ""]);
 });
+
+/** Sends a picture to a running local model and tells what was asked of it and shown. */
+async function sendPicture(setUp: (store: AppStore) => void) {
+  const store = offlineStore(threadOf([]));
+  store.locale.set("en");
+  store.routeTarget.set("local");
+  store.runningModelId.set("qwen3.5-9b");
+  setUp(store);
+  const original = globalThis.fetch;
+  let questions = 0;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "POST") questions++;
+    return Response.json({ status: "ok", data: [{ id: "qwen3.5-9b" }] });
+  }) as typeof fetch;
+  const notices: string[] = [];
+  const image = { id: "i1", name: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" };
+  try {
+    store.draft.set("What is this?");
+    store.pendingImages.set([image]);
+    await controllerFor(store, { showNotice: (msg) => void notices.push(msg) }).sendPrompt();
+  } finally {
+    globalThis.fetch = original;
+  }
+  return { store, notices, questions };
+}
+
+const DOWNLOADED = { modelPath: "/m/model.gguf" };
+const SEEING = { ...DOWNLOADED, mmprojPath: "/m/mmproj.gguf" };
+
+test("a picture no downloaded model can look at stays in the composer, and the reason is said", async () => {
+  const { store, notices, questions } = await sendPicture((s) => {
+    s.autoRoute.set(true);
+    // Its name says it could see, but its vision file is not there
+    s.cachedModels.set({ "qwen3.5-9b": DOWNLOADED, "gemma4-e4b": DOWNLOADED });
+  });
+  expect(questions).toBe(0);
+  expect(notices).toEqual([tr("en", "notices.noModelSees", { model: "Qwen3.5-9B" })]);
+  expect(store.draft()).toBe("What is this?");
+  expect(store.pendingImages().length).toBe(1);
+});
+
+test("the model that could look at the picture is named when Stoa may not switch to it", async () => {
+  const { notices, questions } = await sendPicture((s) =>
+    s.cachedModels.set({ "qwen3.5-9b": DOWNLOADED, "gemma4-e4b": SEEING }),
+  );
+  expect(questions).toBe(0);
+  expect(notices).toEqual([tr("en", "notices.otherModelSees", { model: "Qwen3.5-9B", other: "Gemma4-E4B" })]);
+});
+
+test("a picture goes to a model with a vision file, and to a server only its owner knows", async () => {
+  const seeing = await sendPicture((s) => s.cachedModels.set({ "qwen3.5-9b": SEEING }));
+  expect(seeing.questions).toBeGreaterThan(0);
+  const own = await sendPicture((s) => s.runningModelId.set(null));
+  expect(own.questions).toBeGreaterThan(0);
+});

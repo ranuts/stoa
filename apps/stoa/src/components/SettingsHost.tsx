@@ -15,7 +15,7 @@ import { pushRfbCredentials } from "../gateway";
 import { tr, type I18nKey } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
 import { clearWorkspace } from "../controllers/session-actions";
-import { deletePersistedThread, type MidStreamBehavior } from "../storage";
+import type { MidStreamBehavior } from "../storage";
 import {
   collectReadableThreads,
   exportAllThreadsBackup,
@@ -69,6 +69,8 @@ export interface SettingsHostProps {
   remoteBridge: RemoteBridgeController;
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
+  /** Removes the conversations and offers to bring them back. */
+  onDeleteSessions: (ids: string[]) => void;
   showNotice: ShowNotice;
   mobileDetailOpen?: () => boolean;
   onSetMobileDetailOpen?: (open: boolean) => void;
@@ -78,6 +80,8 @@ export interface SettingsHostProps {
  * Encapsulates the full-window EngineDrawer wiring extracted from App.tsx
  * so the root shell stays concise and readable.
  */
+const OLD_THREAD_DAYS = 30;
+
 export function SettingsHost(props: SettingsHostProps) {
   const {
     desktop,
@@ -90,6 +94,9 @@ export function SettingsHost(props: SettingsHostProps) {
     activateCloudModel,
     showNotice,
   } = props;
+
+  const oldThreadIds = () =>
+    pruneOldUnpinnedThreads(store.sessions(), OLD_THREAD_DAYS, store.activeSessionId()).removedIds;
 
   const keySaveTimers = new Map<
     string,
@@ -433,18 +440,8 @@ export function SettingsHost(props: SettingsHostProps) {
             }
           })();
         }}
-        onPruneOldThreads={() => {
-          const res = pruneOldUnpinnedThreads(store.sessions(), 30, store.activeSessionId());
-          if (res.removedCount === 0) {
-            showNotice(tr(store.locale(), "storage.noOldThreadsNotice"));
-            return;
-          }
-          store.sessions.set(res.kept);
-          for (const id of res.removedIds) {
-            void deletePersistedThread(id);
-          }
-          showNotice(tr(store.locale(), "storage.prunedThreadsNotice", { count: res.removedCount }));
-        }}
+        oldThreadCount={() => oldThreadIds().length}
+        onPruneOldThreads={() => props.onDeleteSessions(oldThreadIds())}
         onCredentialsCleared={() => {
           clearKeySaveTimers();
           void actions.clearMcpTokens();

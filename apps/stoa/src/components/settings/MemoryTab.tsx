@@ -28,6 +28,8 @@ export function MemoryTab(props: SettingsModalProps) {
   const draft = signal("");
   const newSkillCmd = signal("");
   const newSkillPrompt = signal("");
+  /** Tall enough for a finger on the phone. */
+  const height = (onDesktop: string) => (props.desktop ? onDesktop : "min-h-11 justify-center");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const submitMemory = () => {
@@ -71,7 +73,7 @@ export function MemoryTab(props: SettingsModalProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-2.5 py-1 rounded-lg border transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                      class={`px-2.5 ${height("py-1")} rounded-lg border transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                         active()
                           ? "bg-primary border-primary"
                           : "bg-background border-border/80 hover:bg-muted"
@@ -119,7 +121,7 @@ export function MemoryTab(props: SettingsModalProps) {
             />
             <View
               role="button"
-              class="px-3.5 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
+              class={`px-3.5 ${height("py-1.5")} rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all`}
               onPress={submitMemory}
             >
               <Text class="text-xs font-medium text-primary-foreground">{L("common.add")}</Text>
@@ -134,14 +136,14 @@ export function MemoryTab(props: SettingsModalProps) {
                 <View class="flex-row flex-wrap justify-center gap-1.5">
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-full bg-background hover:bg-muted"
+                    class={`px-2.5 ${height("py-1")} rounded-full bg-background hover:bg-muted`}
                     onPress={() => props.onAddMemory(L("memory.starter1"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter1")}</Text>
                   </View>
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-full bg-background hover:bg-muted"
+                    class={`px-2.5 ${height("py-1")} rounded-full bg-background hover:bg-muted`}
                     onPress={() => props.onAddMemory(L("memory.starter2"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter2")}</Text>
@@ -174,6 +176,7 @@ export function MemoryTab(props: SettingsModalProps) {
                     </View>
                     <View class="flex-row items-center gap-2">
                       <Switch
+                        class={props.desktop ? "" : "min-w-11 min-h-11 items-center justify-center"}
                         checked={mem().enabled}
                         accessibilityLabel={mem().content}
                         onChange={() => props.onToggleMemory(mem().id)}
@@ -237,7 +240,7 @@ export function MemoryTab(props: SettingsModalProps) {
               />
               <View
                 role="button"
-                class={`px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all ${
+                class={`px-3 ${height("py-1.5")} rounded-lg bg-primary active:scale-95 transition-all ${
                   newSkillCmd().trim() && newSkillPrompt().trim() ? "hover:opacity-90" : "opacity-50"
                 }`}
                 onPress={submitSkill}

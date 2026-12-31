@@ -4,6 +4,7 @@ import { CliBackendsCard } from "./components/settings/CliBackendsCard";
 import { ModelsTab } from "./components/settings/ModelsTab";
 import { ConfirmActionButton, type SettingsModalProps } from "./components/settings/shared";
 import { getStrings } from "./i18n";
+import { MODELS } from "./inference/models";
 import { refreshCliStatus } from "./store/cli-status";
 import { createAppStore } from "./store/useAppStore";
 
@@ -42,12 +43,16 @@ function App() {
     onSaveProviderKey: (id, key) => store.cloudProviderKeys.update((prev) => ({ ...prev, [id]: key })),
     onSaveProviderUrl: (id, url) => store.cloudProviderUrls.update((prev) => ({ ...prev, [id]: url })),
     onSetProviderModels: nothing,
+    onDownloadModel: (m) => notice.set(`download ${m.id}`),
     onNotice: (msg) => notice.set(msg),
   };
   return (
     <Scroll class="flex-1 bg-background">
       <Text>{`scans ${scans()}`}</Text>
       <Text>{`notice ${notice()}`}</Text>
+      <View role="button" onPress={() => store.cachedModels.set({ [MODELS[0].id]: { modelPath: `/m/${MODELS[0].hfFileHint}` } })}>
+        <Text>finish a download</Text>
+      </View>
       <View role="button" onPress={() => detectedCliAgents.set([codex("ready")])}>
         <Text>sign in elsewhere</Text>
       </View>

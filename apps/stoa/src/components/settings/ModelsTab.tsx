@@ -9,6 +9,7 @@ import {
   isCloudConfigReady,
   type CloudProviderPreset,
 } from "../../inference/cloud-presets";
+import { canAddVision } from "../../inference/engine";
 import { evaluateModelFit, wiredLimitCommand } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../inference/models";
@@ -27,7 +28,7 @@ import { FailoverChainCard } from "./FailoverChainCard";
 import { HfHubSearchCard } from "./HfHubSearchCard";
 import { keyCheckState, recordKeyCheck } from "./key-check";
 import { ProviderKeyField } from "./ProviderKeyField";
-import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
+import { FIT_TEXTS, FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 3);
 const EXTRA_MODELS = MODELS.slice(3);
@@ -227,7 +228,7 @@ export function ModelsTab(props: SettingsModalProps) {
                 fit().status === "fits"
                   ? "text-muted-foreground"
                   : fit().status === "tight"
-                    ? "text-amber-600 dark:text-amber-400"
+                    ? "text-amber-700 dark:text-amber-400"
                     : "text-destructive"
               }`}
             >
@@ -240,7 +241,7 @@ export function ModelsTab(props: SettingsModalProps) {
               : cached()
                 ? props.t().cachedLocally
                 : props.t().notCached}{" "}
-            · {zh() && m().descZh ? m().descZh : m().description}
+            · {L(FIT_TEXTS[fit().status], { gb: fit().neededGb })} · {zh() && m().descZh ? m().descZh : m().description}
           </Text>
         </View>
         <If when={props.desktop}>
@@ -261,6 +262,17 @@ export function ModelsTab(props: SettingsModalProps) {
               >
                 <Text class="text-xs font-medium text-foreground">
                   {L("models.downloadSize", { size: m().sizeLabel })}
+                </Text>
+              </View>
+            </If>
+            <If when={props.engineBackend() !== "mlx" && canAddVision(m(), props.cachedModels()[m().id])}>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                onPress={() => props.onDownloadModel(m())}
+              >
+                <Text class="text-xs font-medium text-foreground">
+                  {L("models.addVision", { size: `${m().mmproj?.sizeGb} GB` })}
                 </Text>
               </View>
             </If>
@@ -600,7 +612,7 @@ export function ModelsTab(props: SettingsModalProps) {
                       <View class="flex-row items-center gap-2">
                         <If when={cooldownSec() > 0}>
                           <View class="px-1.5 py-0.5 rounded bg-amber-500/15">
-                            <Text class="text-xs font-medium text-amber-600 dark:text-amber-400">
+                            <Text class="text-xs font-medium text-amber-700 dark:text-amber-400">
                               {L("models.cooldownLabel", { sec: cooldownSec() })}
                             </Text>
                           </View>

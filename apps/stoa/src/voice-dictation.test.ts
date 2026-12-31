@@ -1,8 +1,9 @@
 import { expect, test } from "nsh/test";
 import en from "../locales/en.json";
 import { createVoiceController } from "./controllers/voice-controller";
+import type { StoaPlatform } from "./platform";
 import { createAppStore } from "./store/useAppStore";
-import { spokenText } from "./voice";
+import { offersCloudSpeech, spokenText } from "./voice";
 
 const words = en.voice;
 
@@ -10,7 +11,8 @@ const words = en.voice;
 function dictation() {
   const files: string[] = [];
   const notices: string[] = [];
-  const heard = { text: "", fails: false };
+  const heard = { text: "", fails: false, isRecorded: true };
+  const computer: { platform: StoaPlatform } = { platform: "macos" };
   let count = 0;
   const store = createAppStore(true);
   const remove = async (wav: string) => void files.splice(files.indexOf(wav), 1);
@@ -21,12 +23,13 @@ function dictation() {
       record: async () => {
         const wavPath = `${++count}.wav`;
         files.push(wavPath);
-        return { wavPath, stop: async () => wavPath, cancel: () => remove(wavPath) };
+        return { wavPath, stop: async () => (heard.isRecorded ? wavPath : null), cancel: () => remove(wavPath) };
       },
       transcribe: async () => {
         if (heard.fails) throw new Error("offline");
         return heard.text;
       },
+      platform: () => computer.platform,
       remove,
     },
   );
@@ -35,7 +38,7 @@ function dictation() {
     await voice.handleToggleVoiceDictation();
     await voice.handleFinishVoice();
   };
-  return { store, voice, notices, files, heard, speak };
+  return { store, voice, notices, files, heard, computer, speak };
 }
 
 test("a recording in which nothing was heard is kept, and the microphone tries it again", async () => {
@@ -88,4 +91,22 @@ test("what whisper writes for silence and noise is not taken for speech", () => 
   }
   expect(spokenText(" 你好 (laughs) ")).toBe("你好 (laughs)");
   expect(spokenText("Call [Anna] at 5.")).toBe("Call [Anna] at 5.");
+});
+
+test("when nothing was recorded, a Mac is asked for the microphone permission", async () => {
+  const { notices, heard, computer, speak } = dictation();
+  heard.isRecorded = false;
+  await speak("");
+  computer.platform = "linux";
+  await speak("");
+  expect(notices).toEqual([words.noMicAccess, words.noAudio]);
+});
+
+test("speech goes only to services that take it, and to addresses Stoa does not know", () => {
+  expect(offersCloudSpeech("https://api.openai.com/v1")).toBe(true);
+  expect(offersCloudSpeech("https://speech.example/v1")).toBe(true);
+  for (const url of ["https://api.deepseek.com", "https://api.anthropic.com", "https://openrouter.ai/api/v1", "https://api.x.ai/v1"]) {
+    expect({ url, offers: offersCloudSpeech(url) }).toEqual({ url, offers: false });
+  }
+  expect(offersCloudSpeech("https://proxy.example/v1", { deepseek: "https://proxy.example/v1" })).toBe(false);
 });

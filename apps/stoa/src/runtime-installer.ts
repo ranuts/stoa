@@ -319,6 +319,15 @@ function releasePlan(
   };
 }
 
+/** What an installation on macOS says when there is no Homebrew, and only then. */
+export const HOMEBREW_MISSING = "Homebrew not found";
+
+function brewInstall(formula: string): string[] {
+  const find =
+    "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew))";
+  return ["sh", "-c", `${find}; [ -n "$BREW" ] || { echo '${HOMEBREW_MISSING}' >&2; exit 1; }; "$BREW" install ${formula}`];
+}
+
 /**
  * Pure cross-platform dependency planner: picks the pinned prebuilt archives
  * or the package-manager fallback for each OS × Arch × GPU target.
@@ -386,7 +395,7 @@ export function resolveDepInstallPlan(
     return {
       id,
       strategy: "pkg-manager",
-      pkgCmd: ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install whisper-cpp || (echo 'Homebrew not found' >&2; exit 1)"],
+      pkgCmd: brewInstall("whisper-cpp"),
       binaryName: "whisper-cli",
       sizeHint: "~12 MB",
     };
@@ -397,7 +406,7 @@ export function resolveDepInstallPlan(
     return {
       id,
       strategy: "pkg-manager",
-      pkgCmd: ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install ffmpeg || (echo 'Homebrew not found' >&2; exit 1)"],
+      pkgCmd: brewInstall("ffmpeg"),
       binaryName: "ffmpeg",
       sizeHint: "~45 MB",
     };
@@ -407,7 +416,7 @@ export function resolveDepInstallPlan(
     strategy: "pkg-manager",
     pkgCmd: isWin
       ? ["powershell.exe", "-NoProfile", "-Command", "winget install -e --id Gyan.FFmpeg"]
-      : ["sh", "-c", "command -v brew >/dev/null && brew install ffmpeg || (echo 'Please install ffmpeg via your Linux package manager (e.g. sudo apt install ffmpeg)' >&2; exit 1)"],
+      : ["sh", "-c", "command -v brew >/dev/null || { echo 'Please install ffmpeg via your Linux package manager (e.g. sudo apt install ffmpeg)' >&2; exit 1; }; brew install ffmpeg"],
     binaryName: `ffmpeg${exe}`,
     sizeHint: "~45 MB",
   };

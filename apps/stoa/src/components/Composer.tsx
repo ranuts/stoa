@@ -495,7 +495,7 @@ export function Composer(props: ComposerProps) {
         >
           <View class="h-8 px-2.5 rounded-full bg-accent/10 flex-row items-center gap-1.5">
             <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-            <Text class="text-xs leading-4 font-medium text-accent">
+            <Text class="text-xs leading-4 font-medium text-accent dark:text-foreground">
               {L("voice.transcribing")}
             </Text>
           </View>

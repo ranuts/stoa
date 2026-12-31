@@ -321,7 +321,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                     <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/70 flex-col gap-2">
                       <If when={Boolean(formattedArgs())}>
                         <View class="flex-col gap-0.5">
-                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                             {tr(props.locale(), "tools.inputLabel")}
                           </Text>
                           <Scroll class="max-h-40">
@@ -336,7 +336,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </If>
                       <View class="flex-col gap-0.5">
                         <View class="flex-row items-center justify-between">
-                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                             {tr(props.locale(), "tools.outputLabel")}
                           </Text>
                           <If when={Boolean(tc().result)}>

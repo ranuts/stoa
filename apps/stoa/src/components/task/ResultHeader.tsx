@@ -67,7 +67,7 @@ export function ResultHeader(props: {
         </Text>
       </View>
       <If when={!state().isGone && added() > 0}>
-        <Text class="shrink-0 text-xs font-medium text-emerald-600 dark:text-emerald-400">{`+${added()}`}</Text>
+        <Text class="shrink-0 text-xs font-medium text-emerald-700 dark:text-emerald-400">{`+${added()}`}</Text>
       </If>
       <If when={!state().isGone && removed() > 0}>
         <Text class="shrink-0 text-xs font-medium text-destructive">{`−${removed()}`}</Text>

@@ -169,9 +169,9 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                           <Text
                             class={`text-xs font-medium ${
                               isReady()
-                                ? "text-emerald-600 dark:text-emerald-400"
+                                ? "text-emerald-800 dark:text-emerald-400"
                                 : needsLogin()
-                                  ? "text-amber-600 dark:text-amber-400"
+                                  ? "text-amber-800 dark:text-amber-400"
                                   : "text-muted-foreground"
                             }`}
                           >

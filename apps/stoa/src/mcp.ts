@@ -71,6 +71,35 @@ export function createMcpHttpClient(
   return { url, headers, token, sessionId: null };
 }
 
+/** How long any tool of a service may take. Whoever runs the tool counts it; the service has no shorter limit of its own. */
+export const TOOL_CALL_TIMEOUT_MS = 60_000;
+
+/** Ends what the model reads about a call of which nobody knows whether it was carried out. */
+export const MAY_HAVE_RUN = "It may still have been carried out: check that before you try it again.";
+
+export interface McpToolResult {
+  isError?: boolean;
+  content?: Array<{ type?: string; text?: string }>;
+}
+
+/** What the model reads. Begins with "Error" when the tool did not do its work, which marks the step as failed. */
+export function mcpResultText(toolName: string, result: McpToolResult): string {
+  const text = (result.content ?? [])
+    .map((c) => c.text ?? "")
+    .filter(Boolean)
+    .join("\n");
+  const shown = text || JSON.stringify(result);
+  return result.isError ? `Error: MCP tool ${toolName} failed: ${shown}` : shown;
+}
+
+/** Tells the server that nobody waits for this request any more. */
+export const cancelledNotice = (requestId: number): string =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    method: "notifications/cancelled",
+    params: { requestId, reason: "The client stopped waiting" },
+  });
+
 let rpcId = 1;
 
 const MAX_REDIRECTS = 3;
@@ -91,9 +120,22 @@ async function mcpPost(url: string, init: RequestInit): Promise<Response> {
 }
 
 /** Sends one message; a refused token is replaced once. */
+/** The request did not go out, or the server turned it away. */
+class McpNotSentError extends Error {}
+
+async function beforeSending<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (err) {
+    throw new McpNotSentError(err instanceof Error ? err.message : String(err));
+  }
+}
+
 async function sendMcp(client: McpHttpClient, body: string, signal: AbortSignal): Promise<Response> {
-  const post = (token: string | undefined) =>
-    mcpPost(client.url, {
+  const post = async (token: string | undefined) => {
+    // Getting the token may have taken longer than anyone waits
+    signal.throwIfAborted();
+    return mcpPost(client.url, {
       headers: {
         ...client.headers,
         "Content-Type": "application/json",
@@ -104,10 +146,11 @@ async function sendMcp(client: McpHttpClient, body: string, signal: AbortSignal)
       signal,
       body,
     });
-  const token = await client.token();
+  };
+  const token = await beforeSending(() => client.token());
   const res = await post(token);
   if (res.status !== 401 || !token) return res;
-  const renewed = await client.token(token);
+  const renewed = await beforeSending(() => client.token(token));
   if (!renewed || renewed === token) return res;
   await res.body?.cancel().catch(() => undefined);
   return post(renewed);
@@ -181,25 +224,32 @@ async function readSseRpcPayload(res: Response, reqId: number): Promise<string> 
   }
 }
 
+/** Without `caller`, which ends the request when it aborts, the server has 20 seconds to answer. */
 async function mcpRpc<T>(
   client: McpHttpClient,
   method: string,
   params: Record<string, unknown>,
-  timeoutMs = 20_000,
+  caller?: AbortSignal,
 ): Promise<T> {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const signal = caller ?? ac.signal;
+  const timer = caller ? undefined : setTimeout(() => ac.abort(), 20_000);
   let rawJsonText: string;
   let ct = "";
   const reqId = rpcId++;
+  const onCancel = () =>
+    void sendMcp(client, cancelledNotice(reqId), AbortSignal.timeout(5_000))
+      .then((res) => res.body?.cancel())
+      .catch(() => undefined);
+  caller?.addEventListener("abort", onCancel, { once: true });
   try {
     const body = JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params });
-    let res = await sendMcp(client, body, ac.signal);
+    let res = await sendMcp(client, body, signal);
     if (res.status === 404 && client.sessionId && method !== "initialize") {
       await res.body?.cancel().catch(() => undefined);
       // The server forgot this session
-      await startMcpSession(client);
-      res = await sendMcp(client, body, ac.signal);
+      await beforeSending(() => startMcpSession(client));
+      res = await sendMcp(client, body, signal);
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
@@ -212,6 +262,7 @@ async function mcpRpc<T>(
       : await res.text();
   } finally {
     clearTimeout(timer);
+    caller?.removeEventListener("abort", onCancel);
   }
   if (
     !ct.includes("text/event-stream") &&
@@ -260,10 +311,12 @@ export async function openMcpServer(
   };
 }
 
+/** Waits until the server answers or `signal` aborts. */
 export async function callMcpHttpTool(
   client: McpHttpClient,
   realName: string,
   rawArgs: string,
+  signal: AbortSignal,
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -275,15 +328,12 @@ export async function callMcpHttpTool(
   }
 
   try {
-    const result = await mcpRpc<{
-      content?: Array<{ type?: string; text?: string }>;
-    }>(client, "tools/call", { name: realName, arguments: args });
-    const text = (result.content ?? [])
-      .map((c) => c.text ?? "")
-      .filter(Boolean)
-      .join("\n");
-    return text || JSON.stringify(result);
+    const params = { name: realName, arguments: args };
+    return mcpResultText(realName, await mcpRpc<McpToolResult>(client, "tools/call", params, signal));
   } catch (err) {
-    return `MCP tool ${realName} failed: ${err instanceof Error ? err.message : String(err)}`;
+    const reason = err instanceof Error ? err.message : String(err);
+    // Anything but the server's own refusal, such as a broken connection, leaves open what it did
+    const isRefused = err instanceof McpNotSentError || /^MCP (?:error|HTTP 4\d\d)/.test(reason);
+    return `Error: MCP tool ${realName} failed: ${reason}${isRefused ? "" : `. ${MAY_HAVE_RUN}`}`;
   }
 }

@@ -20,6 +20,7 @@ export interface CommandPaletteProps {
   onNewThread: () => void;
   onOpenModels: () => void;
   onToggleWeb: () => void;
+  isWebSearchOn: () => boolean;
   onOpenSettings: () => void;
   /** Conversations the computer has beyond those searched here. */
   hiddenThreads?: () => number;
@@ -36,7 +37,12 @@ interface SearchHit {
   match?: MessageMatch;
 }
 
-function findHits(sessions: Session[], query: string, fromFiles: Record<string, MessageMatch>): SearchHit[] {
+function findHits(
+  sessions: Session[],
+  query: string,
+  inMemory: Map<string, MessageMatch>,
+  fromFiles: Record<string, MessageMatch>,
+): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) {
     const used = sessions.filter((s) => s.messagesLoaded === false || s.messages.length > 0);
@@ -45,7 +51,7 @@ function findHits(sessions: Session[], query: string, fromFiles: Record<string, 
   const hits: SearchHit[] = [];
   for (const s of sessions) {
     const titleHit = s.title.toLowerCase().includes(q);
-    const match = matchMessage(s.messages, q) ?? fromFiles[s.id];
+    const match = inMemory.get(s.id) ?? fromFiles[s.id];
     if (titleHit || match) {
       hits.push({ session: s, match });
     }
@@ -62,7 +68,18 @@ export function CommandPalette(props: CommandPaletteProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const fileHits = signal<Record<string, MessageMatch>>({});
   const searching = signal(false);
-  const found = computed(() => findHits(props.sessions(), query(), fileHits()));
+  /** Apart from `found`, which runs again for every file that matches: this reads all loaded text. */
+  const inMemory = computed(() => {
+    const matches = new Map<string, MessageMatch>();
+    const q = query().trim().toLowerCase();
+    if (!q) return matches;
+    for (const s of props.sessions()) {
+      const match = matchMessage(s.messages, q);
+      if (match) matches.set(s.id, match);
+    }
+    return matches;
+  });
+  const found = computed(() => findHits(props.sessions(), query(), inMemory(), fileHits()));
   const hits = () => found().slice(0, SHOWN_HITS);
   const open = (hit: SearchHit) => {
     props.onSelectSession(hit.session.id, hit.match?.messageId);
@@ -92,20 +109,23 @@ export function CommandPalette(props: CommandPaletteProps) {
     }, 150);
     cleanup(() => clearTimeout(timer));
   });
+  const desktop = isDesktopPlatform();
   const mod = detectPlatform() === "macos" ? "⌘" : "Ctrl+";
+  const keys = (rest: string) => (desktop ? `${mod}${rest}` : "");
 
   const quickActions = (): Array<{
     id: string;
     icon: IconName;
     label: string;
-    shortcut: string;
+    /** Its shortcut, or on the phone its state. */
+    aside: string;
     run: () => void;
   }> => [
     {
       id: "new",
       icon: "plus",
       label: L("palette.actionNew"),
-      shortcut: `${mod}N`,
+      aside: keys("N"),
       run: () => {
         props.onNewThread();
         props.onClose();
@@ -117,7 +137,7 @@ export function CommandPalette(props: CommandPaletteProps) {
             id: "terminal",
             icon: "terminal" as const,
             label: L("terminal.goOn"),
-            shortcut: "",
+            aside: "",
             run: () => {
               props.onClose();
               props.onOpenTerminal();
@@ -129,7 +149,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "models",
       icon: "cpu",
       label: L("palette.actionModels"),
-      shortcut: `${mod}⇧M`,
+      aside: keys("⇧M"),
       run: () => {
         props.onClose();
         props.onOpenModels();
@@ -138,8 +158,8 @@ export function CommandPalette(props: CommandPaletteProps) {
     {
       id: "web",
       icon: "plug",
-      label: L("palette.actionWeb"),
-      shortcut: `${mod}⇧W`,
+      label: L(desktop ? "palette.actionWeb" : "composer.webSearchMenu"),
+      aside: desktop ? keys("⇧W") : L(props.isWebSearchOn() ? "common.on" : "common.off"),
       run: () => {
         props.onToggleWeb();
         props.onClose();
@@ -149,7 +169,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "settings",
       icon: "settings",
       label: L("palette.actionSettings"),
-      shortcut: `${mod},`,
+      aside: keys(","),
       run: () => {
         props.onClose();
         props.onOpenSettings();
@@ -174,19 +194,25 @@ export function CommandPalette(props: CommandPaletteProps) {
     props.onHandOver?.(text);
   };
 
-  const rows = computed<Array<{ key: string; run: () => void }>>(() => [
-    ...filteredActions().map((a) => ({ key: `action:${a.id}`, run: a.run })),
-    ...hits().map((h) => ({ key: `hit:${h.session.id}`, run: () => open(h) })),
-    ...(handOverText() ? [{ key: HAND_OVER, run: handOver }] : []),
-  ]);
+  const rows = computed<Array<{ key: string; run: () => void }>>(() => {
+    const actionRows = filteredActions().map((a) => ({ key: `action:${a.id}`, run: a.run }));
+    const hitRows = hits().map((h) => ({ key: `hit:${h.session.id}`, run: () => open(h) }));
+    return [
+      ...(desktop ? [...actionRows, ...hitRows] : [...hitRows, ...actionRows]),
+      ...(handOverText() ? [{ key: HAND_OVER, run: handOver }] : []),
+    ];
+  });
   const selected = computed(() => {
     const own = rows().find((r) => r.key === picked());
     if (own) return own;
+    // No row looks chosen on the phone, so Enter there only takes the best match for what was typed
+    if (!desktop && !query().trim()) return undefined;
     const first = rows()[0];
     // Until the search is over, a conversation may still be found
-    return first?.key === HAND_OVER && searching() ? undefined : first;
+    const comesAfterHits = first?.key === HAND_OVER || (!desktop && hits().length === 0);
+    return comesAfterHits && searching() ? undefined : first;
   });
-  const isSelected = (key: string) => selected()?.key === key;
+  const isSelected = (key: string) => (desktop || picked() !== null) && selected()?.key === key;
 
   const activateSelected = () => {
     const row = selected();
@@ -201,7 +227,6 @@ export function CommandPalette(props: CommandPaletteProps) {
     });
   });
 
-  const desktop = isDesktopPlatform();
   const tall = desktop ? "" : "min-h-11 ";
   const rowRefs = new Map<string, ViewRef>();
   const keepRef = (key: string) => (ref: ViewRef | null) => {
@@ -227,13 +252,43 @@ export function CommandPalette(props: CommandPaletteProps) {
     cleanup(() => offs.forEach((off) => off()));
   });
 
+  const actionList = () => (
+    <If when={filteredActions().length > 0}>
+      <View class={desktop ? "mb-3" : "mt-3"}>
+        <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+          {L("palette.quickActions")}
+        </Text>
+        <Each of={filteredActions()} key={(a) => a.id}>
+          {(act) => (
+            <View
+              ref={keepRef(`action:${act().id}`)}
+              role="button"
+              class={`${tall}px-3 py-2 rounded-xl active:scale-95 flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
+                isSelected(`action:${act().id}`) ? "bg-muted ring-1 ring-ring" : "hover:bg-muted/80"
+              }`}
+              onPress={act().run}
+            >
+              <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
+                <Icon name={act().icon} size={14} tone="muted" />
+                <Text class="flex-1 min-w-0 text-sm text-foreground">{act().label}</Text>
+              </View>
+              <If when={Boolean(act().aside)}>
+                <Text class="text-xs text-muted-foreground">{act().aside}</Text>
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+
   return (
     <View
       class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-start px-3"}`}
       style={{
         zIndex: Z_LAYER.PALETTE,
         paddingTop: desktop ? 24 : Math.max(safeArea().top + 12, 24),
-        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+        paddingBottom: Math.max(keyboardFrame().height + 12, safeArea().bottom, 16),
       }}
     >
       <View
@@ -246,7 +301,8 @@ export function CommandPalette(props: CommandPaletteProps) {
       />
       <View
         focusable={false}
-        class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col"
+        accessible={false}
+        class={`w-full max-w-xl ${desktop ? "h-96" : "h-full"} max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col`}
         onPress={() => {}}
       >
         {/* Top Spotlight-style Search Input */}
@@ -255,7 +311,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <Input
             autoFocus
             class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
-            placeholder={L("palette.placeholder")}
+            placeholder={L(desktop ? "palette.placeholder" : "palette.placeholderPhone")}
             value={query()}
             onChange={(e) => {
               query.set(e.value);
@@ -280,43 +336,18 @@ export function CommandPalette(props: CommandPaletteProps) {
           </View>
         </View>
 
-        <Scroll class="flex-1" contentClass="p-2.5">
-          {/* Quick Actions (filtered alongside threads) */}
-          <If when={filteredActions().length > 0}>
-            <View class="mb-3">
-              <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-                {L("palette.quickActions")}
-              </Text>
-              <Each of={filteredActions()} key={(a) => a.id}>
-                {(act) => (
-                  <View
-                    ref={keepRef(`action:${act().id}`)}
-                    role="button"
-                    class={`${tall}px-3 py-2 rounded-xl active:scale-95 flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
-                      isSelected(`action:${act().id}`) ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/80"
-                    }`}
-                    onPress={act().run}
-                  >
-                    <View class="flex-row items-center gap-2.5">
-                      <Icon name={act().icon} size={14} tone="muted" />
-                      <Text class="text-sm text-foreground">{act().label}</Text>
-                    </View>
-                    <If when={desktop}>
-                      <Text class="text-xs text-muted-foreground">{act().shortcut}</Text>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
+        <Scroll keyboardShouldPersistTaps="handled" class="flex-1" contentClass="p-2.5">
+          <If when={desktop}>{actionList()}</If>
 
           {/* Matching Threads + Body Snippets */}
           <View>
-            <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              {query().trim()
-                ? L("palette.matchingThreads", { count: found().length })
-                : L("palette.recentThreads")}
-            </Text>
+            <If when={Boolean(query().trim()) || hits().length > 0}>
+              <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                {query().trim()
+                  ? L("palette.matchingThreads", { count: found().length })
+                  : L("palette.recentThreads")}
+              </Text>
+            </If>
             <If
               when={hits().length > 0}
               else={
@@ -338,8 +369,8 @@ export function CommandPalette(props: CommandPaletteProps) {
                       role="button"
                       class={`${tall}px-3 py-2 mb-0.5 rounded-xl flex-col justify-center gap-0.5 active:scale-95 transition-all duration-150 ${
                         isSelected(`hit:${hit().session.id}`)
-                          ? "bg-muted ring-1 ring-ring/50"
-                          : isCurrent()
+                          ? "bg-muted ring-1 ring-ring"
+                          : desktop && isCurrent()
                             ? "bg-muted/60"
                             : "hover:bg-muted/70"
                       }`}
@@ -385,12 +416,13 @@ export function CommandPalette(props: CommandPaletteProps) {
               </Text>
             </If>
           </View>
+          <If when={!desktop}>{actionList()}</If>
           <If when={Boolean(handOverText())}>
             <View
               ref={keepRef(HAND_OVER)}
               role="button"
               class={`${tall}mt-2 px-3 py-2 rounded-xl flex-row items-center gap-2.5 active:scale-95 transition-all duration-150 ${
-                isSelected(HAND_OVER) ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/70"
+                isSelected(HAND_OVER) ? "bg-muted ring-1 ring-ring" : "hover:bg-muted/70"
               }`}
               onPress={handOver}
             >
@@ -401,14 +433,16 @@ export function CommandPalette(props: CommandPaletteProps) {
             </View>
           </If>
         </Scroll>
-        <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
-          <Text class="text-xs text-muted-foreground/80">
-            {desktop ? L("palette.hintDesktop") : L("palette.hintMobile")}
-          </Text>
-          <Text class="text-xs text-muted-foreground/70">
-            {L("palette.itemCount", { count: rows().length })}
-          </Text>
-        </View>
+        <If when={desktop}>
+          <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
+            <Text class="text-xs text-muted-foreground">
+              {L("palette.hintDesktop")}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {L("palette.itemCount", { count: rows().length })}
+            </Text>
+          </View>
+        </If>
       </View>
     </View>
   );

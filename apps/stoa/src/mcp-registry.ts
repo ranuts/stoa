@@ -1,15 +1,21 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess } from "process";
+import { atomicWriteText } from "./attachment-files";
 import type { OpenAIToolDef } from "./harness";
 import { registerMcpToolAnnotations } from "./harness/tools/registry";
 import {
   callMcpHttpTool,
+  cancelledNotice,
   createMcpHttpClient,
+  MAY_HAVE_RUN,
   MCP_CLIENT_INFO,
+  TOOL_CALL_TIMEOUT_MS,
   McpClosedError,
+  mcpResultText,
   type McpHttpClient,
   type McpTokenSource,
   type McpToolInfo,
+  type McpToolResult,
   openMcpServer,
   pickMcpTools,
 } from "./mcp";
@@ -70,6 +76,12 @@ interface ActiveStdioClient {
 const FIRST_START_TIMEOUT_MS = 60_000;
 
 const activeStdioClients = new Map<string, ActiveStdioClient>();
+/** The newest start of each program; one that was closed meanwhile is not in it. */
+const openingStdio = new Map<string, object>();
+/** Programs that ended by themselves, each with what starts it again. */
+const endedStdio = new Map<string, () => Promise<McpRegistryConnection>>();
+/** Calls that find the same program ended wait for one new start. */
+const restartingStdio = new Map<string, Promise<McpRegistryConnection>>();
 const activeHttpClients = new Map<string, McpHttpClient>();
 
 /** Text values of a hand-written `env` or `headers` object. */
@@ -107,11 +119,17 @@ export function mcpRegistryFilePath(): string | null {
   return `${process.dataDir}/mcp.json`;
 }
 
-export function parseMcpRegistryJson(raw: string): McpRegistryEntry[] {
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The services in the file, or null when it holds something else. */
+function readMcpRegistryJson(raw: string): McpRegistryEntry[] | null {
+  if (!raw.trim()) return [];
   try {
     const parsed = JSON.parse(raw) as Partial<McpRegistryFile>;
-    const servers = parsed?.mcpServers;
-    if (!servers || typeof servers !== "object") return [];
+    if (!isObject(parsed)) return null;
+    const servers = parsed.mcpServers;
+    if (!isObject(servers)) return Object.keys(parsed).length === 0 ? [] : null;
     const out: McpRegistryEntry[] = [];
     for (const [key, cfg] of Object.entries(servers)) {
       if (!cfg || typeof cfg !== "object") continue;
@@ -132,9 +150,11 @@ export function parseMcpRegistryJson(raw: string): McpRegistryEntry[] {
     }
     return out;
   } catch {
-    return [];
+    return null;
   }
 }
+
+export const parseMcpRegistryJson = (raw: string): McpRegistryEntry[] => readMcpRegistryJson(raw) ?? [];
 
 export function serializeMcpRegistryJson(entries: McpRegistryEntry[]): string {
   const mcpServers: McpRegistryFile["mcpServers"] = {};
@@ -155,35 +175,67 @@ export function serializeMcpRegistryJson(entries: McpRegistryEntry[]): string {
   return JSON.stringify({ mcpServers }, null, 2);
 }
 
-export async function loadMcpRegistryEntries(): Promise<McpRegistryEntry[]> {
-  const path = mcpRegistryFilePath();
-  if (!path) return [];
-  try {
-    if (!(await fs.exists(path))) return [];
-    const raw = await fs.readFile(path, "utf8");
-    return parseMcpRegistryJson(raw);
-  } catch {
-    return [];
+/** Keeps a file that cannot be read as `mcp.json.bak`, or under the next free number, and returns where. */
+async function keepUnreadable(path: string, raw: string): Promise<string> {
+  for (let n = 1; ; n++) {
+    const copy = `${path}.bak${n === 1 ? "" : n}`;
+    if (!(await fs.exists(copy))) {
+      await atomicWriteText(copy, raw, true);
+      return copy;
+    }
+    if ((await fs.readFile(copy, "utf8").catch(() => null)) === raw) return copy;
   }
 }
 
-export async function saveMcpRegistryEntries(entries: McpRegistryEntry[]): Promise<void> {
+/** Whether the file may hold services that the app does not have, also after it was repaired by hand. */
+let isListUnread = false;
+
+/** `unreadable` is where the text is kept when the file does not hold a list of services. */
+export async function loadMcpRegistryEntries(): Promise<{ entries: McpRegistryEntry[]; unreadable?: string }> {
+  const path = mcpRegistryFilePath();
+  isListUnread = false;
+  if (!path || !(await fs.exists(path).catch(() => false))) return { entries: [] };
+  try {
+    const raw = await fs.readFile(path, "utf8");
+    const entries = readMcpRegistryJson(raw);
+    isListUnread = entries === null;
+    return entries ? { entries } : { entries: [], unreadable: await keepUnreadable(path, raw) };
+  } catch {
+    isListUnread = true;
+    return { entries: [], unreadable: path };
+  }
+}
+
+let lastSave: Promise<void> = Promise.resolve();
+
+/** Rejects when the list could not be saved. What was asked for last is also written last. */
+export function saveMcpRegistryEntries(entries: McpRegistryEntry[]): Promise<void> {
+  const saving = lastSave.then(() => writeMcpRegistry(entries));
+  lastSave = saving.catch(() => undefined);
+  return saving;
+}
+
+async function writeMcpRegistry(entries: McpRegistryEntry[]): Promise<void> {
   const path = mcpRegistryFilePath();
   if (!path || !process.dataDir) return;
-  try {
-    await fs.mkdir(process.dataDir, { recursive: true });
-    await fs.writeFile(path, serializeMcpRegistryJson(entries));
-  } catch {
-    // ignore storage errors
+  await fs.mkdir(process.dataDir, { recursive: true });
+  if (await fs.exists(path)) {
+    const raw = await fs.readFile(path, "utf8");
+    if (raw.trim() && (isListUnread || !readMcpRegistryJson(raw))) await keepUnreadable(path, raw);
   }
+  await atomicWriteText(path, serializeMcpRegistryJson(entries), true);
+  isListUnread = false;
 }
 
+/** `limit` is a time in milliseconds, or a signal that ends the request when it aborts. */
 function sendStdioRpc<T>(
   client: ActiveStdioClient,
   method: string,
   params?: Record<string, unknown>,
-  timeoutMs = 15000,
+  limit: number | AbortSignal = 15000,
 ): Promise<T> {
+  const caller = typeof limit === "number" ? undefined : limit;
+  if (caller?.aborted) return Promise.reject(new Error("Stopped before it was sent"));
   const id = client.nextId++;
   const payload = JSON.stringify({
     jsonrpc: "2.0",
@@ -192,24 +244,41 @@ function sendStdioRpc<T>(
     ...(params ? { params } : {}),
   });
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const timer =
+      typeof limit === "number"
+        ? setTimeout(() => {
+            client.pending.delete(id);
+            reject(new Error(`Stdio MCP "${method}" timed out`));
+          }, limit)
+        : undefined;
+    const onCancel = () => {
       client.pending.delete(id);
-      reject(new Error(`Stdio MCP "${method}" timed out`));
-    }, timeoutMs);
+      reject(new Error(`Stdio MCP "${method}" was given up`));
+      try {
+        client.child.write(`${cancelledNotice(id)}\n`);
+      } catch {
+        // The program has just ended
+      }
+    };
+    const settle = () => {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", onCancel);
+    };
+    caller?.addEventListener("abort", onCancel, { once: true });
     client.pending.set(id, {
       resolve: (val) => {
-        clearTimeout(timer);
+        settle();
         resolve(val as T);
       },
       reject: (err) => {
-        clearTimeout(timer);
+        settle();
         reject(err);
       },
     });
     try {
       client.child.write(`${payload}\n`);
     } catch (err) {
-      clearTimeout(timer);
+      settle();
       client.pending.delete(id);
       reject(err instanceof Error ? err : new Error(String(err)));
     }
@@ -220,6 +289,9 @@ function sendStdioRpc<T>(
 export function disconnectRegistryServer(serverId: string): void {
   activeHttpClients.get(serverId)?.token.close?.();
   activeHttpClients.delete(serverId);
+  openingStdio.delete(serverId);
+  endedStdio.delete(serverId);
+  restartingStdio.delete(serverId);
   const client = activeStdioClients.get(serverId);
   if (!client) return;
   activeStdioClients.delete(serverId);
@@ -235,7 +307,8 @@ export function disconnectRegistryServer(serverId: string): void {
 }
 
 export function disconnectAllRegistryStdio(): void {
-  for (const id of Array.from(activeStdioClients.keys())) {
+  // Has those that run, are starting, or have ended by themselves
+  for (const id of Array.from(openingStdio.keys())) {
     disconnectRegistryServer(id);
   }
 }
@@ -246,11 +319,20 @@ export function describeMcpExit(command: string, code: number | null | undefined
   return `${command} stopped (${lastError.slice(0, 200) || `exit code ${code ?? "unknown"}`})`;
 }
 
-async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegistryConnection> {
+async function connectGenericStdioMcp(
+  entry: McpRegistryEntry,
+  start: typeof spawnMcpServer,
+): Promise<McpRegistryConnection> {
   if (!entry.command) throw new Error("Stdio MCP command is required");
   disconnectRegistryServer(entry.id);
 
-  const child = await spawnMcpServer(entry.command, entry.args ?? [], entry.env);
+  const opening = {};
+  openingStdio.set(entry.id, opening);
+  const child = await start(entry.command, entry.args ?? [], entry.env);
+  if (openingStdio.get(entry.id) !== opening) {
+    child.kill();
+    throw new McpClosedError();
+  }
   const client: ActiveStdioClient = {
     child,
     nextId: 1,
@@ -288,6 +370,7 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
   child.on("exit", (res) => {
     if (activeStdioClients.get(entry.id) === client) {
       activeStdioClients.delete(entry.id);
+      endedStdio.set(entry.id, () => connectMcpRegistryEntry(entry, undefined, start));
     }
     for (const [, p] of client.pending) {
       p.reject(new Error(describeMcpExit(entry.command ?? "", res.code, lastError)));
@@ -322,10 +405,11 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
 export async function connectMcpRegistryEntry(
   entry: McpRegistryEntry,
   token: McpTokenSource = async () => entry.authToken,
+  start = spawnMcpServer,
 ): Promise<McpRegistryConnection> {
   try {
     if (entry.transport === "stdio") {
-      return await connectGenericStdioMcp(entry);
+      return await connectGenericStdioMcp(entry, start);
     }
     if (!entry.url) throw new Error("HTTP MCP URL is required");
     disconnectRegistryServer(entry.id);
@@ -386,25 +470,53 @@ export function registryToolsToOpenAI(
   return out;
 }
 
+/** Starts a program that has ended once more, for all calls that need it. */
+function restartStdio(id: string, connect: () => Promise<McpRegistryConnection>): Promise<McpRegistryConnection> {
+  const running = restartingStdio.get(id);
+  if (running) return running;
+  const restarting = connect();
+  restartingStdio.set(id, restarting);
+  void restarting.then(() => {
+    if (restartingStdio.get(id) === restarting) restartingStdio.delete(id);
+  });
+  return restarting;
+}
+
+/**
+ * Waits until the server answers or `signal` aborts. `onRestart` gets the new connection of a
+ * program that had ended, which may be a failed one.
+ */
 export async function callRegistryMcpTool(
   connections: McpRegistryConnection[],
   prefixedName: string,
   rawArgs: string,
+  signal: AbortSignal = AbortSignal.timeout(TOOL_CALL_TIMEOUT_MS),
+  onRestart?: (before: McpRegistryConnection, now: McpRegistryConnection) => void,
 ): Promise<string | null> {
   if (!prefixedName.startsWith("mcp_")) return null;
   const sepIdx = prefixedName.indexOf("__");
   if (sepIdx <= 4) return null;
   const serverId = prefixedName.slice(4, sepIdx);
   const realToolName = prefixedName.slice(sepIdx + 2);
-  const conn = connections.find((c) => c.id === serverId && c.status === "connected");
+  const conn = connections.find((c) => c.id === serverId);
   if (!conn) return null;
+  if (conn.status !== "connected") return `Error: MCP server "${conn.name}" is not connected: ${conn.error}`;
 
   const httpClient = activeHttpClients.get(conn.id);
-  if (httpClient) return callMcpHttpTool(httpClient, realToolName, rawArgs);
+  if (httpClient) return callMcpHttpTool(httpClient, realToolName, rawArgs, signal);
 
+  const ended = endedStdio.get(conn.id);
+  const restarting = ended ? restartStdio(conn.id, ended) : restartingStdio.get(conn.id);
+  if (restarting) {
+    const now = await restarting;
+    onRestart?.(conn, now);
+    if (now.status === "error") {
+      return `Error: MCP server "${conn.name}" had stopped and could not be started again: ${now.error}`;
+    }
+  }
   const stdioClient = activeStdioClients.get(conn.id);
   if (!stdioClient) {
-    return `MCP server "${conn.name}" is disconnected.`;
+    return `Error: MCP server "${conn.name}" is disconnected.`;
   }
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -415,15 +527,12 @@ export async function callRegistryMcpTool(
     }
   }
   try {
-    const result = await sendStdioRpc<{
-      content?: Array<{ type?: string; text?: string }>;
-    }>(stdioClient, "tools/call", { name: realToolName, arguments: args });
-    const text = (result.content ?? [])
-      .map((c) => c.text ?? "")
-      .filter(Boolean)
-      .join("\n");
-    return text || JSON.stringify(result);
+    const params = { name: realToolName, arguments: args };
+    const result = await sendStdioRpc<McpToolResult>(stdioClient, "tools/call", params, signal);
+    return mcpResultText(realToolName, result);
   } catch (err) {
-    return `MCP tool ${realToolName} failed: ${err instanceof Error ? err.message : String(err)}`;
+    const isUnclear = signal.aborted || activeStdioClients.get(conn.id) !== stdioClient;
+    const reason = err instanceof Error ? err.message : String(err);
+    return `Error: MCP tool ${realToolName} failed: ${reason}${isUnclear ? `. ${MAY_HAVE_RUN}` : ""}`;
   }
 }

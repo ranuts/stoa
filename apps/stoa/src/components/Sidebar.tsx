@@ -196,7 +196,7 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
@@ -207,7 +207,7 @@ export function Sidebar(props: SidebarProps) {
 
         <View
           role="button"
-          class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
@@ -221,11 +221,11 @@ export function Sidebar(props: SidebarProps) {
         <If when={Boolean(props.onOpenTerminal) && Boolean(props.hasTerminal?.())}>
           <View
             role="button"
-            class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center gap-2.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center gap-2.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.onOpenTerminal?.()}
           >
             <Icon name="terminal" size={14} tone="muted" />
-            <Text class="flex-1 min-w-0 text-sm text-sidebar-foreground/85" style={{ numberOfLines: 1 }}>
+            <Text class="flex-1 min-w-0 text-sm text-sidebar-foreground/85" style={{ numberOfLines: 2 }}>
               {tr(props.locale?.() ?? "en", "terminal.title")}
             </Text>
           </View>
@@ -238,7 +238,7 @@ export function Sidebar(props: SidebarProps) {
           <Each of={groups()} key={(g) => g.label}>
             {(group) => (
               <View class="mb-3.5">
-                <Text class="px-2.5 pt-1.5 pb-1 text-xs leading-4 font-medium tracking-wide text-muted-foreground/65">
+                <Text class="px-2.5 pt-1.5 pb-1 text-xs leading-4 font-medium tracking-wide text-muted-foreground">
                   {group().label}
                 </Text>
               <Each of={group().items} key={(s) => s.id}>
@@ -318,7 +318,7 @@ export function Sidebar(props: SidebarProps) {
                             </If>
                           </View>
                           <If when={!(active() && !props.readOnly?.()) && runState(s().id) === null && Boolean(s().updatedAt)}>
-                            <Text class="shrink-0 text-xs text-muted-foreground/70">
+                            <Text class="shrink-0 text-xs text-muted-foreground">
                               {shortTime(s().updatedAt ?? 0, props.locale?.() ?? "en")}
                             </Text>
                           </If>
@@ -420,10 +420,10 @@ export function Sidebar(props: SidebarProps) {
             onPress={() => props.onApplyUpdate?.()}
           >
             <Icon name="download" size={14} tone="accent" />
-            <Text class="flex-1 text-xs font-medium text-accent" style={{ numberOfLines: 1 }}>
+            <Text class="flex-1 text-xs font-medium text-accent dark:text-foreground" style={{ numberOfLines: 1 }}>
               {L("ota.readyPill")}
             </Text>
-            <Text class="text-xs font-medium text-accent shrink-0">{`#${otaReadyInfo()?.build ?? ""}`}</Text>
+            <Text class="text-xs font-medium text-accent dark:text-foreground shrink-0">{`#${otaReadyInfo()?.build ?? ""}`}</Text>
           </View>
         </If>
         <View class="flex-row items-center gap-1">

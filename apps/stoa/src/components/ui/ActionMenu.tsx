@@ -126,7 +126,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                     </Text>
                   </If>
                   <If when={Boolean(menu()?.subtitle)}>
-                    <Text class="text-xs text-muted-foreground/80" style={{ numberOfLines: 1 }}>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                       {menu()?.subtitle ?? ""}
                     </Text>
                   </If>
@@ -151,7 +151,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                                   row().disabled
                                     ? "opacity-45 bg-secondary/50"
                                     : row().destructive
-                                      ? "bg-destructive/15 active:opacity-80"
+                                      ? "bg-destructive/10 active:opacity-80"
                                       : "bg-secondary active:bg-muted"
                                 }`}
                                 onPress={() => triggerItem(row())}

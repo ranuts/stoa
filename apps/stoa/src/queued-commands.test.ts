@@ -2,7 +2,7 @@ import { afterEach, expect, open, test } from "nsh/test";
 import en from "../locales/en.json";
 import { SLASH_COMMANDS } from "./commands";
 import { dispatchSlashCommand, type SlashActionContext } from "./controllers/slash-actions";
-import { deleteSessionsWithUndo, finishPendingDeletes } from "./controllers/session-actions";
+import { deleteSessionsWithUndo, finishPendingDeletes, offerUndo } from "./controllers/session-actions";
 import { createTurnController } from "./controllers/turn-controller";
 import {
   createAppStore,
@@ -28,6 +28,8 @@ test("a queued /clear empties its own thread and leaves the composer alone", () 
   store.sessions.set([target, open]);
   store.activeSessionId.set(open.id);
   store.draft.set("half-written");
+  let undo = () => undefined as void;
+  const sent: string[] = [];
   const clear = SLASH_COMMANDS.find((c) => c.id === "clear");
   if (!clear) throw new Error("no /clear command");
   const ctx: SlashActionContext = {
@@ -41,10 +43,43 @@ test("a queued /clear empties its own thread and leaves the composer alone", () 
     exportSession: () => undefined,
     stopEngine: () => undefined,
     showNotice: () => undefined,
+    offerUndo: (_text, bringBack) => {
+      undo = bringBack;
+    },
   };
   dispatchSlashCommand(clear, "", ctx);
   expect(store.sessions().map((s) => s.messages.length)).toEqual([0, 1]);
   expect(store.draft()).toBe("half-written");
+
+  const later = { id: "later", role: "user" as const, content: "later" };
+  ctx.updateSession(target.id, (s) => ({ ...s, messages: [later] }));
+  undo();
+  expect(store.sessions()[0].messages.map((m) => m.content)).toEqual(["target", "later"]);
+
+  // Typed while a reply is written, it waits for the end of that reply
+  store.runningIds.set([target.id]);
+  dispatchSlashCommand(clear, "", { ...ctx, fromComposer: true, sendPrompt: (text) => void sent.push(text) });
+  expect([sent, store.sessions()[0].messages.length]).toEqual([["/clear"], 2]);
+  store.runningIds.set([]);
+
+  // Its messages are still only on disk
+  ctx.updateSession(open.id, (s) => ({ ...s, messagesLoaded: false }));
+  dispatchSlashCommand(clear, "", { ...ctx, sessionId: open.id });
+  expect(store.sessions()[1].messages.length).toBe(1);
+});
+
+test("a new offer to undo also brings back what the one before it would have", async () => {
+  const store = createAppStore(true);
+  const [a, b] = [withMessage("a"), withMessage("b")];
+  store.sessions.set([a, b]);
+  offerUndo(store, "Deleted a.", deleteSessionsWithUndo(store, [a.id]));
+  store.sessions.update((l) => l.map((s) => ({ ...s, messages: [] })));
+  offerUndo(store, "Cleared b.", () => store.sessions.update((l) => l.map((s) => (s.id === b.id ? b : s))));
+  expect(store.undoOffer()?.text).toBe("Cleared b. Deleted a.");
+  store.undoOffer()?.undo();
+  expect(store.sessions().map((s) => [s.id, s.messages.length])).toEqual([[a.id, 1], [b.id, 1]]);
+  expect(store.undoOffer()).toBe(null);
+  await finishPendingDeletes();
 });
 
 test("unpairing leaves none of the desktop's threads and brings this phone's own back", () => {

@@ -347,10 +347,10 @@ function LineCount(props: { lines: () => { added: number; removed: number } | un
       {(n) => (
         <View class="shrink-0 flex-row items-center gap-1.5">
           <If when={n().added > 0}>
-            <Text class="text-xs font-medium text-emerald-600 dark:text-emerald-400">{`+${n().added}`}</Text>
+            <Text class="text-xs font-medium text-emerald-700 dark:text-emerald-400">{`+${n().added}`}</Text>
           </If>
           <If when={n().removed > 0}>
-            <Text class="text-xs font-medium text-red-600 dark:text-red-400">{`−${n().removed}`}</Text>
+            <Text class="text-xs font-medium text-red-700 dark:text-red-400">{`−${n().removed}`}</Text>
           </If>
         </View>
       )}

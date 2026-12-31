@@ -25,6 +25,7 @@ import {
   saveWriteBackup,
 } from "./hitl";
 import { callChromeMcpTool, type StdioMcpConnection } from "../mcp-stdio";
+import { MAY_HAVE_RUN, TOOL_CALL_TIMEOUT_MS } from "../mcp";
 import type { CloudSearchConfig } from "../web";
 import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "../types";
 
@@ -60,7 +61,7 @@ async function listChromePages(ctx: SingleToolExecutionContext): Promise<string>
 }
 
 /** A result that says the tool did not do its work. */
-const FAILED_OUTPUT_RE = /^(?:Error|MCP (?:tool|server) )|\[exit (?!0\])-?\d+\](?:\n\[Sandbox [^\n]*)?$/;
+const FAILED_OUTPUT_RE = /^Error|\[exit (?!0\])-?\d+\](?:\n\[Sandbox [^\n]*)?$/;
 
 export interface SingleToolExecutionContext {
   sessionId: string;
@@ -68,7 +69,7 @@ export interface SingleToolExecutionContext {
   permissionMode: "ask" | "readonly" | "auto";
   workspaceDir: string;
   chromeMcpConn: StdioMcpConnection | null;
-  callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
+  callExtraMcpTool?: (toolName: string, rawArgs: string, signal?: AbortSignal) => Promise<string | null>;
   cloudSearch?: CloudSearchConfig;
   /** Without it every site counts as new. */
   knownWeb?: () => KnownWeb;
@@ -355,15 +356,22 @@ export async function executeSingleToolCall(
             m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
           ),
         }));
-      const EXTERNAL_TOOL_TIMEOUT_MS = 60_000;
-      const stoppable = <T>(call: Promise<T>) =>
-        withToolTimeout(tc.name, EXTERNAL_TOOL_TIMEOUT_MS, () => call, undefined, ctx.abortSignal);
+      const givenUp = new AbortController();
+      const stoppable = <T>(call: (signal: AbortSignal) => Promise<T>) =>
+        withToolTimeout(
+          tc.name,
+          TOOL_CALL_TIMEOUT_MS,
+          () => call(givenUp.signal),
+          () => givenUp.abort(),
+          ctx.abortSignal,
+        );
       let lastPartialSyncAt = 0;
       let rawOut: string;
       try {
+        const { callExtraMcpTool } = ctx;
         const extraOut =
-          ctx.callExtraMcpTool && isExternalTool(tc.name)
-            ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
+          callExtraMcpTool && isExternalTool(tc.name)
+            ? await stoppable((signal) => callExtraMcpTool(tc.name, tc.args, signal))
             : null;
         const isChrome =
           extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
@@ -371,7 +379,7 @@ export async function executeSingleToolCall(
           extraOut !== null
             ? extraOut
             : isChrome
-                ? await stoppable(callChromeMcpTool(tc.name, tc.args))
+                ? await stoppable((signal) => callChromeMcpTool(tc.name, tc.args, signal))
                 : await runLocalTool(
                     tc.name,
                     tc.args,
@@ -407,14 +415,17 @@ export async function executeSingleToolCall(
                     },
                   );
       } catch (toolErr) {
-        rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
+        const reason = toolErr instanceof Error ? toolErr.message : String(toolErr);
+        rawOut = `Error running ${tc.name}: ${reason}${givenUp.signal.aborted ? `. ${MAY_HAVE_RUN}` : ""}`;
       }
       output = await spillAndCompactToolOutput(
         tc.name,
         rawOut,
         toolOutputLimit(ctx.contextTokens, tc, rawOut),
       );
-      if (isMutatingTool(tc.name) && !FAILED_OUTPUT_RE.test(rawOut)) ctx.onChanged?.();
+      // The model is told to check what a call without an answer has done, so it may look again too
+      const hasChanged = !FAILED_OUTPUT_RE.test(rawOut) || rawOut.endsWith(MAY_HAVE_RUN);
+      if (isMutatingTool(tc.name) && hasChanged) ctx.onChanged?.();
       if (!rawOut.startsWith("Error")) {
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
         if (backup) await saveWriteBackup(sessionId, tcId, backup);

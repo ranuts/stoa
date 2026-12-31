@@ -35,6 +35,8 @@ import {
   isLiveFactQuery,
   stripLeakedToolCalls,
 } from "./turn-prompts";
+class RefusedError extends Error {}
+
 export {
   buildDynamicTurnReminder,
   buildFinalSynthesisGuardMessage,
@@ -156,7 +158,7 @@ export interface AgentTurnContext {
   customSystemPrompt: string;
   chromeMcpConn: StdioMcpConnection | null;
   extraMcpTools?: OpenAIToolDef[];
-  callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
+  callExtraMcpTool?: (toolName: string, rawArgs: string, signal?: AbortSignal) => Promise<string | null>;
 
   // Side-effect callbacks into App state
   setStreamingOverlay: (v: StreamingOverlay | null) => void;
@@ -943,28 +945,21 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       if (hasCliActed) throw firstErr;
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       const isVisionRejected = !isContextOverflowError(firstMsg) && /image|vision|multimodal|media/i.test(firstMsg);
-      if (isVisionRejected && messagesForApi.some((m) => m.images && m.images.length > 0)) {
-        const offloaded = offloadHistoryImages(messagesForApi, 0);
-        if (offloaded.offloadedCount > 0) {
-          ctx.showNotice(
-            ctx.locale === "zh"
-              ? `当前模型不支持图片，已降载 ${offloaded.offloadedCount} 张图片并重试`
-              : `Offloaded ${offloaded.offloadedCount} image(s) for text-only model & retrying`,
-          );
-          messagesForApi = offloaded.messages;
-          streamedContent = "";
-          streamedReasoning = "";
-          ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
-          ctx.updateSession(sessionId, (s) => ({
-            ...s,
-            messages: s.messages.map((m) =>
-              m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
-            ),
-          }));
-          res = await invokeStream(messagesForApi);
-        } else {
-          throw firstErr;
-        }
+      // Without the picture it was asked about, an answer would only look like one
+      const older = offloadHistoryImages(messagesForApi, images.length > 0 ? 1 : 0);
+      if (isVisionRejected && older.offloadedCount > 0) {
+        ctx.showNotice(tr(ctx.locale, "notices.olderPicturesLeftOut"));
+        messagesForApi = older.messages;
+        streamedContent = "";
+        streamedReasoning = "";
+        ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
+          ),
+        }));
+        res = await invokeStream(messagesForApi);
       } else if (
         isContextOverflowError(firstMsg) &&
         (messagesForApi.length > 2 ||
@@ -1099,7 +1094,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       if (!allowMoreTools) break;
     }
 
-    if (isRefusal(currentRes.finishReason)) throw new Error(tr(ctx.locale, "notices.modelRefused"));
+    if (isRefusal(currentRes.finishReason)) throw new RefusedError(tr(ctx.locale, "notices.modelRefused"));
     const hitRepetitionLoop = currentRes.structuredFinishReason === "repetition_loop";
     if (hitRepetitionLoop) {
       ctx.showNotice(tr(ctx.locale, "notices.repetitionLoopStopped"));
@@ -1227,6 +1222,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               reasoning: streamedReasoning || undefined,
               interrupted: wasAborted || undefined,
               error: wasAborted ? undefined : msg,
+              refused: (!wasAborted && err instanceof RefusedError) || undefined,
               errorFix: wasAborted ? undefined : explained?.fix,
             }
           : m,

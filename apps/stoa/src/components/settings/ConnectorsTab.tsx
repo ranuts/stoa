@@ -280,7 +280,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <If when={props.searchApiKey().trim().length > 0}>
                 <ConfirmActionButton
                   label={L("searchApi.clear")}
-                  confirmLabel={L("common.confirmDelete")}
+                  confirmLabel={L("common.clearShort")}
                   onConfirm={() => {
                     searchKeyDraft.set("");
                     props.onSaveSearchApiKey("");
@@ -462,7 +462,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
                     </View>
                     <ConfirmActionButton
                       label={L("mcpRegistry.remove")}
-                      confirmLabel={L("common.deleteShort")}
+                      confirmLabel={L("common.removeShort")}
                       accessibilityLabel={L("mcpRegistry.remove")}
                       onConfirm={() => props.onRemoveMcpRegistryEntry?.(entry().id)}
                     />
