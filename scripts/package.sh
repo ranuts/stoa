@@ -21,21 +21,29 @@ case "$TARGET" in
     exec bash "$ROOT_DIR/scripts/package-macos.sh" "$@"
     ;;
   linux)
-    echo "==> Checking and testing Stoa"
-    nsh check
-    nsh test --release
+    STANDALONE=false
+    SKIP_TESTS="${STOA_SKIP_TESTS:-false}"
+    for arg in "$@"; do
+      if [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
+        STANDALONE=true
+      elif [[ "$arg" == "--skip-tests" ]]; then
+        SKIP_TESTS=true
+      fi
+    done
+    if [[ "$SKIP_TESTS" == true || "$SKIP_TESTS" == "1" ]]; then
+      echo "==> Skipping nsh test (--skip-tests); running nsh check"
+      nsh check
+    else
+      echo "==> Checking and testing Stoa"
+      nsh check
+      nsh test --release
+    fi
     rm -rf assets/bin
     echo "==> Packaging Linux app with nsh package --target linux"
     nsh package --target linux
 
     OUT_DIR=".nsh/out"
     BUNDLE_DIR="$OUT_DIR/Stoa"
-    STANDALONE=false
-    for arg in "$@"; do
-      if [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
-        STANDALONE=true
-      fi
-    done
     if [[ "$STANDALONE" == true ]] && command -v llama-server >/dev/null 2>&1; then
       LLAMA_BIN="$(command -v llama-server)"
       BIN_DIR="$BUNDLE_DIR/bin"

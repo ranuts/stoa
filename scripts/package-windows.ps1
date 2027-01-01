@@ -1,11 +1,12 @@
 param(
-  [switch]$Standalone
+  [switch]$Standalone,
+  [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
 
 # Lightweight Windows bundler for Stoa (on-demand runtime install by default; pass -Standalone to embed llama-server.exe).
-# Usage: pwsh scripts/package-windows.ps1 [-Standalone]
+# Usage: pwsh scripts/package-windows.ps1 [-Standalone] [-SkipTests]
 
 # `$ErrorActionPreference` does not cover native commands: a failed check would still be packaged.
 function Invoke-Nsh {
@@ -15,9 +16,14 @@ function Invoke-Nsh {
 
 Set-Location (Join-Path $PSScriptRoot "..\apps\stoa")
 
-Write-Host "==> Checking and testing Stoa"
-Invoke-Nsh check
-Invoke-Nsh test --release
+if ($SkipTests -or $env:STOA_SKIP_TESTS -eq "1" -or $env:STOA_SKIP_TESTS -eq "true") {
+  Write-Host "==> Skipping nsh test (-SkipTests); running nsh check"
+  Invoke-Nsh check
+} else {
+  Write-Host "==> Checking and testing Stoa"
+  Invoke-Nsh check
+  Invoke-Nsh test --release
+}
 
 if (Test-Path "assets/bin") {
   Remove-Item -Recurse -Force "assets/bin"

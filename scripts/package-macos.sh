@@ -14,6 +14,7 @@ cd "$APP_DIR"
 
 THIN_MODE=true
 BUNDLE_MODELS=false
+SKIP_TESTS="${STOA_SKIP_TESTS:-false}"
 for arg in "$@"; do
   if [[ "$arg" == "--thin" ]]; then
     THIN_MODE=true
@@ -21,6 +22,8 @@ for arg in "$@"; do
     THIN_MODE=false
   elif [[ "$arg" == "--bundle-models" ]]; then
     BUNDLE_MODELS=true
+  elif [[ "$arg" == "--skip-tests" ]]; then
+    SKIP_TESTS=true
   fi
 done
 
@@ -30,9 +33,14 @@ if [[ "$THIN_MODE" == false && ! -x "$LLAMA_BIN" ]]; then
   exit 1
 fi
 
-echo "==> Checking and testing Stoa"
-nsh check
-nsh test --release
+if [[ "$SKIP_TESTS" == true || "$SKIP_TESTS" == "1" ]]; then
+  echo "==> Skipping nsh test (--skip-tests); running nsh check"
+  nsh check
+else
+  echo "==> Checking and testing Stoa"
+  nsh check
+  nsh test --release
+fi
 
 # Auto-select a stable signing identity if available (preserves macOS TCC permissions across rebuilds)
 if [[ -z "${STOA_SIGN_ID:-}" ]]; then
