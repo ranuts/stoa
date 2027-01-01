@@ -216,12 +216,7 @@ async function testRelay(): Promise<void> {
   });
   const key = generateE2eeKey();
   const start = (script?: string, dataDir = "") => {
-    const diagPreamble = `const __origFetch = globalThis.fetch;
-globalThis.fetch = async (...args) => {
-  try { return await __origFetch(...args); }
-  catch (e) { console.error("[e2e-fetch-err]", String(args[0]), e && e.stack ? e.stack : String(e), e && e.cause ? "cause=" + String(e.cause) : ""); throw e; }
-};\n`;
-    const proc = spawnGateway(diagPreamble + (script ?? EMBEDDED_GATEWAY_SCRIPT));
+    const proc = spawnGateway(script);
     let out = "";
     let err = "";
     void (async () => {

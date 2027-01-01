@@ -2841,22 +2841,29 @@ function connect() {
     if (opened)
       reportRelay("connecting");
     else {
-      explainRelayFailure().then((reason) => {
+      setTimeout(() => {
         if (openSocket())
           return;
-        reportRelay("failed", reason);
-        if (reason === "room_closed")
-          clearTimeout(reconnectTimer);
-      });
+        explainRelayFailure().then((reason) => {
+          if (openSocket())
+            return;
+          reportRelay("failed", reason);
+          if (reason === "room_closed")
+            clearTimeout(reconnectTimer);
+        });
+      }, 0);
     }
     connectLater();
   };
   sock.addEventListener("error", () => {
-    try {
-      sock.close();
-    } catch {}
-    if (!opened)
-      onDisconnect(1006);
+    if (isGone)
+      return;
+    if (opened && sock.readyState === WebSocket.OPEN) {
+      try {
+        sock.close();
+      } catch {}
+    }
+    onDisconnect(1006);
   });
   sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }

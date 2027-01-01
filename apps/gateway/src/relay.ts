@@ -400,21 +400,30 @@ function connect(): void {
     }
     if (opened) reportRelay("connecting");
     else {
-      void explainRelayFailure().then((reason) => {
+      // Run on a fresh turn so Node 22 Undici's handshake failure stack has unwound.
+      setTimeout(() => {
         if (openSocket()) return;
-        reportRelay("failed", reason);
-        if (reason === "room_closed") clearTimeout(reconnectTimer);
-      });
+        void explainRelayFailure().then((reason) => {
+          if (openSocket()) return;
+          reportRelay("failed", reason);
+          if (reason === "room_closed") clearTimeout(reconnectTimer);
+        });
+      }, 0);
     }
     connectLater();
   };
   sock.addEventListener("error", () => {
-    try {
-      sock.close();
-    } catch {
-      // Ignore close errors if handshake already failed
+    if (isGone) return;
+    // Never call sock.close() while CONNECTING inside `error`: Node 22 Undici re-dispatches
+    // `error` synchronously and overflows the call stack (RangeError).
+    if (opened && sock.readyState === WebSocket.OPEN) {
+      try {
+        sock.close();
+      } catch {
+        // Ignore close errors
+      }
     }
-    if (!opened) onDisconnect(1006);
+    onDisconnect(1006);
   });
   sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }
