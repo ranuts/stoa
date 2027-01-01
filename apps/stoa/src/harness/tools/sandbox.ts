@@ -431,17 +431,43 @@ export const SENSITIVE_HOME_REL_PATHS = [
   "Library/Messages",
 ] as const;
 
+interface HiddenHomeCache {
+  home: string;
+  foldedHomePrefix: string;
+  entries: Array<{ root: string; foldedRoot: string; rootSegCount: number }>;
+}
+let cachedHiddenHome: HiddenHomeCache | null = null;
+
+function hiddenHomeEntries(home: string): HiddenHomeCache {
+  if (cachedHiddenHome && cachedHiddenHome.home === home) return cachedHiddenHome;
+  const homeDir = normalizePosixPath(home);
+  const foldedHome = foldPath(homeDir);
+  const entries = SENSITIVE_HOME_REL_PATHS.map((rel) => {
+    const root = `${homeDir}/${rel}`;
+    return {
+      root,
+      foldedRoot: foldPath(root),
+      rootSegCount: root.split("/").length,
+    };
+  });
+  cachedHiddenHome = {
+    home,
+    foldedHomePrefix: `${foldedHome}/`,
+    entries,
+  };
+  return cachedHiddenHome;
+}
+
 /** The path as the sandbox writes it if it hides it from commands, else null. */
 export function hiddenCredentialPath(filePath: string, home = safeHomedir()): string | null {
   if (!home) return null;
-  const homeDir = normalizePosixPath(home);
-  const segments = normalizePosixPath(filePath).split("/");
-  const names = segments.map(foldPath);
-  for (const rel of SENSITIVE_HOME_REL_PATHS) {
-    const root = `${homeDir}/${rel}`;
-    const rootNames = root.split("/").map(foldPath);
-    if (rootNames.every((name, i) => name === names[i])) {
-      return [root, ...segments.slice(rootNames.length)].join("/");
+  const cache = hiddenHomeEntries(home);
+  const foldedFile = foldPath(filePath);
+  if (!foldedFile.startsWith(cache.foldedHomePrefix)) return null;
+  for (const entry of cache.entries) {
+    if (foldedFile === entry.foldedRoot || foldedFile.startsWith(`${entry.foldedRoot}/`)) {
+      const segments = normalizePosixPath(filePath).split("/");
+      return [entry.root, ...segments.slice(entry.rootSegCount)].join("/");
     }
   }
   return null;
@@ -505,6 +531,9 @@ const SENSITIVE_SUBPATHS = [
   "/library/application support/bravesoftware",
   "/library/application support/microsoft edge",
   "/library/application support/firefox",
+  "/library/application support/chromium",
+  "/library/application support/vivaldi",
+  "/library/application support/com.operasoftware.opera",
   "/library/safari",
   "/library/mail",
   "/library/messages",
@@ -513,6 +542,23 @@ const SENSITIVE_SUBPATHS = [
   "/.docker/config.json",
   "/.config/gh/",
   "/.config/gcloud",
+  "/.config/op",
+  "/.config/rclone",
+  "/.config/google-chrome",
+  "/.config/chromium",
+  "/.config/bravesoftware",
+  "/.config/microsoft-edge",
+  "/.mozilla",
+  "/.local/share/keyrings",
+  "/.claude/.credentials.json",
+  "/.codex/auth.json",
+  "/.gemini/oauth_creds.json",
+  "/.terraform.d/credentials.tfrc.json",
+  "/.cargo/credentials",
+  "/appdata/roaming/microsoft/credentials",
+  "/appdata/local/google/chrome/user data",
+  "/appdata/local/microsoft/edge/user data",
+  "/appdata/roaming/mozilla/firefox",
 ];
 
 const SENSITIVE_FILENAMES = new Set([
@@ -568,6 +614,7 @@ function foldPath(p: string): string {
 }
 
 export function isSensitivePath(resolvedPath: string): boolean {
+  if (hiddenCredentialPath(resolvedPath) !== null) return true;
   const lower = foldPath(resolvedPath);
   if (process.dataDir) {
     const normDataDir = foldPath(process.dataDir);
@@ -681,8 +728,9 @@ export async function isRealPathInsideWorkspace(
   const normWs = normalizePosixPath(realWs);
   const normTarget = normalizePosixPath(realPath);
   const isWindowsDrive = /^[A-Z]:\//.test(normWs) || /^[A-Z]:\//.test(normTarget);
-  const a = isWindowsDrive ? normTarget.toLowerCase() : normTarget;
-  const b = isWindowsDrive ? normWs.toLowerCase() : normWs;
+  const caseFold = isWindowsDrive || detectPlatform() === "macos";
+  const a = caseFold ? normTarget.toLowerCase() : normTarget;
+  const b = caseFold ? normWs.toLowerCase() : normWs;
   return a === b || a.startsWith(`${b}/`);
 }
 
@@ -727,8 +775,9 @@ export function checkReadPathSecurity(
 
   const normWs = normalizePosixPath(bound);
   const isWindowsDrive = /^[A-Za-z]:\//.test(normWs) || /^[A-Za-z]:\//.test(resolved);
-  const targetCmp = isWindowsDrive ? resolved.toLowerCase() : resolved;
-  const wsCmp = isWindowsDrive ? normWs.toLowerCase() : normWs;
+  const caseFold = isWindowsDrive || detectPlatform() === "macos";
+  const targetCmp = caseFold ? resolved.toLowerCase() : resolved;
+  const wsCmp = caseFold ? normWs.toLowerCase() : normWs;
   const insideWorkspace = targetCmp === wsCmp || targetCmp.startsWith(`${wsCmp}/`);
   if (!insideWorkspace) {
     return {

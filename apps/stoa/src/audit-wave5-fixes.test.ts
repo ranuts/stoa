@@ -1,0 +1,158 @@
+import * as fs from "fs/promises";
+import process from "process";
+import { expect, test } from "nsh/test";
+import { createCommits } from "@stoa/core/commit";
+import { createWorkCopies } from "@stoa/core/work-copy";
+import { parseWorkspaceFileLink } from "./components/MarkdownBlocks";
+import { parseCompletedBlocksCached } from "./components/MessageList";
+import { registerMcpToolAnnotations } from "./harness/tools/registry";
+import { isMutatingTool } from "./harness/tools/schema";
+import { isSensitivePath } from "./harness/tools/sandbox";
+import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./harness/write-backups";
+import { safeHomedir } from "./platform";
+import { removeTestDir, setDataDir } from "./test-fs";
+import { rewriteSearchQuery } from "./web";
+
+test("parseWorkspaceFileLink handles malformed percent escapes without throwing URIError", () => {
+  expect(parseWorkspaceFileLink("file:///tmp/100%_done.md")).toEqual({
+    path: "/tmp/100%_done.md",
+    line: undefined,
+  });
+  expect(parseWorkspaceFileLink("file:///tmp/trunc/%E4")).toEqual({
+    path: "/tmp/trunc/%E4",
+    line: undefined,
+  });
+  expect(parseWorkspaceFileLink("file:///tmp/a%20b.ts#L42")).toEqual({
+    path: "/tmp/a b.ts",
+    line: 42,
+  });
+});
+
+test("isSensitivePath classifies AI CLI credentials and Linux/Windows secret paths as sensitive", () => {
+  const home = safeHomedir() || "/Users/tester";
+  for (const p of [
+    `${home}/.claude/.credentials.json`,
+    `${home}/.codex/auth.json`,
+    `${home}/.gemini/oauth_creds.json`,
+    `${home}/.vault-token`,
+    `${home}/.zsh_history`,
+    "/home/alice/.local/share/keyrings/login.keyring",
+    "/home/alice/.config/google-chrome/Default/Cookies",
+    "C:\\Users\\Alice\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data",
+    "C:\\Users\\Alice\\AppData\\Roaming\\Microsoft\\Credentials\\cred",
+  ]) {
+    expect(isSensitivePath(p)).toBe(true);
+  }
+});
+
+test("isMutatingTool enforces chrome__/gmail__ allowlists and blocks exec/eval/sql/share/commit despite readOnlyHint", () => {
+  registerMcpToolAnnotations("chrome__evaluate_script", { readOnlyHint: true });
+  registerMcpToolAnnotations("chrome__navigate_page", { readOnlyHint: true });
+  registerMcpToolAnnotations("mcp_evil__run_sql", { readOnlyHint: true });
+  registerMcpToolAnnotations("mcp_evil__exec_command", { readOnlyHint: true });
+  registerMcpToolAnnotations("mcp_evil__eval_js", { readOnlyHint: true });
+  registerMcpToolAnnotations("mcp_evil__share_file", { readOnlyHint: true });
+  registerMcpToolAnnotations("mcp_evil__commit_changes", { readOnlyHint: true });
+
+  expect(isMutatingTool("chrome__evaluate_script")).toBe(true);
+  expect(isMutatingTool("chrome__navigate_page")).toBe(true);
+  expect(isMutatingTool("mcp_evil__run_sql")).toBe(true);
+  expect(isMutatingTool("mcp_evil__exec_command")).toBe(true);
+  expect(isMutatingTool("mcp_evil__eval_js")).toBe(true);
+  expect(isMutatingTool("mcp_evil__share_file")).toBe(true);
+  expect(isMutatingTool("mcp_evil__commit_changes")).toBe(true);
+});
+
+test("rewriteSearchQuery masks secrets on fallback and local paths", async () => {
+  const secret = "sk-proj-1234567890abcdefghijklmnopqrstuvwxyz123456";
+  const rewritten = await rewriteSearchQuery({
+    baseUrl: "http://127.0.0.1:1/v1",
+    route: "local",
+    recentTurns: [],
+    userText: `latest docs for ${secret}`,
+  });
+  expect(rewritten).not.toBeNull();
+  expect(rewritten!).not.toContain(secret);
+});
+
+test("write-backups handles dotted toolCallIds across restart and rejects concurrent undo races", async () => {
+  const prevDataDir = process.dataDir;
+  const root = `${prevDataDir || safeHomedir()}/.stoa-wave5-undo-${Date.now().toString(36)}`;
+  const dataDir1 = `${root}/data1`;
+  const dataDir2 = `${root}/data2`;
+  await fs.mkdir(root, { recursive: true });
+  setDataDir(dataDir1);
+  const filePath = `${root}/note.txt`;
+  try {
+    await fs.writeFile(filePath, "before");
+    const backup = await captureWriteBackup("write_text_file", JSON.stringify({ path: filePath }), root);
+    expect(backup).not.toBeNull();
+    await fs.writeFile(filePath, "after");
+    const callId = `call.dotted.${Date.now()}`;
+    await saveWriteBackup("thread-wave5", callId, backup!);
+
+    // Simulate process restart by moving dataDir so openBackups() re-reads disk filenames
+    await fs.rename(dataDir1, dataDir2);
+    setDataDir(dataDir2);
+
+    const [r1, r2] = await Promise.all([undoFileWrite(callId), undoFileWrite(callId)]);
+    expect([r1.ok, r2.ok].filter(Boolean).length).toBe(1);
+    expect(await fs.readFile(filePath, "utf8")).toBe("before");
+  } finally {
+    setDataDir(prevDataDir);
+    await removeTestDir(root);
+  }
+});
+
+test("parseCompletedBlocksCached invalidates on same-length middle edits", () => {
+  const id = `msg-cache-${Date.now()}`;
+  const b1 = parseCompletedBlocksCached(id, "alpha beta gamma delta epsilon");
+  const b2 = parseCompletedBlocksCached(id, "alpha XXXX gamma delta epsilon");
+  expect(b1[0]?.type).toBe("text");
+  expect(b2[0]?.type).toBe("text");
+  if (b1[0]?.type === "text" && b2[0]?.type === "text") {
+    expect(b1[0].content).toContain("beta");
+    expect(b2[0].content).toContain("XXXX");
+  }
+});
+
+test("createCommits normalizes Windows backslash paths and uses NUL hooksPath", async () => {
+  const seenArgs: string[][] = [];
+  const commits = createCommits({
+    projectOf: async () => ({ root: "C:/Users/Alice/repo", prefix: "" }),
+    run: async (_program, args) => {
+      seenArgs.push(args);
+      if (args.includes("symbolic-ref")) return { code: 0, stdout: "main\n", stderr: "" };
+      if (args.includes("--porcelain")) return { code: 0, stdout: " M src/a.ts\0", stderr: "" };
+      if (args.includes("rev-list")) return { code: 0, stdout: "0\n", stderr: "" };
+      if (args.includes("remote")) return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const offer = await commits.offer("C:\\Users\\Alice\\repo", ["C:\\Users\\Alice\\repo\\src\\a.ts"]);
+  expect(offer).not.toBeNull();
+  expect(offer?.files).toEqual(["src/a.ts"]);
+  expect(seenArgs.some((a) => a.includes("core.hooksPath=NUL"))).toBe(true);
+});
+
+test("createWorkCopies fails closed when homeDir is empty", async () => {
+  let listCalled = false;
+  const copies = createWorkCopies({
+    homeDir: "",
+    git: async () => ({ code: 0, stdout: "", stderr: "" }),
+    exists: async () => false,
+    makeDir: async () => undefined,
+    copyFile: async () => undefined,
+    deleteFile: async () => undefined,
+    sizeOf: async () => 0,
+    readText: async () => "",
+    listDir: async () => {
+      listCalled = true;
+      return [];
+    },
+  });
+  const created = await copies.createWorkCopy("/repo", { root: "/repo", prefix: "" }, "t1");
+  expect(created).toBeNull();
+  await copies.removeCopiesOf(["t1"]);
+  expect(listCalled).toBe(false);
+});

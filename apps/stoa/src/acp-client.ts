@@ -517,6 +517,14 @@ export class AcpClient {
     if (ahead && Date.now() - ahead.at < SPARE_SESSION_TTL_MS) return;
     if (ahead) this.discardSpare(ahead.opening);
     const opening = this.openSession(cwd, resumeSessionId || undefined);
+    this.sessionsAhead.delete(resumeSessionId);
+    while (this.sessionsAhead.size >= 3) {
+      const oldestKey = this.sessionsAhead.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.sessionsAhead.get(oldestKey);
+      this.sessionsAhead.delete(oldestKey);
+      if (oldest) this.discardSpare(oldest.opening);
+    }
     this.sessionsAhead.set(resumeSessionId, { at: Date.now(), opening });
     try {
       await opening;
@@ -1018,10 +1026,19 @@ export function forgetAcpSession(sessionId: string): void {
 
 /** Runs a client of its own for one task. */
 export async function withAcpClient<T>(spec: AcpServerLaunchSpec, use: (client: AcpClient) => Promise<T>): Promise<T> {
+  const stopSignal = shutdownSignal();
+  if (stopSignal.aborted) throw new ShutdownError();
   const client = new AcpClient(spec, await userProgramEnv());
+  if (stopSignal.aborted) {
+    client.close();
+    throw new ShutdownError();
+  }
+  const onStop = () => client.close();
+  stopSignal.addEventListener("abort", onStop, { once: true });
   try {
     return await use(client);
   } finally {
+    stopSignal.removeEventListener("abort", onStop);
     client.close();
   }
 }
@@ -1068,9 +1085,14 @@ export async function probeAcpServer(
   models: AcpModelInfo[];
   capabilities?: AcpAgentCapabilities;
 }> {
+  const stopSignal = shutdownSignal();
+  if (stopSignal.aborted) return { ok: false, version: "", models: [] };
   let client: AcpClient | null = null;
+  const onStop = () => client?.close();
+  stopSignal.addEventListener("abort", onStop, { once: true });
   try {
     client = new AcpClient(spec, await userProgramEnv());
+    if (stopSignal.aborted) return { ok: false, version: "", models: [] };
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(
       client.ensureSession(spec.cwd || safeHomedir() || "/"),
@@ -1086,6 +1108,7 @@ export async function probeAcpServer(
   } catch {
     return { ok: false, version: "", models: [] };
   } finally {
+    stopSignal.removeEventListener("abort", onStop);
     client?.close();
   }
 }

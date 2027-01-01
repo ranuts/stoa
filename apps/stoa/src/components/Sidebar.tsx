@@ -344,6 +344,7 @@ export function Sidebar(props: SidebarProps) {
                         >
                           <Input
                             autoFocus
+                            accessibilityLabel={props.t().renameThread}
                             class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                             value={renameDraft()}
                             onChange={(e) => renameDraft.set(e.value)}

@@ -1,4 +1,4 @@
-import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../inference/client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
@@ -57,13 +57,15 @@ export function CompareModal(props: CompareModalProps) {
       return;
     }
     abortCtrl?.abort();
-    promptDraft.set(untracked(() => props.initialPrompt()));
-    paneA.set({ optionIdx: 0, content: "", running: false, error: "" });
-    paneB.set({
-      optionIdx: untracked(() => props.options().length) > 1 ? 1 : 0,
-      content: "",
-      running: false,
-      error: "",
+    batch(() => {
+      promptDraft.set(untracked(() => props.initialPrompt()));
+      paneA.set({ optionIdx: 0, content: "", running: false, error: "" });
+      paneB.set({
+        optionIdx: untracked(() => props.options().length) > 1 ? 1 : 0,
+        content: "",
+        running: false,
+        error: "",
+      });
     });
   });
 
@@ -79,14 +81,24 @@ export function CompareModal(props: CompareModalProps) {
     const optA = opts[paneA().optionIdx % opts.length];
     const optB = opts[paneB().optionIdx % opts.length];
 
-    paneA.set({ ...paneA(), content: "", running: true, error: "", metrics: undefined, isCut: false });
-    paneB.set({ ...paneB(), content: "", running: true, error: "", metrics: undefined, isCut: false });
+    batch(() => {
+      paneA.set({ ...paneA(), content: "", running: true, error: "", metrics: undefined, isCut: false });
+      paneB.set({ ...paneB(), content: "", running: true, error: "", metrics: undefined, isCut: false });
+    });
 
     const runOne = async (
       opt: CompareModelOption,
       setter: typeof paneA,
     ) => {
       let acc = "";
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushAcc = () => {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        setter.update((s) => (s.content === acc ? s : { ...s, content: acc }));
+      };
       try {
         const res = await streamChat({
           route: opt.route,
@@ -104,10 +116,16 @@ export function CompareModal(props: CompareModalProps) {
           onDelta: (d) => {
             if (d.content) {
               acc += d.content;
-              setter.update((s) => ({ ...s, content: acc }));
+              if (!flushTimer) {
+                flushTimer = setTimeout(flushAcc, 60);
+              }
             }
           },
         });
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
         setter.update((s) => ({
           ...s,
           content: acc,
@@ -116,6 +134,10 @@ export function CompareModal(props: CompareModalProps) {
           isCut: res.structuredFinishReason === "length",
         }));
       } catch (err) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
         const isAbort =
           sig.aborted || (err instanceof Error && err.name === "AbortError");
         setter.update((s) => ({
@@ -166,7 +188,11 @@ export function CompareModal(props: CompareModalProps) {
             <Text class="text-xs text-foreground">{L("compare.switchModel")}</Text>
           </View>
         </View>
-        <Scroll class="flex-1" contentClass="p-3" style={{ minHeight: 220, maxHeight: 360 }}>
+        <Scroll
+          class="flex-1 min-h-0"
+          contentClass="p-3"
+          style={desktop ? { minHeight: 220, maxHeight: 360 } : undefined}
+        >
           <If when={Boolean(state().error)}>
             <Text class="text-xs text-destructive">{state().error}</Text>
           </If>

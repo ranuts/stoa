@@ -80,8 +80,8 @@ function captureReturnFocusSelector(): string | null {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const action = el.getAttribute("data-action");
   if (action) return `[data-action="${CSS.escape(action)}"]`;
-  const thread = el.getAttribute("data-thread-id");
-  if (thread) return `[data-thread-id="${CSS.escape(thread)}"]`;
+  const thread = el.getAttribute("data-select-thread");
+  if (thread) return `[data-select-thread="${CSS.escape(thread)}"]`;
   return null;
 }
 
@@ -542,6 +542,8 @@ async function continueLast(): Promise<void> {
   await streamAnswer(thread, last, "");
 }
 
+const renderedStreamHtml = new WeakMap<HTMLElement, string>();
+
 function updateStreamingMessageDom(msg: WebMessage): void {
   const container = document.getElementById(`msg-body-${msg.id}`);
   if (!container) return;
@@ -555,6 +557,10 @@ function updateStreamingMessageDom(msg: WebMessage): void {
       if (!msg.content) thinkEl.open = true;
       thinkEl.innerHTML = `<summary></summary><div class="thinking-content"></div>`;
       container.prepend(thinkEl);
+    }
+    if (msg.content && !thinkEl.dataset.autoClosed) {
+      thinkEl.dataset.autoClosed = "1";
+      thinkEl.open = false;
     }
     const sum = thinkEl.querySelector("summary");
     if (sum) sum.textContent = !msg.content ? dict.thinkingLive : dict.thinking;
@@ -582,11 +588,11 @@ function updateStreamingMessageDom(msg: WebMessage): void {
     if (!slot) {
       const wrap = document.createElement("div");
       wrap.className = "md-stream-block";
-      wrap.dataset.rendered = nextHtml;
+      renderedStreamHtml.set(wrap, nextHtml);
       wrap.innerHTML = nextHtml;
       blocksHost.appendChild(wrap);
-    } else if (slot.dataset.rendered !== nextHtml) {
-      slot.dataset.rendered = nextHtml;
+    } else if (renderedStreamHtml.get(slot) !== nextHtml) {
+      renderedStreamHtml.set(slot, nextHtml);
       slot.innerHTML = nextHtml;
     }
   }
@@ -813,11 +819,12 @@ function render(): void {
     </div>
   </div>`;
 
+  const modalOpen = settingsOpen || cmdOpen;
   const sidebarHidden = window.innerWidth <= 820 ? !mobileSidebarOpen : sidebarCollapsed;
 
   app.innerHTML = `
     <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
-    <aside class="wb-sidebar" aria-label="${escapeHtml(dict.sidebar)}"${sidebarHidden ? ' aria-hidden="true" inert' : ""}>
+    <aside class="wb-sidebar" aria-label="${escapeHtml(dict.sidebar)}"${sidebarHidden || modalOpen ? ' aria-hidden="true" inert' : ""}>
       <div class="sb-head">
         <a class="sb-brand" href="/">
           <img src="/favicon.svg" alt="Stoa" width="21" height="21" />
@@ -852,7 +859,7 @@ function render(): void {
       </div>
     </aside>
 
-    <div class="wb-main">
+    <div class="wb-main"${modalOpen ? ' aria-hidden="true" inert' : ""}>
       <header class="wb-topbar">
         <div class="tb-left">
           <button type="button" class="tb-icon-btn tb-collapsed-only" data-action="toggle-sidebar" title="${escapeHtml(
@@ -1225,10 +1232,19 @@ function runAction(act: string): void {
     case "toggle-lang":
       toggleLang();
       break;
-    case "toggle-model-menu":
+    case "toggle-model-menu": {
       modelMenuOpen = !modelMenuOpen;
-      render();
+      const popover = document.getElementById("model-popover");
+      const pill = document.querySelector('[data-action="toggle-model-menu"]');
+      if (popover && pill) {
+        popover.classList.toggle("open", modelMenuOpen);
+        pill.classList.toggle("open", modelMenuOpen);
+        pill.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
+      } else {
+        renderKeepingInput();
+      }
       break;
+    }
     case "attach":
       (document.getElementById("file-picker") as HTMLInputElement | null)?.click();
       break;
@@ -1328,6 +1344,11 @@ document.addEventListener("keydown", (e) => {
       if (focusables.length > 0) {
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        if (!dialog.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
         if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
@@ -1354,11 +1375,13 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (mod && e.key.toLowerCase() === "n") {
+    if (settingsOpen || cmdOpen) return;
     e.preventDefault();
     newThread();
     return;
   }
   if (mod && e.key === "\\") {
+    if (settingsOpen || cmdOpen) return;
     e.preventDefault();
     runAction("toggle-sidebar");
     return;
@@ -1440,8 +1463,22 @@ async function boot(): Promise<void> {
     showToast(err instanceof Error ? err.message : "OAuth error");
   }
 
+  window.matchMedia("(max-width: 820px)").addEventListener("change", (ev) => {
+    if (!ev.matches) {
+      mobileSidebarOpen = false;
+      document.getElementById("app")?.classList.remove("mobile-sidebar-open");
+    }
+    const aside = document.querySelector<HTMLElement>(".wb-sidebar");
+    if (aside) {
+      const hidden = (ev.matches ? !mobileSidebarOpen : sidebarCollapsed) || settingsOpen || cmdOpen;
+      aside.inert = hidden;
+      if (hidden) aside.setAttribute("aria-hidden", "true");
+      else aside.removeAttribute("aria-hidden");
+    }
+  });
+
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    if (getTheme() === "system") render();
+    if (getTheme() === "system") renderKeepingInput();
   });
 }
 

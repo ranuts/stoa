@@ -56,6 +56,22 @@ const backupLoaded = () => {
 const withoutUnusedText = (b: SavedBackup): SavedBackup =>
   ({ ...b, previousBytes: undefined, ...(b.isRewrite ? {} : { previousContent: undefined }) });
 
+const encodeCallId = (toolCallId: string): string =>
+  encodeURIComponent(toolCallId).replaceAll(".", "%2E");
+
+function parseBackupCallId(name: string): string | null {
+  if (!name.endsWith(".json")) return null;
+  const firstDot = name.indexOf(".");
+  if (firstDot <= 0) return null;
+  const raw = name.slice(firstDot + 1, -".json".length);
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** Backups are files, so that undo outlives a restart. The first use lists them and removes old ones. */
 function openBackups(): BackupIndex | null {
   if (!process.dataDir) return null;
@@ -66,10 +82,12 @@ function openBackups(): BackupIndex | null {
   index.listing = (async () => {
     const cutoff = Date.now() - BACKUP_MAX_AGE_MS;
     for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+      const callId = parseBackupCallId(name);
+      if (!callId) continue;
       const file = `${dir}/${name}`;
       const stat = await fs.stat(file).catch(() => null);
       if (stat && stat.mtimeMs < cutoff) await fs.unlink(file).catch(() => undefined);
-      else index.files.set(name.split(".")[1] ?? "", file);
+      else index.files.set(callId, file);
     }
     index.listing = null;
     backupsChanged();
@@ -175,7 +193,7 @@ export async function saveWriteBackup(
   try {
     const writtenHash = await sha256Hex(await fs.readFile(backup.fullPath, "utf8"));
     const saved: SavedBackup = { ...backup, writtenHash };
-    const file = `${index.dir}/${threadPrefix(sessionId)}${toolCallId}.json`;
+    const file = `${index.dir}/${threadPrefix(sessionId)}${encodeCallId(toolCallId)}.json`;
     await fs.mkdir(index.dir, { recursive: true });
     await fs.writeFile(file, JSON.stringify(saved));
     index.files.set(toolCallId, file);
@@ -197,17 +215,17 @@ export async function deleteThreadBackups(
   const index = openBackups();
   if (!index) return;
   await index.listing;
-  const names = (await fs.readdir(index.dir).catch(() => [] as string[])).filter((name) =>
-    name.startsWith(threadPrefix(sessionId)),
+  const names = (await fs.readdir(index.dir).catch(() => [] as string[])).filter(
+    (name) => name.startsWith(threadPrefix(sessionId)) && parseBackupCallId(name) !== null,
   );
   if (names.length === 0) return;
-  const callOf = (name: string) => name.split(".")[1] ?? "";
+  const callOf = (name: string) => parseBackupCallId(name) ?? "";
   const owners = await ownersOf(names.map(callOf));
   for (const name of names) {
     const toolCallId = callOf(name);
     const owner = owners.get(toolCallId);
     if (owner) {
-      const file = `${index.dir}/${threadPrefix(owner)}${toolCallId}.json`;
+      const file = `${index.dir}/${threadPrefix(owner)}${encodeCallId(toolCallId)}.json`;
       const isMoved = await fs.rename(`${index.dir}/${name}`, file).then(() => true, () => false);
       if (isMoved) index.files.set(toolCallId, file);
       continue;
@@ -230,14 +248,20 @@ export async function moveThreadBackups(sessionId: string, from: string, to: str
   const cmpFrom = `${win ? normFrom.toLowerCase() : normFrom}/`;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
+    const callId = parseBackupCallId(name);
+    if (!callId) continue;
     const file = `${index.dir}/${name}`;
     const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
     if (!backup?.fullPath) continue;
     const normFull = normalizeFsPath(backup.fullPath);
     const cmpFull = win ? normFull.toLowerCase() : normFull;
     if (!cmpFull.startsWith(cmpFrom)) continue;
-    await fs.writeFile(file, JSON.stringify({ ...backup, fullPath: `${normTo}${normFull.slice(normFrom.length)}` }));
-    index.entries.delete(name.split(".")[1] ?? "");
+    try {
+      await fs.writeFile(file, JSON.stringify({ ...backup, fullPath: `${normTo}${normFull.slice(normFrom.length)}` }));
+      index.entries.delete(callId);
+    } catch {
+      // keep remaining backups migrating even if one file fails
+    }
   }
   backupsChanged();
 }
@@ -252,6 +276,8 @@ export async function dropBackupsIn(sessionId: string, folder: string): Promise<
   const cmpFolder = `${win ? normFolder.toLowerCase() : normFolder}/`;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
+    const callId = parseBackupCallId(name);
+    if (!callId) continue;
     const file = `${index.dir}/${name}`;
     const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
     if (!backup?.fullPath) continue;
@@ -259,9 +285,8 @@ export async function dropBackupsIn(sessionId: string, folder: string): Promise<
     const cmpFull = win ? normFull.toLowerCase() : normFull;
     if (!cmpFull.startsWith(cmpFolder)) continue;
     await fs.unlink(file).catch(() => undefined);
-    const toolCallId = name.split(".")[1] ?? "";
-    index.files.delete(toolCallId);
-    index.entries.delete(toolCallId);
+    index.files.delete(callId);
+    index.entries.delete(callId);
   }
   backupsChanged();
 }
@@ -315,16 +340,22 @@ export function onWriteUndone(listener: ((toolCallId: string) => void) | null): 
   undoListener = listener;
 }
 
+const undoingCalls = new Set<string>();
+
 /** Restores the pre-write file state (or removes a newly created file). */
 export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteResult> {
-  await loadBackups([toolCallId]);
-  const index = openBackups();
-  const file = index?.files.get(toolCallId);
-  const noBackup: UndoFileWriteResult = { ok: false, code: "no_backup", message: "No backup available to undo" };
-  const known = index?.entries.get(toolCallId);
-  const isUndone = known && !(known instanceof Promise) && known.undone;
-  if (!index || !file) return noBackup;
+  if (undoingCalls.has(toolCallId)) {
+    return { ok: false, code: "failed", message: "Undo is already in progress" };
+  }
+  undoingCalls.add(toolCallId);
   try {
+    await loadBackups([toolCallId]);
+    const index = openBackups();
+    const file = index?.files.get(toolCallId);
+    const noBackup: UndoFileWriteResult = { ok: false, code: "no_backup", message: "No backup available to undo" };
+    const known = index?.entries.get(toolCallId);
+    const isUndone = known && !(known instanceof Promise) && known.undone;
+    if (!index || !file) return noBackup;
     const raw = await fs.readFile(file, "utf8").catch(() => null);
     if (raw === null) return noBackup;
     const backup = JSON.parse(raw) as SavedBackup;
@@ -369,5 +400,7 @@ export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteRe
       error: errMsg,
       message: `Undo failed: ${errMsg}`,
     };
+  } finally {
+    undoingCalls.delete(toolCallId);
   }
 }

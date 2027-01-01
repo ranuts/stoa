@@ -93,16 +93,21 @@ export function createComputerRequests(opts: {
     cleanup(() => clearTimeout(timer));
   });
 
+  let listNonce = 0;
+
   return {
     ask,
     openingId,
     listTerminal: (): void => {
       const cfg = store.remoteDesktop();
       if (!cfg) return;
+      const nonce = ++listNonce;
       store.terminalSessions.update((now) => ({ ...now, state: "loading" }));
-      void opts.send(cfg, { type: "list_terminal_sessions" }).catch(() =>
-        store.terminalSessions.update((now) => ({ ...now, state: "failed" })),
-      );
+      void opts.send(cfg, { type: "list_terminal_sessions" }).catch(() => {
+        if (nonce === listNonce && store.remoteDesktop()?.url === cfg.url) {
+          store.terminalSessions.update((now) => ({ ...now, state: "failed" }));
+        }
+      });
     },
     openTerminal: (id: string): void => {
       ask(id, { type: "open_terminal_session", sessionId: id });

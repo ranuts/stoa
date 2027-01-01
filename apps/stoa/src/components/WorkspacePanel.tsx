@@ -163,15 +163,24 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   };
 
+  const trimTrailingSep = (p: string) =>
+    /^[A-Za-z]:[\\/]*$/.test(p) ? `${p.slice(0, 2)}${p.includes("\\") ? "\\" : "/"}` : p.replace(/[/\\]+$/, "");
+
   const canGoUp = () => {
-    const cur = currentDir().replace(/\/+$/, "");
-    const root = props.rootDir().replace(/\/+$/, "");
-    return Boolean(cur && root && cur.length > root.length && cur.startsWith(root));
+    const cur = trimTrailingSep(currentDir()).replaceAll("\\", "/");
+    const root = trimTrailingSep(props.rootDir()).replaceAll("\\", "/");
+    const isWin = /^[A-Za-z]:\//.test(cur) || /^[A-Za-z]:\//.test(root);
+    const a = isWin ? cur.toLowerCase() : cur;
+    const b = isWin ? root.toLowerCase() : root;
+    return Boolean(a && b && a.length > b.length && a.startsWith(b));
   };
 
   const goUp = () => {
-    const cur = currentDir().replace(/\/+$/, "");
-    const parent = cur.slice(0, cur.lastIndexOf("/"));
+    const cur = trimTrailingSep(currentDir());
+    const lastSep = Math.max(cur.lastIndexOf("/"), cur.lastIndexOf("\\"));
+    if (lastSep <= 0) return;
+    let parent = cur.slice(0, lastSep);
+    if (/^[A-Za-z]:$/.test(parent)) parent += cur[lastSep];
     if (parent) {
       currentDir.set(parent);
       void loadDir(parent);
@@ -187,7 +196,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       });
       if (!dest) return;
       await fs.writeFile(dest, activeArtifactContent());
-      props.onNotice(L("workspace.savedNotice", { name: dest.split("/").pop() ?? dest }));
+      props.onNotice(L("workspace.savedNotice", { name: dest.split(/[/\\]/).pop() ?? dest }));
     } catch (err) {
       props.onNotice(
         L("workspace.saveFailed", { error: err instanceof Error ? err.message : String(err) }),
@@ -200,11 +209,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     const resolved = resolveToolPath(rawPath, props.rootDir() || undefined);
     if (!resolved) return;
     const seq = ++previewSeq;
-    previewName.set(
-      targetLine
-        ? `${resolved.split("/").pop() ?? resolved}:${targetLine}`
-        : (resolved.split("/").pop() ?? resolved),
-    );
+    const baseName = resolved.split(/[/\\]/).pop() ?? resolved;
+    previewName.set(targetLine ? `${baseName}:${targetLine}` : baseName);
     previewNote.set("");
     try {
       const raw = await fs.readFile(resolved, "utf8");
@@ -239,9 +245,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     >
       {/* Header with Files | Changes | Artifact tabs (token concentric rounded-xl / p-1 / rounded-lg) */}
       <View class="px-3 pt-2.5 pb-2 border-b border-sidebar-border flex-row items-center justify-between gap-2">
-        <View class="p-1 rounded-xl bg-muted flex-row">
+        <View role="tablist" class="p-1 rounded-xl bg-muted flex-row">
           <View
-            role="button"
+            role="tab"
+            accessibilityState={{ selected: props.activeTab() === "files" }}
             class={`px-2 py-1 rounded-lg transition-colors ${
               props.activeTab() === "files" ? "bg-card shadow-xs" : ""
             }`}
@@ -256,7 +263,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             </Text>
           </View>
           <View
-            role="button"
+            role="tab"
+            accessibilityState={{ selected: props.activeTab() === "changes" }}
             class={`px-2 py-1 rounded-lg transition-colors ${
               props.activeTab() === "changes" ? "bg-card shadow-xs" : ""
             }`}
@@ -274,7 +282,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             </Text>
           </View>
           <View
-            role="button"
+            role="tab"
+            accessibilityState={{ selected: props.activeTab() === "artifact" }}
             class={`px-2 py-1 rounded-lg transition-colors ${
               props.activeTab() === "artifact" ? "bg-card shadow-xs" : ""
             }`}
@@ -459,8 +468,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     accessibilityLabel={L("a11y.closePreview")}
                     class="shrink-0 px-1.5"
                     onPress={() => {
-                      previewName.set("");
-                      previewText.set("");
+                      batch(() => {
+                        previewName.set("");
+                        previewText.set("");
+                        previewNote.set("");
+                      });
                     }}
                   >
                     <Text class="text-xs text-muted-foreground">×</Text>
@@ -549,9 +561,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               </View>
               <View class="flex-row items-center justify-between gap-1.5">
                 <If when={isPreviewableArtifact(props.artifact())}>
-                  <View class="p-0.5 rounded-md bg-muted flex-row">
+                  <View role="tablist" class="p-0.5 rounded-md bg-muted flex-row">
                     <View
-                      role="button"
+                      role="tab"
+                      accessibilityState={{ selected: artifactMode() === "code" }}
                       class={`px-2 py-0.5 rounded-md ${
                         artifactMode() === "code" ? "bg-card shadow-xs" : ""
                       }`}
@@ -562,7 +575,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       </Text>
                     </View>
                     <View
-                      role="button"
+                      role="tab"
+                      accessibilityState={{ selected: artifactMode() === "preview" }}
                       class={`px-2 py-0.5 rounded-md ${
                         artifactMode() === "preview" ? "bg-card shadow-xs" : ""
                       }`}

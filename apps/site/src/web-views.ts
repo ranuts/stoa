@@ -117,6 +117,9 @@ export function renderModelPopoverHtml(
   return `<div class="model-popover${modelMenuOpen ? " open" : ""}" id="model-popover">${rows.join("")}</div>`;
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const isSafeImageDataUrl = (url?: string): url is string => Boolean(url && SAFE_IMAGE_DATA_URL_RE.test(url));
+
 export function renderComposerHtml(opts: {
   settings: WebSettings;
   lang: Lang;
@@ -135,7 +138,9 @@ export function renderComposerHtml(opts: {
           .map(
             (a) =>
               `<span class="composer-chip">${
-                a.kind === "image" && a.dataUrl ? `<img src="${escapeHtml(a.dataUrl)}" alt="" />` : ""
+                a.kind === "image" && isSafeImageDataUrl(a.dataUrl)
+                  ? `<img src="${escapeHtml(a.dataUrl)}" alt="" />`
+                  : ""
               }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${escapeHtml(a.id)}" aria-label="${escapeHtml(dict.remove)}">×</button></span>`,
           )
           .join("")}</div>`
@@ -418,7 +423,7 @@ export function renderFeedHtml(
           const attHtml = m.attachments?.length
             ? `<div class="msg-attachments">${m.attachments
                 .map((a) =>
-                  a.kind === "image" && a.dataUrl
+                  a.kind === "image" && isSafeImageDataUrl(a.dataUrl)
                     ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
                     : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
                 )

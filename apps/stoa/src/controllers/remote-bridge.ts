@@ -80,6 +80,7 @@ export function leaveComputer(store: AppStore): void {
     store.overlays.set({});
     store.approvals.set([]);
     store.questions.set([]);
+    store.shownAskIds.set([]);
     store.remoteWaitingIds.set([]);
     // Privacy: the mirrored history leaves this device with its computer
     restoreLocalSessions(store);

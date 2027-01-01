@@ -3,6 +3,7 @@ import {
   isChromeMcpConnected,
   searchInConnectedChrome,
 } from "./mcp-stdio";
+import { maskSecretsForCloud } from "./secret-mask";
 import {
   filterRelevantResults,
   searchViaCloudApi,
@@ -87,15 +88,19 @@ export async function executeUnifiedWebSearch(
   results: WebSearchResult[];
   diagnostic?: string;
 }> {
+  const safeQuery = maskSecretsForCloud(query.trim()).text.trim();
+  if (!safeQuery) {
+    return { provider: "none", label: "", results: [] };
+  }
   const limit = opts?.limit ?? 5;
   const ready = listReadySearchProviders(opts?.cloudSearch);
   let lastDiagnostic: string | undefined;
 
   for (const prov of ready) {
     try {
-      const raw = await prov.search(query, limit, opts?.cloudSearch, opts?.signal);
+      const raw = await prov.search(safeQuery, limit, opts?.cloudSearch, opts?.signal);
       const results =
-        opts?.filterRelevance !== false ? filterRelevantResults(query, raw) : raw;
+        opts?.filterRelevance !== false ? filterRelevantResults(safeQuery, raw) : raw;
       if (results.length > 0) {
         return { provider: prov.id, label: prov.label, results };
       }

@@ -113,26 +113,30 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
               class="w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-1.5 shadow-2xl"
               style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
               onPress={() => {}}
-              onPanEnd={(e) => {
-                if (!isSwipeDownDismiss(e)) return;
-                closeActionMenu();
-              }}
             >
-              <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center mb-1" />
-              <If when={Boolean(menu()?.title) || Boolean(menu()?.subtitle)}>
-                <View class="px-2 pb-1 flex-col gap-0.5">
-                  <If when={Boolean(menu()?.title)}>
-                    <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {menu()?.title ?? ""}
-                    </Text>
-                  </If>
-                  <If when={Boolean(menu()?.subtitle)}>
-                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {menu()?.subtitle ?? ""}
-                    </Text>
-                  </If>
-                </View>
-              </If>
+              <View
+                class="flex-col"
+                onPanEnd={(e) => {
+                  if (!isSwipeDownDismiss(e)) return;
+                  closeActionMenu();
+                }}
+              >
+                <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center mb-1" />
+                <If when={Boolean(menu()?.title) || Boolean(menu()?.subtitle)}>
+                  <View class="px-2 pb-1 flex-col gap-0.5">
+                    <If when={Boolean(menu()?.title)}>
+                      <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        {menu()?.title ?? ""}
+                      </Text>
+                    </If>
+                    <If when={Boolean(menu()?.subtitle)}>
+                      <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        {menu()?.subtitle ?? ""}
+                      </Text>
+                    </If>
+                  </View>
+                </If>
+              </View>
               <Scroll class="max-h-72">
                 <View class="flex-col gap-1.5">
                   <Each of={keyedItems()} key={(entry) => entry.key}>

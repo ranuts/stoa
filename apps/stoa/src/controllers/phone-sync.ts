@@ -281,6 +281,10 @@ export function registerPhoneSync(
       for (const { id, about, text, isFailure } of st.reports ?? []) {
         if (seenReports.has(id)) continue;
         seenReports.add(id);
+        if (seenReports.size > 200) {
+          const oldest = seenReports.values().next().value;
+          if (oldest !== undefined) seenReports.delete(oldest);
+        }
         // Others are the answers to other phones
         const asked = [store.awaitedReports, store.unconfirmedReports].filter((ids) => ids().includes(about));
         if (asked.length === 0) continue;

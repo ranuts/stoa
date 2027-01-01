@@ -238,6 +238,7 @@ export function createWorkCopies(host: WorkCopyHost) {
    * Null when other projects lie in it, because their files would be missing.
    */
   async function createWorkCopy(folder: string, { root: repo, prefix }: Project, threadId: string): Promise<WorkCopy | null> {
+    if (!home) return null;
     if ((await projectsIn(repo)).length > 0) return null;
     const head = await tryGit(repo, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
     const parent = head.code === 0 ? head.stdout.trim() : null;
@@ -349,7 +350,7 @@ export function createWorkCopies(host: WorkCopyHost) {
 
   /** Deletes the copies of threads of which only the ids are left. */
   async function removeCopiesOf(threadIds: string[]): Promise<void> {
-    if (threadIds.length === 0) return;
+    if (!home || threadIds.length === 0) return;
     const names = await host.listDir(copiesDir).catch(() => []);
     for (const id of threadIds) {
       for (const name of names.filter((n) => n.endsWith(`-${safeId(id)}`))) {

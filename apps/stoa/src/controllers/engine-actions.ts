@@ -1,6 +1,6 @@
 import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
-import { batch, Clipboard } from "nsh";
+import { batch, cleanup, Clipboard, effect } from "nsh";
 import { Share } from "nsh-extra";
 import { FileDialog } from "nsh/desktop";
 import { isInsideHome } from "../cli-backend";
@@ -335,6 +335,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       onActivity();
       await refreshHealth();
       await refreshModelsAndGgufs();
+      if (modelStartCancelled || store.runningModelId() !== model.id) {
+        return tr(store.locale(), "notices.modelStartStopped");
+      }
       void restoreKvSlot(store.baseUrl(), `stoa-${model.id}.bin`).catch(() => undefined);
       return null;
     } catch (err) {
@@ -453,6 +456,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   let pairingRetry: ReturnType<typeof setTimeout> | null = null;
   let pairingRetryMs = PAIRING_RETRY_MIN_MS;
+  function clearPairingRetry() {
+    if (pairingRetry) {
+      clearTimeout(pairingRetry);
+      pairingRetry = null;
+    }
+    pairingRetryMs = PAIRING_RETRY_MIN_MS;
+  }
+  effect(() => cleanup(clearPairingRetry));
   /** The keychain may only be locked right now, with nobody at the computer to turn phone access on again. */
   function retryPairingLater() {
     if (pairingRetry) return;
@@ -584,6 +595,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   /** Opens the gateway to phones or closes it again. API clients on this computer keep their token. */
   async function togglePhoneAccess() {
+    clearPairingRetry();
     const plannedAuthToken = gatewayRestarter.cancel();
     const next = !(store.gatewayRunning() && store.phoneAccess() && !store.pairingUnreadable());
     const existingAuthToken = getGatewayAuthToken() ?? plannedAuthToken;
@@ -612,6 +624,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         return;
       }
       gatewayStopArmedAt = 0;
+      clearPairingRetry();
       stopLocalGateway();
       store.gatewayRunning.set(false);
       store.gatewayAutoStart.set(false);

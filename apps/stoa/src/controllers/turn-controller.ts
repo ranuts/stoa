@@ -600,6 +600,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
       }
       if (alreadyConfirmed) return null;
+      if (store.remoteDesktop()?.url !== remoteCfg.url) return null;
       updateSession(target.id, (s) => {
         const messages = s.messages.filter((m) => m.id !== sent.id);
         return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
@@ -675,7 +676,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const problem = target
         ? await sendToComputer(remoteCfg, target, text, pendingImgs)
         : tr(store.locale(), "notices.threadGone");
-      if (problem === null) return;
+      if (problem === null || store.remoteDesktop()?.url !== remoteCfg.url) return;
       returnToComposer(fromComposer ? composerId : (target?.id ?? composerId), text, pendingImgs);
       showNotice(problem, true);
       return;
@@ -750,8 +751,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
         return;
       }
       const folder = await takeFolder(run, workspaceDir);
-      if (run.abort.signal.aborted && ownThread(sessionId)) return await callOff();
-      if (folder === null && ownThread(sessionId)) {
+      if (!ownThread(sessionId)) {
+        if (!cancelRunRequest(store, sessionId)) returnToComposer(sessionId, text, images);
+        run.entry = null;
+        await copies.settle(sessionId);
+        showNotice(tr(store.locale(), "notices.threadGone"), true);
+        return;
+      }
+      if (run.abort.signal.aborted) return await callOff();
+      if (folder === null) {
         run.entry = null;
         queuedEntries.unshift({ ...entry, waitsForFolder: run.wanted });
         syncQueued();
@@ -759,7 +767,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
         return;
       }
       const modelProblem = await raceWithAbort(ensureLocalModel(images.length > 0), run.abort.signal, null);
-      if (run.abort.signal.aborted && ownThread(sessionId)) return await callOff();
+      if (!ownThread(sessionId)) {
+        if (!cancelRunRequest(store, sessionId)) returnToComposer(sessionId, text, images);
+        run.entry = null;
+        await copies.settle(sessionId);
+        showNotice(tr(store.locale(), "notices.threadGone"), true);
+        return;
+      }
+      if (run.abort.signal.aborted) return await callOff();
       rememberExplicit(text, workspaceDir);
       if (modelProblem) {
         run.entry = null;
@@ -812,7 +827,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
       await runAssistantTurn(run, text, images, folder, workspaceDir);
     } catch (err) {
-      if (run.entry) returnToComposer(sessionId, text, images);
+      if (run.entry && ownThread(sessionId)) returnToComposer(sessionId, text, images);
+      await copies.settle(sessionId).catch(() => undefined);
       showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       endRun(run);
@@ -866,6 +882,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
     queuedEntries.splice(0, queuedEntries.length, ...kept);
     syncQueued();
+    for (const id of ids) forgetRunRequest(id);
     for (const [id, run] of runs) if (gone.has(id)) run.abort.abort();
     return () => {
       if (dropped.length === 0) return;
@@ -1037,6 +1054,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         oldAssistant.supplements,
       );
     } catch (err) {
+      await copies.settle(cur.id).catch(() => undefined);
       showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       endRun(run);

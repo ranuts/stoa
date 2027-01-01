@@ -454,6 +454,8 @@ export function connectRemoteDesktopWs(
   };
 
   const lose = (wasOpen: boolean) => {
+    clearTimeout(askAgainTimer);
+    askAgainTimer = undefined;
     endAll();
     toldRun = "";
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout

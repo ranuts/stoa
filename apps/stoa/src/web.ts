@@ -209,7 +209,8 @@ export async function rewriteSearchQuery(opts: {
       MAX_BODY_BYTES,
       opts.signal,
     );
-    if (!res.ok) return opts.userText;
+    const maskedFallback = () => maskSecretsForCloud(opts.userText).text;
+    if (!res.ok) return maskedFallback();
     const data = JSON.parse(body) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
@@ -222,11 +223,11 @@ export async function rewriteSearchQuery(opts: {
       .split("\n")[0]
       .replace(/^["'`\s]+|["'`\s]+$/g, "")
       .trim();
-    if (!raw) return opts.userText;
+    if (!raw) return maskedFallback();
     if (/^NONE\b/i.test(raw)) return null;
-    return raw.slice(0, 100);
+    return maskSecretsForCloud(raw.slice(0, 100)).text;
   } catch {
-    return opts.userText;
+    return maskSecretsForCloud(opts.userText).text;
   }
 }
 

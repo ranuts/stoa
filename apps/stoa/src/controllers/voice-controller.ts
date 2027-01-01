@@ -204,7 +204,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       voiceRecording.set(false);
       voiceTranscript.set("");
       const msg = err instanceof Error ? err.message : String(err);
-      showNotice(mobileSpeechErrorText(msg), true);
+      notifyMobileSpeechError(msg);
       return;
     }
     mobileSpeech = session;
@@ -292,6 +292,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         clearMobileStopTimer();
         mobileSpeechStopTimer = setTimeout(() => {
           if (mobileSpeech === session) {
+            mobileSpeech = null;
             try {
               session.abort();
             } catch {
@@ -370,12 +371,20 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         await handleFinishVoice(false);
         return;
       }
-      const avail = await Speech.available().catch(() => false);
-      if (!avail) {
-        showNotice(tr(store.locale(), "voice.speechUnavailable"), true);
-        return;
+      if (voiceStartInFlight) return;
+      voiceStartInFlight = true;
+      voiceStartCancelled = false;
+      try {
+        const avail = await Speech.available().catch(() => false);
+        if (voiceStartCancelled || mobileSpeech) return;
+        if (!avail) {
+          showNotice(tr(store.locale(), "voice.speechUnavailable"), true);
+          return;
+        }
+        startMobileSpeechSession("");
+      } finally {
+        voiceStartInFlight = false;
       }
-      startMobileSpeechSession("");
       return;
     }
     if (voiceTranscribing() || voiceStartInFlight) {
@@ -430,12 +439,14 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
 
       // Prefer bundled nsh-extra native Speech on macOS/Windows when ffmpeg+whisper aren't installed
       const nativeSpeechAvailable = await Speech.available().catch(() => false);
+      if (voiceStartCancelled || mobileSpeech) return;
       if (nativeSpeechAvailable) {
         startMobileSpeechSession("");
         return;
       }
 
       if (backend.kind === "macos-dictation") {
+        if (voiceStartCancelled) return;
         focusComposer();
         const started = await triggerMacOsNativeDictation();
         showNotice(

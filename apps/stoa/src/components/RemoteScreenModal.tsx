@@ -17,7 +17,6 @@ import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
-import { Z_LAYER } from "./ui/layers";
 import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
@@ -79,6 +78,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const viewportSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
+  const inlineNotice = signal<{ text: string; isFailure: boolean } | null>(null);
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
@@ -103,6 +103,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let tapMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   let lanRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let wakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let inlineNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   let lastDeviceId = "";
 
   const clearInteractionTimers = () => {
@@ -122,6 +123,20 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearTimeout(wakeRetryTimer);
       wakeRetryTimer = null;
     }
+    if (inlineNoticeTimer) {
+      clearTimeout(inlineNoticeTimer);
+      inlineNoticeTimer = null;
+    }
+  };
+
+  const reportNotice = (text: string, isFailure = false) => {
+    props.onNotice(text, isFailure);
+    inlineNotice.set({ text, isFailure });
+    if (inlineNoticeTimer) clearTimeout(inlineNoticeTimer);
+    inlineNoticeTimer = setTimeout(() => {
+      inlineNoticeTimer = null;
+      inlineNotice.set(null);
+    }, 4500);
   };
 
   const resetScreenState = (resetModes = false) => {
@@ -136,6 +151,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       if (resetModes) {
         liveMode.set(true);
         zoomed.set(false);
+        inlineNotice.set(null);
         // Out of password mode the field would show it
         if (passwordMode()) textDraft.set("");
         passwordMode.set(false);
@@ -329,7 +345,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         return true;
       })
       .catch((err) => {
-        props.onNotice(err instanceof Error ? err.message : String(err), true);
+        reportNotice(err instanceof Error ? err.message : String(err), true);
         return false;
       });
   };
@@ -473,28 +489,27 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const quickKeys = computed(() => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd"));
 
   return (
-    <If when={props.open()}>
-      <Dialog
-        open={props.open()}
-        onOpenChange={(e) => {
-          if (!e.open) props.onClose();
-        }}
-        animation="fade"
-        accessibilityLabel={L("remote.screenTitle")}
-        statusBar={{ foreground: "light" }}
-        android={{ statusBarTranslucent: true }}
-        class="w-full h-full bg-zinc-950 flex-col"
-        style={{
-          zIndex: Z_LAYER.MODAL,
-          paddingTop: Math.max(safeArea().top, 14),
-          paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
-        }}
-      >
+    <Dialog
+      open={props.open()}
+      onOpenChange={(e) => {
+        if (!e.open) props.onClose();
+      }}
+      animation="fade"
+      accessibilityLabel={L("remote.screenTitle")}
+      statusBar={{ foreground: "light" }}
+      android={{ statusBarTranslucent: true }}
+      class="w-full h-full bg-zinc-950 flex-col"
+      style={{
+        paddingTop: Math.max(safeArea().top, 14),
+        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+      }}
+    >
+      <If when={props.open()}>
         {/* Top Remote Control Header */}
         <View class="px-3 py-2 border-b border-zinc-800/90 flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <View
-              class={`w-2 h-2 rounded-full ${
+              class={`w-2 h-2 rounded-full shrink-0 ${
                 props.remoteConnected && !props.remoteConnected()
                   ? "bg-amber-400"
                   : liveMode()
@@ -519,24 +534,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
-                zoomed() ? "bg-sky-700" : "bg-zinc-800"
-              }`}
-              onPress={() => zoomed.update((v) => !v)}
-            >
-              <Text class="text-xs font-medium text-zinc-100">
-                {zoomed() ? "2×" : "1×"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              class="h-11 px-3 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
-              onPress={() => requestManualSnapshot()}
-            >
-              <Text class="text-xs text-zinc-200">{L("remote.sync")}</Text>
-            </View>
-            <View
-              role="button"
-              class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 liveMode() ? "bg-emerald-700" : "bg-zinc-800"
               }`}
               onPress={() => liveMode.update((v) => !v)}
@@ -554,6 +551,27 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
           </View>
         </View>
+
+        <If when={Boolean(inlineNotice())}>
+          <View
+            role={inlineNotice()?.isFailure ? "alert" : "status"}
+            accessibilityLiveRegion={inlineNotice()?.isFailure ? "assertive" : "polite"}
+            class="px-3 pt-2"
+          >
+            <View
+              role="button"
+              class="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 flex-row items-center gap-2 active:opacity-80"
+              onPress={() => inlineNotice.set(null)}
+            >
+              <If when={Boolean(inlineNotice()?.isFailure)}>
+                <View class="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+              </If>
+              <Text class="flex-1 text-xs leading-4 text-zinc-100">
+                {inlineNotice()?.text ?? ""}
+              </Text>
+            </View>
+          </View>
+        </If>
 
         {/* Interactive Screen Viewport (supports 1x fit & 2x scrollable zoom) */}
         <View
@@ -736,6 +754,26 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View class="flex-row items-center gap-1.5">
               <View
                 role="button"
+                class={`h-11 px-3 rounded-lg border items-center justify-center active:scale-95 ${
+                  zoomed()
+                    ? "bg-sky-700 border-sky-600"
+                    : "bg-zinc-800 border-zinc-700/80"
+                }`}
+                onPress={() => zoomed.update((v) => !v)}
+              >
+                <Text class="text-xs font-medium text-zinc-100">
+                  {zoomed() ? "2×" : "1×"}
+                </Text>
+              </View>
+              <View
+                role="button"
+                class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
+                onPress={() => requestManualSnapshot()}
+              >
+                <Text class="text-xs font-medium text-zinc-200">{L("remote.sync")}</Text>
+              </View>
+              <View
+                role="button"
                 class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => {
                   triggerInput({ action: "scroll", dy: 5 });
@@ -785,8 +823,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               }`}
               onPress={() => {
                 if (passwordMode()) {
-                  textDraft.set("");
-                  passwordMode.set(false);
+                  batch(() => {
+                    textDraft.set("");
+                    passwordMode.set(false);
+                  });
                 } else {
                   passwordMode.set(true);
                 }
@@ -820,7 +860,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
           </View>
         </View>
-      </Dialog>
-    </If>
+      </If>
+    </Dialog>
   );
 }

@@ -173,6 +173,7 @@ function App() {
       }
     }
     if (noticeTimer) clearTimeout(noticeTimer);
+    const duration = action ? Math.max(7000, noticeDuration(trimmed)) : noticeDuration(trimmed);
     noticeTimer = setTimeout(() => {
       if (store.notice() === msg) {
         batch(() => {
@@ -181,7 +182,7 @@ function App() {
         });
       }
       noticeTimer = null;
-    }, noticeDuration(trimmed));
+    }, duration);
   }
 
   function showPermissionDeniedNotice(msg: string) {
@@ -301,6 +302,18 @@ function App() {
           Boolean(activeSourcesPanel()))),
     () => store.searchOpen() || isActionMenuOpen(),
   );
+
+  // Close the native RemoteScreen <Dialog> whenever a higher-priority pairing/approval/question modal appears,
+  // because <Dialog> renders in a separate native presentation layer above root modals.
+  effect(() => {
+    if (!remoteBridge.remoteScreenOpen()) return;
+    if (
+      remoteBridge.pendingPairLink() ||
+      (!store.asksInPage() && (store.pendingApproval() || store.pendingAskUser()))
+    ) {
+      remoteBridge.remoteScreenOpen.set(false);
+    }
+  });
 
   registerMobileBackHandler({
     mobile,
@@ -889,10 +902,11 @@ function App() {
   } as const;
 
   function setPermissionMode(next: "ask" | "readonly" | "auto") {
-    store.permissionMode.set(next);
-    // The phone's own command says so afterwards
-    store.isReadonlyFromPhone.set(false);
-    store.isReadonlyFromPhone.set(false);
+    batch(() => {
+      store.permissionMode.set(next);
+      // The phone's own command says so afterwards
+      store.isReadonlyFromPhone.set(false);
+    });
     clearSessionApprovals();
     showNotice(tr(store.locale(), PERMISSION_DESC[next]));
   }

@@ -251,6 +251,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     return (
       <View
         role="button"
+        accessibilityState={{ selected: selected() }}
         class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
           selected() ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
         }`}
@@ -495,6 +496,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     ref={(el: InputRef) => {
                       searchInputRef = el;
                     }}
+                    accessibilityLabel={L("settings.searchPlaceholder")}
                     class="flex-1 text-xs text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}

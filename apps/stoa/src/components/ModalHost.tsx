@@ -1,4 +1,4 @@
-import { safeArea, Scroll, Text, View } from "nsh";
+import { batch, safeArea, Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { tr } from "../i18n";
@@ -231,7 +231,13 @@ export function ModalHost(props: ModalHostProps) {
           The offer to undo stays for a while */}
       <If when={Boolean(store.notice()) || Boolean(store.undoOffer())}>
         <View
-          class={`absolute flex-col gap-2 ${desktop ? "top-14 right-5 items-end" : "left-14 right-14 items-center"}`}
+          class={`absolute flex-col gap-2 ${
+            desktop
+              ? "top-14 right-5 items-end"
+              : store.noticeAction()
+                ? "left-4 right-4 items-center"
+                : "left-14 right-14 items-center"
+          }`}
           style={{
             zIndex: Z_LAYER.TOAST,
             pointerEvents: "box-none",
@@ -260,8 +266,10 @@ export function ModalHost(props: ModalHostProps) {
               isFailure={store.isNoticeFailure}
               action={store.noticeAction}
               onPress={() => {
-                store.notice.set("");
-                store.noticeAction.set(null);
+                batch(() => {
+                  store.notice.set("");
+                  store.noticeAction.set(null);
+                });
               }}
             />
           </If>
@@ -289,8 +297,14 @@ export function NoticeCard(props: {
       role={props.isFailure?.() ? "alert" : "status"}
       accessibilityLiveRegion={props.isFailure?.() ? "assertive" : "polite"}
     >
-      <View role="button" class={`${NOTICE_CLASS} active:scale-95 transition-all`} onPress={props.onPress}>
-        <NoticeText text={props.text} isFailure={props.isFailure} />
+      <View class={NOTICE_CLASS}>
+        <View
+          role="button"
+          class="flex-1 min-w-0 flex-row items-center gap-2 active:opacity-80 transition-opacity"
+          onPress={props.onPress}
+        >
+          <NoticeText text={props.text} isFailure={props.isFailure} />
+        </View>
         <If when={Boolean(props.action?.())}>
           <View
             role="button"

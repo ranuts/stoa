@@ -117,7 +117,8 @@
     "prefill": "prefill {{sec}}s",
     "cache": "cache {{n}} tok",
     "ngram": "ngram {{pct}}%",
-    "wall": "{{sec}}s"
+    "wall": "{{sec}}s",
+    "failoverFrom": "Failover ← {{model}}"
   },
   "settings": {
     "cloudVoiceDesc": "Sounds more natural, but sends the reply text to Microsoft. Off: the system voice reads it on this Mac.",

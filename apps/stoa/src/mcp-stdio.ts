@@ -12,6 +12,7 @@ import {
   windowsLauncher,
   type StoaPlatform,
 } from "./platform";
+import { maskSecretsForCloud } from "./secret-mask";
 import type { WebSearchResult } from "./web";
 
 const CHROME_ENDED = "Chrome MCP exited";
@@ -434,7 +435,7 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
     lastSearchDiagnostic = "Chrome MCP not connected";
     return [];
   }
-  const q = query.trim();
+  const q = maskSecretsForCloud(query.trim()).text.trim();
   if (!q) return [];
   lastSearchDiagnostic = "";
 

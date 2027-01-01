@@ -471,30 +471,31 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
   const myGen = ++warmWhisperGen;
   let startPromise: Promise<boolean> | null = null;
   startPromise = (async (): Promise<boolean> => {
-    const isWin = detectPlatform() === "windows";
-    const exe = isWin ? ".exe" : "";
-    const serverBin = await findFirstExisting(
-      [
-        `${getRuntimeWhisperDir()}/whisper-server${exe}`,
-        "/opt/homebrew/bin/whisper-server",
-        "/usr/local/bin/whisper-server",
-        "/usr/bin/whisper-server",
-        `whisper-server${exe}`,
-      ],
-      ["--help"],
-    );
-    if (!serverBin || myGen !== warmWhisperGen) return false;
-
-    stopWarmWhisperServer(true);
-    // Refuse warm server if an unrelated local service already occupies WHISPER_SERVER_PORT
-    const portOccupied = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
-      signal: AbortSignal.timeout(300),
-    }).then(
-      () => true,
-      () => false,
-    );
-    if (portOccupied || myGen !== warmWhisperGen) return false;
     try {
+      const isWin = detectPlatform() === "windows";
+      const exe = isWin ? ".exe" : "";
+      const serverBin = await findFirstExisting(
+        [
+          `${getRuntimeWhisperDir()}/whisper-server${exe}`,
+          "/opt/homebrew/bin/whisper-server",
+          "/usr/local/bin/whisper-server",
+          "/usr/bin/whisper-server",
+          `whisper-server${exe}`,
+        ],
+        ["--help"],
+      );
+      if (!serverBin || myGen !== warmWhisperGen) return false;
+
+      stopWarmWhisperServer(true);
+      // Refuse warm server if an unrelated local service already occupies WHISPER_SERVER_PORT
+      const portOccupied = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
+        signal: AbortSignal.timeout(300),
+      }).then(
+        () => true,
+        () => false,
+      );
+      if (portOccupied || myGen !== warmWhisperGen) return false;
+
       const command = toSpawnCommand(serverBin, [
         "-m",
         modelPath,
@@ -556,6 +557,9 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
     } finally {
       if (warmWhisperStarting === startPromise) {
         warmWhisperStarting = null;
+      }
+      if (!warmWhisperServer && warmWhisperModelPath === modelPath) {
+        warmWhisperModelPath = null;
       }
     }
   })();

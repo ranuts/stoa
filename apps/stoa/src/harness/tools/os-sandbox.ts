@@ -181,12 +181,14 @@ export function buildSeatbeltProfile(
       const ciStartupFiles = caseInsensitiveEre(AI_STARTUP_FILES);
       const ciStartupDirs = AI_STARTUP_DIRS.map((d) => caseInsensitiveEre(regexOf(d))).join("|");
       for (const dir of allowedSubpaths) {
+        const ciDir = caseInsensitiveEre(regexOf(dir));
         lines.push(
-          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${ciGitPath}"))`,
+          `(deny file-write* (regex #"^${ciDir}/(.*/)?${ciGitPath}"))`,
           `(deny file-write* (literal "${escapeSeatbeltString(dir)}/.git"))`,
-          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?${ciGitDir}"))`,
-          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${ciStartupFiles}$"))`,
-          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?(${ciStartupDirs})$"))`,
+          `(deny file-write* (regex #"^${ciDir}/${ciGitDir}"))`,
+          `(deny file-write-create file-write-unlink (regex #"^${ciDir}/(.*/)?${ciGitDir}"))`,
+          `(deny file-write* (regex #"^${ciDir}/(.*/)?${ciStartupFiles}$"))`,
+          `(deny file-write-create file-write-unlink (regex #"^${ciDir}/(.*/)?(${ciStartupDirs})$"))`,
         );
       }
     }

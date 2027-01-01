@@ -20,7 +20,7 @@ import {
 } from "../remote-client";
 import { loadPushAddressSecure, loadSearchApiKeySecure } from "../keychain";
 import { pushAddress } from "../push";
-import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
+import { connectChromeMcp, disconnectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
 import process from "process";
 import type { ModelSpec } from "../inference/models";
 import type { Session } from "../types";
@@ -256,6 +256,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         void connectChromeMcp(() => store.chromeMcpConn.set(null))
           .then((conn) => {
             if (!disposed) store.chromeMcpConn.set(conn);
+            else disconnectChromeMcp();
           })
           .catch(() => undefined);
       }
@@ -482,14 +483,25 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   effect(() => {
     if (!desktop || hooks.mainWindowOpen() || !store.backgroundMode()) return;
     const timer = setTimeout(() => {
-      if (!unloadInFlight && !hooks.mainWindowOpen() && store.runningModelId() && !store.isGenerating()) {
+      if (
+        !unloadInFlight &&
+        !hooks.mainWindowOpen() &&
+        store.runningModelId() &&
+        !store.isGenerating() &&
+        store.startingIds().length === 0
+      ) {
         unloadInFlight = true;
         const unloadedId = store.runningModelId();
         void saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`)
           .catch(() => undefined)
           .finally(() => {
             unloadInFlight = false;
-            if (!hooks.mainWindowOpen() && !store.isGenerating() && store.runningModelId() === unloadedId) {
+            if (
+              !hooks.mainWindowOpen() &&
+              !store.isGenerating() &&
+              store.startingIds().length === 0 &&
+              store.runningModelId() === unloadedId
+            ) {
               hooks.setIdleUnloadedModelId(unloadedId);
               hooks.stopEngine();
             }
@@ -508,6 +520,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         !unloadInFlight &&
         store.runningModelId() &&
         !store.isGenerating() &&
+        store.startingIds().length === 0 &&
         Date.now() - hooks.getLastActivityAt() >= mins * 60_000
       ) {
         unloadInFlight = true;
@@ -515,7 +528,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           const unloadedId = store.runningModelId();
           try {
             await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
-            if (!store.isGenerating() && store.runningModelId() === unloadedId) {
+            if (
+              !store.isGenerating() &&
+              store.startingIds().length === 0 &&
+              store.runningModelId() === unloadedId
+            ) {
               hooks.setIdleUnloadedModelId(unloadedId);
               hooks.stopEngine();
               showNotice(tr(store.locale(), "notices.idleUnloaded", { mins }));

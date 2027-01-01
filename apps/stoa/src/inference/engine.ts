@@ -278,7 +278,7 @@ function downloadFile(
 function stoaModelsDir(): string {
   return process.dataDir
     ? `${process.dataDir}/models`
-    : `${safeHomedir() ?? "."}/Library/Application Support/Stoa/models`;
+    : `${safeHomedir() || "."}/Library/Application Support/Stoa/models`;
 }
 
 /** Several repositories call their file just `mmproj-BF16.gguf`, which says nothing in a shared folder. */

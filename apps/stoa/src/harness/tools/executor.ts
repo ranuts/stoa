@@ -29,8 +29,9 @@ function isInsideWorkspace(targetPath: string, workspaceDir: string): boolean {
   const w = norm(workspaceDir);
   if (!t || !w) return false;
   const isWindowsDrive = /^[A-Za-z]:\//.test(t) || /^[A-Za-z]:\//.test(w);
-  const a = isWindowsDrive ? t.toLowerCase() : t;
-  const b = isWindowsDrive ? w.toLowerCase() : w;
+  const caseFold = isWindowsDrive || detectPlatform() === "macos";
+  const a = caseFold ? t.toLowerCase() : t;
+  const b = caseFold ? w.toLowerCase() : w;
   return a === b || a.startsWith(`${b}/`);
 }
 

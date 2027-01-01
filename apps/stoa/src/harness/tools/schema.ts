@@ -99,7 +99,7 @@ export function hasDestructiveName(name: string): boolean {
 
 /** What a tool that calls itself read-only cannot begin with. */
 const CHANGING_START_RE =
-  /^(?:add|append|apply|assign|click|create|edit|execute|fill|insert|modify|move|patch|press|put|rename|save|set|submit|type|update|upload|upsert|write)(?![a-z])/;
+  /^(?:add|append|apply|assign|bash|checkout|click|close|commit|create|download|edit|eval|evaluate|exec|execute|export|fill|grant|import|insert|install|invoke|modify|move|navigate|open|patch|press|put|rename|restart|run|save|set|share|shell|sign|spawn|sql|start|stop|submit|trigger|type|update|upload|upsert|write)(?![a-z])/;
 
 const startsWithChange = (name: string): boolean =>
   externalToolName(name)
@@ -123,7 +123,7 @@ function hasDestructiveVerb(name: string): boolean {
 }
 
 const CHANGING_VERBS = new Set(
-  "add append apply assign click create edit execute fill insert modify move patch press put rename save set submit type update upload upsert write".split(
+  "add append apply assign bash checkout click close commit create download edit eval evaluate exec execute export fill grant import insert install invoke modify move navigate open patch press put rename restart run save set share shell sign spawn sql start stop submit trigger type update upload upsert write".split(
     " ",
   ),
 );
@@ -139,17 +139,17 @@ function hasCompoundMutatingVerb(name: string): boolean {
 export function isMutatingTool(name: string): boolean {
   const builtin = getToolDescriptor(name);
   if (builtin) return builtin.mutating;
-  const ann = getMcpToolAnnotations(name);
-  if (ann) {
-    if (ann.destructiveHint === true) return true;
-    if (ann.readOnlyHint === true) return hasDestructiveName(name) || startsWithChange(name) || hasCompoundMutatingVerb(name);
-    if (ann.readOnlyHint === false) return true;
-  }
   if (name.startsWith("chrome__")) {
     return !READ_ONLY_CHROME_MCP_TOOLS.has(name);
   }
   if (name.startsWith("gmail__")) {
     return !READ_ONLY_GMAIL_TOOLS.has(name);
+  }
+  const ann = getMcpToolAnnotations(name);
+  if (ann) {
+    if (ann.destructiveHint === true) return true;
+    if (ann.readOnlyHint === true) return hasDestructiveName(name) || startsWithChange(name) || hasCompoundMutatingVerb(name);
+    if (ann.readOnlyHint === false) return true;
   }
   if (isExternalTool(name)) {
     const ext = externalToolName(name);

@@ -12,6 +12,6 @@ export function trackAskCover(store: AppStore, isCovered: () => boolean, mayHide
     store.overlayActive.set(covered);
     const ask = store.pendingApproval() ?? store.pendingAskUser();
     if (!ask || covered || mayHide() || untracked(store.shownAskIds).includes(ask.id)) return;
-    store.shownAskIds.update((ids) => [...ids, ask.id]);
+    store.shownAskIds.update((ids) => [...ids.slice(-99), ask.id]);
   });
 }

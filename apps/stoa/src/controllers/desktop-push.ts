@@ -104,6 +104,14 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
   const sessionsGate = createSessionsGate(REMOTE_SESSIONS_INTERVAL_MS);
   let lastRemotePushAt = 0;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() =>
+    cleanup(() => {
+      if (remotePushTimer) {
+        clearTimeout(remotePushTimer);
+        remotePushTimer = null;
+      }
+    }),
+  );
   let cachedRemoteOpenKey = "";
   let cachedMessageLimit = 0;
   let cachedBackups = -1;

@@ -79,24 +79,24 @@ export interface MessageListProps {
 /** Height of the fade where messages run under the bars around the list. */
 const EDGE_FADE = 28;
 
-const completedBlockCache = new Map<string, ContentBlock[]>();
+const completedBlockCache = new Map<string, { content: string; blocks: ContentBlock[] }>();
 
 export function parseCompletedBlocksCached(msgId: string, content: string): ContentBlock[] {
   if (!content) return [];
-  const key = `${msgId}:${content.length}:${content.slice(-24)}`;
-  const hit = completedBlockCache.get(key);
-  if (hit) {
+  const hit = completedBlockCache.get(msgId);
+  if (hit && hit.content === content) {
     // True LRU: refresh recency on cache hit
-    completedBlockCache.delete(key);
-    completedBlockCache.set(key, hit);
-    return hit;
+    completedBlockCache.delete(msgId);
+    completedBlockCache.set(msgId, hit);
+    return hit.blocks;
   }
   const parsed = parseContentBlocks(content);
-  if (completedBlockCache.size > 200) {
+  completedBlockCache.delete(msgId);
+  if (completedBlockCache.size >= 200) {
     const oldest = completedBlockCache.keys().next().value;
     if (oldest !== undefined) completedBlockCache.delete(oldest);
   }
-  completedBlockCache.set(key, parsed);
+  completedBlockCache.set(msgId, { content, blocks: parsed });
   return parsed;
 }
 
@@ -199,11 +199,12 @@ export function MessageList(props: MessageListProps) {
     if (at < 0) return;
     visibleLimit.update((n) => Math.max(n, props.messages().length - at));
     // The rows above only exist once this change is laid out
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       const index = untracked(visibleMessages).findIndex((m) => m.id === wanted);
       if (index >= 0) listRef?.scrollToIndex({ index, animated: false });
       props.onJumped?.();
     }, 40);
+    cleanup(() => clearTimeout(timer));
   });
   let lastAutoPageAt = 0;
   const loadEarlierPage = () => {
@@ -815,6 +816,7 @@ export function MessageList(props: MessageListProps) {
                   <View class="w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2">
                     <Input
                       autoFocus
+                      accessibilityLabel={tr(currentLocale(), "task.editRequest")}
                       class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                       multiline
                       value={editingDraft()}
@@ -1036,7 +1038,9 @@ export function MessageList(props: MessageListProps) {
                             <Tooltip>
                               {[
                                 msg().failoverFrom && !msg().routeReason
-                                  ? `Failover ← ${friendlyModelName(msg().failoverFrom ?? "")}`
+                                  ? tr(currentLocale(), "metrics.failoverFrom", {
+                                      model: friendlyModelName(msg().failoverFrom ?? ""),
+                                    })
                                   : msg().routeReason
                                     ? msg().routeReason
                                     : "",

@@ -60,20 +60,38 @@ export function createReplyActions(opts: {
       offer,
       done: reply.commit ?? null,
     };
-    store.workActions.update((all) => ({ ...all, [messageId]: actions }));
+    store.workActions.update((all) => {
+      const next = { ...all, [messageId]: actions };
+      const keys = Object.keys(next);
+      if (keys.length > 100) {
+        for (const k of keys.slice(0, keys.length - 100)) delete next[k];
+      }
+      return next;
+    });
   }
+
+  const undoing = new Set<string>();
 
   /** Puts one file, or all of them, back as they were, and returns what to tell the user. */
   async function undo(sessionId: string, messageId: string, path?: string): Promise<Told> {
-    const found = await find(sessionId, messageId);
-    if (found) await loadBackupsOf(found.reply);
-    const files = (found ? undoable(found.reply) : []).filter((f) => path === undefined || f.path === path);
-    let ok = 0;
-    for (const file of files) if (await undoFile(file)) ok++;
-    await look(sessionId, messageId);
-    if (files.length === 0) return failure("commit.nothingToUndo");
-    const failed = files.length - ok;
-    return failed > 0 ? failure("task.undoPartial", { ok, failed }) : { text: L("task.undone", { count: ok }) };
+    const lockKey = `${messageId}:${path ?? "*"}`;
+    if (undoing.has(lockKey) || (path !== undefined && undoing.has(`${messageId}:*`))) {
+      return failure("commit.stillRunning");
+    }
+    undoing.add(lockKey);
+    try {
+      const found = await find(sessionId, messageId);
+      if (found) await loadBackupsOf(found.reply);
+      const files = (found ? undoable(found.reply) : []).filter((f) => path === undefined || f.path === path);
+      let ok = 0;
+      for (const file of files) if (await undoFile(file)) ok++;
+      await look(sessionId, messageId).catch(() => undefined);
+      if (files.length === 0) return failure("commit.nothingToUndo");
+      const failed = files.length - ok;
+      return failed > 0 ? failure("task.undoPartial", { ok, failed }) : { text: L("task.undone", { count: ok }) };
+    } finally {
+      undoing.delete(lockKey);
+    }
   }
 
   const saveDone = (sessionId: string, messageId: string, commit: CommitDone) =>
@@ -119,7 +137,7 @@ export function createReplyActions(opts: {
       return failure("commit.failed", { error: reasonOf(err) });
     } finally {
       committing.delete(messageId);
-      await look(sessionId, messageId);
+      await look(sessionId, messageId).catch(() => undefined);
     }
   }
 

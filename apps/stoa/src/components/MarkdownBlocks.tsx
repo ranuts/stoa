@@ -119,7 +119,14 @@ export function parseWorkspaceFileLink(
   ) {
     return null;
   }
-  let cleaned = raw.startsWith("file://") ? decodeURIComponent(raw.slice(7)) : raw;
+  let cleaned = raw;
+  if (raw.startsWith("file://")) {
+    try {
+      cleaned = decodeURIComponent(raw.slice(7));
+    } catch {
+      cleaned = raw.slice(7);
+    }
+  }
   let line: number | undefined;
   const hashIdx = cleaned.lastIndexOf("#");
   if (hashIdx > 0) {
@@ -202,7 +209,10 @@ export function renderInlineRuns(
                 </Text>
               );
             }
-            const targetUrl = r.url && r.url !== "https://pending" ? r.url : null;
+            const safeExternalUrl =
+              r.url && r.url !== "https://pending" && /^(?:https?:\/\/|mailto:)/i.test(r.url.trim())
+                ? r.url.trim()
+                : null;
             const displayLinkText = (() => {
               if (!/^https?:\/\//i.test(r.text)) return r.text;
               try {
@@ -217,8 +227,8 @@ export function renderInlineRuns(
             })();
             return (
               <Link
-                href={targetUrl}
-                disabled={!targetUrl}
+                href={safeExternalUrl}
+                disabled={!safeExternalUrl}
                 class="align-text-bottom hover:opacity-80"
               >
                 <Text class="font-medium text-accent hover:underline">{displayLinkText}</Text>
@@ -353,43 +363,41 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             if (!isCodeBlock() || isActiveTailBlock() || isDiffLang()) return [];
             return tokenizeCode(displayCode(), codeBlock().lang);
           });
+          const tableLayout = computed(() => {
+            const b = block();
+            if (b.type !== "table") return null;
+            const headerRuns = b.headers.map((h) => parseInlineRuns(h));
+            const rowRuns = b.rows.map((r) => r.map((c) => parseInlineRuns(c)));
+            const colWidths = computeWidthsFromRuns(headerRuns, rowRuns);
+            const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
+            return { headers: b.headers, rows: b.rows, headerRuns, rowRuns, colWidths, totalWidth, colCount: colWidths.length };
+          });
           const renderNonCode = () => {
             const b = block();
             if (b.type === "table") {
-              const headerRuns = b.headers.map((h) => parseInlineRuns(h));
-              const rowRuns = b.rows.map((r) => r.map((c) => parseInlineRuns(c)));
-              const colWidths = computeWidthsFromRuns(headerRuns, rowRuns);
-              const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
-              const colCount = colWidths.length;
+              const tbl = tableLayout();
+              if (!tbl) return null;
               return (
                 // As wide as its columns: any wider, it would end in an empty tinted area
                 <View
                   class="relative self-start max-w-full rounded-2xl bg-secondary/65 overflow-hidden"
-                  style={{ width: totalWidth }}
+                  style={{ width: tbl.totalWidth }}
                 >
-                  <View
-                    role="button"
-                    accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
-                    class={`absolute top-0 right-0 z-10 ${isDesktop ? "w-8 h-8" : "w-11 h-11"} rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
-                    onPress={() =>
-                      triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(b.headers, b.rows))
+                  <TableCopyButton
+                    locale={() => props.locale?.() ?? "en"}
+                    isCopied={() => copiedBlockKey() === `tbl-${blockIdx()}`}
+                    onCopy={() =>
+                      triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(tbl.headers, tbl.rows))
                     }
-                  >
-                    <If
-                      when={copiedBlockKey() === `tbl-${blockIdx()}`}
-                      else={<Icon name="copy" size={12} tone="muted" />}
-                    >
-                      <Text class="text-xs font-semibold text-accent">✓</Text>
-                    </If>
-                  </View>
+                  />
                   <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
-                    <View class="flex-col" style={{ width: totalWidth }}>
+                    <View class="flex-col" style={{ width: tbl.totalWidth }}>
                       <View class="flex-row bg-secondary border-b border-border">
-                        <Each of={headerRuns} key="index">
+                        <Each of={tbl.headerRuns} key="index">
                           {(runs, colIdx) => (
                             <View
-                              class={`shrink-0 px-3 py-2 ${colIdx() === colCount - 1 ? "pr-11" : ""}`}
-                              style={{ width: colWidths[colIdx()] ?? 112 }}
+                              class={`shrink-0 px-3 py-2 ${colIdx() === tbl.colCount - 1 ? "pr-11" : ""}`}
+                              style={{ width: tbl.colWidths[colIdx()] ?? 112 }}
                             >
                               {renderInlineRuns(
                                 runs(),
@@ -401,18 +409,18 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           )}
                         </Each>
                       </View>
-                      <Each of={rowRuns} key="index">
+                      <Each of={tbl.rowRuns} key="index">
                         {(row, rowIdx) => (
                           <View
                             class={`flex-row ${
                               rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
-                            } ${rowIdx() < rowRuns.length - 1 ? "border-b border-border" : ""}`}
+                            } ${rowIdx() < tbl.rowRuns.length - 1 ? "border-b border-border" : ""}`}
                           >
                             <Each of={row()} key="index">
                               {(cellRuns, colIdx) => (
                                 <View
                                   class="shrink-0 px-3 py-2"
-                                  style={{ width: colWidths[colIdx()] ?? 112 }}
+                                  style={{ width: tbl.colWidths[colIdx()] ?? 112 }}
                                 >
                                   {renderInlineRuns(
                                     cellRuns(),
@@ -676,7 +684,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <If when={isFolded()}>
                     <View
                       role="button"
-                      class="px-3.5 py-1.5 border-t border-border/50 bg-secondary/95 hover:bg-muted/80 items-center justify-center transition-colors"
+                      class={`px-3.5 py-1.5 border-t border-border/50 bg-secondary/95 hover:bg-muted/80 items-center justify-center transition-colors ${mobileBtnCls}`}
                       onPress={() =>
                         foldedBlocks.update((prev) => ({
                           ...prev,
@@ -698,3 +706,18 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
       </View>
     );
   }
+
+function TableCopyButton(props: { locale: () => Locale; isCopied: () => boolean; onCopy: () => void }) {
+  return (
+    <View
+      role="button"
+      accessibilityLabel={tr(props.locale(), "a11y.copyTable")}
+      class={`absolute top-0 right-0 z-10 ${isDesktop ? "w-8 h-8" : "w-11 h-11"} rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+      onPress={props.onCopy}
+    >
+      <If when={props.isCopied()} else={<Icon name="copy" size={12} tone="muted" />}>
+        <Text class="text-xs font-semibold text-accent">✓</Text>
+      </If>
+    </View>
+  );
+}

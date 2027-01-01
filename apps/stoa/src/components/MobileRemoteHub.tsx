@@ -69,6 +69,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     <View class="flex-row items-center gap-2 pt-2">
       <Input
         autoFocus
+        accessibilityLabel={L("remote.renamePlaceholder")}
         class="flex-1 min-w-0 h-11 px-3 rounded-xl bg-secondary border border-input text-sm text-foreground placeholder:text-muted-foreground"
         placeholder={L("remote.renamePlaceholder")}
         value={nameDraft()}

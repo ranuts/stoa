@@ -671,10 +671,17 @@
     @media (hover: none), (max-width: 820px) {
       .sb-thread-tools { display: inline-flex; }
       .sb-mini-btn { width: 44px; height: 44px; }
+      .msg-action-btn { min-height: 44px; padding: 0 12px; }
+      .md-code-copy { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+      .composer-plus { width: 44px; height: 44px; }
+      .model-pill { min-height: 44px; padding: 0 12px; }
+      .composer-send { width: 44px; height: 44px; }
+      .composer-chip button { min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; margin: -6px -4px -6px 0; }
     }
 
     @media (max-width: 820px) {
       .wb-sidebar { position: fixed; top: 0; left: 0; bottom: 0; padding-top: env(safe-area-inset-top, 0px); margin-left: 0 !important; transform: translateX(-100%); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2); }
+      .sb-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
       .wb-shell.mobile-sidebar-open .wb-sidebar { transform: translateX(0); }
       .wb-shell.mobile-sidebar-open .wb-backdrop { display: block; }
       .tb-icon-btn.tb-collapsed-only { display: inline-flex; }

@@ -11,21 +11,34 @@ export interface CommitHost {
 }
 
 /** What the project's own programs could do is switched off while only looking. */
-const LOOKING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+function lookingArgsFor(root: string): string[] {
+  const nullHooks = /^[A-Za-z]:[\\/]/.test(root) ? "NUL" : "/dev/null";
+  return ["-c", `core.hooksPath=${nullHooks}`, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+}
 const QUIET = ["GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "LC_ALL=C"];
 const MAX_REASON_CHARS = 400;
 
 const literal = (files: readonly string[]): string[] => files.map((f) => `:(top,literal)${f}`);
 
+const normalizeCommitPath = (p: string): string => p.replaceAll("\\", "/").replace(/\/+$/, "");
+const isAbsolutePath = (p: string): boolean => p.startsWith("/") || /^[A-Za-z]:\//.test(p);
+
 /** The path within the project, or null when it lies elsewhere. */
 function pathIn(project: Project, folder: string, path: string): string | null {
-  const dir = folder.replace(/\/+$/, "");
-  const inDir = path.startsWith("/") ? path : `${dir}/${path.replace(/^\.\//, "")}`;
+  const dir = normalizeCommitPath(folder);
+  const normPath = path.replaceAll("\\", "/");
+  const inDir = isAbsolutePath(normPath)
+    ? normPath
+    : `${dir}/${normPath.replace(/^\.\//, "")}`;
   // The folder may be named through a link, and git gives the real place
-  const real = `${project.root}/${project.prefix}`.replace(/\/+$/, "");
-  const whole = inDir.startsWith(`${dir}/`) ? `${real}${inDir.slice(dir.length)}` : inDir;
-  return whole.startsWith(`${project.root}/`) && !whole.split("/").includes("..")
-    ? whole.slice(project.root.length + 1)
+  const realRoot = normalizeCommitPath(project.root);
+  const realPrefix = normalizeCommitPath(project.prefix).replace(/^\/+/, "");
+  const real = realPrefix ? `${realRoot}/${realPrefix}` : realRoot;
+  const isWin = /^[A-Za-z]:\//.test(realRoot) || /^[A-Za-z]:\//.test(dir);
+  const cmp = (s: string) => (isWin ? s.toLowerCase() : s);
+  const whole = cmp(inDir).startsWith(`${cmp(dir)}/`) ? `${real}${inDir.slice(dir.length)}` : inDir;
+  return cmp(whole).startsWith(`${cmp(realRoot)}/`) && !whole.split("/").includes("..")
+    ? whole.slice(realRoot.length + 1)
     : null;
 }
 
@@ -43,7 +56,7 @@ export function branchNameFor(message: string): string {
 /** Commits what a reply changed, and opens a pull request of it. */
 export function createCommits(host: CommitHost) {
   const ask = async (root: string, args: string[]): Promise<string | null> => {
-    const res = await host.run("git", ["-C", root, ...LOOKING, ...args], QUIET, root);
+    const res = await host.run("git", ["-C", root, ...lookingArgsFor(root), ...args], QUIET, root);
     return res.code === 0 ? res.stdout : null;
   };
   /** As the user would run it: with their name, their signature and the project's hooks. */

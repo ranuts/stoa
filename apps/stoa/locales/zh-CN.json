@@ -117,7 +117,8 @@
     "prefill": "首字 {{sec}}s",
     "cache": "缓存 {{n}}",
     "ngram": "加速命中 {{pct}}%",
-    "wall": "共 {{sec}}s"
+    "wall": "共 {{sec}}s",
+    "failoverFrom": "已切换自 {{model}}"
   },
   "settings": {
     "cloudVoiceDesc": "音色更自然，但会把回复内容发送给微软；关闭时由本机系统语音朗读。",

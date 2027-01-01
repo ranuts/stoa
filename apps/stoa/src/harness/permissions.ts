@@ -1,7 +1,6 @@
 import * as fs from "fs/promises";
-import os from "os";
 import { spawn } from "process";
-import { isDesktopPlatform, safeHomedir } from "../platform";
+import { detectPlatform, safeHomedir } from "../platform";
 
 export type PermissionId =
   | "chrome_data"
@@ -46,7 +45,7 @@ function isPermissionDeniedError(err: unknown): boolean {
 export async function checkSystemPermissions(
   workspaceDir?: string,
 ): Promise<SystemPermissionStatus[]> {
-  if (!isDesktopPlatform()) return [];
+  if (detectPlatform() !== "macos") return [];
   const home = safeHomedir();
   if (!home) return [];
 
@@ -96,7 +95,7 @@ export async function checkSystemPermissions(
 }
 
 export async function openSystemPermissionSettings(url: string): Promise<void> {
-  if (!isDesktopPlatform()) return;
+  if (detectPlatform() !== "macos") return;
   const allowedUrls = new Set<string>(Object.values(MACOS_PRIVACY_URLS));
   if (!allowedUrls.has(url)) return;
   try {

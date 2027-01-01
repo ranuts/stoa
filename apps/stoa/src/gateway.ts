@@ -568,6 +568,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       activeE2eeKey = null;
       activePairPin.set(null);
       gatewayRelayStatus.set(null);
+      relayMessageLimit.set(RELAY_MESSAGE_CHARS);
       activeGatewayLanIp.set(null);
       activeGatewayHostName = null;
       activeRelayOrigin = null;
@@ -592,8 +593,13 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     if (gatewayReady) {
       try {
         const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1500) });
+        if (gatewayChild !== child || childExited) {
+          stopThisGateway();
+          throw new Error(`Stoa Gateway was stopped during startup on :${port}`);
+        }
         if (res.ok) return `http://127.0.0.1:${port}/v1`;
-      } catch {
+      } catch (err) {
+        if (gatewayChild !== child || childExited) throw err;
         // wait for listen
       }
     }
