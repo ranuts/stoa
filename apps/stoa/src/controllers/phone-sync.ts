@@ -34,9 +34,18 @@ export function registerPhoneSync(
   let runningBefore: readonly string[] | null = null;
   let followedUrl = "";
   /** Tests the link to the paired desktop now rather than at its next turn. */
-  let checkRemoteLink: (() => void) | null = null;
+  let checkRemoteLink: ((awayMs?: number) => void) | null = null;
+  let pauseRemoteLink: (() => void) | null = null;
+  let backgroundedAt = 0;
   effect(() => {
-    if (lifecycle() === "active") checkRemoteLink?.();
+    if (lifecycle() === "active") {
+      const awayMs = backgroundedAt > 0 ? Date.now() - backgroundedAt : 0;
+      backgroundedAt = 0;
+      checkRemoteLink?.(awayMs);
+    } else {
+      if (backgroundedAt === 0) backgroundedAt = Date.now();
+      pauseRemoteLink?.();
+    }
   });
 
   let wasPaired = false;
@@ -355,10 +364,12 @@ export function registerPhoneSync(
           );
         },
       });
-      checkRemoteLink = connection.check;
+      checkRemoteLink = (awayMs = 0) => connection.check(awayMs);
+      pauseRemoteLink = () => connection.pause?.();
       cleanup(() => {
         disposed = true;
         checkRemoteLink = null;
+        pauseRemoteLink = null;
         connection.close();
       });
       return;
@@ -369,6 +380,9 @@ export function registerPhoneSync(
     let stateVersion = "";
     let held: HeldRemoteState = {};
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let inFlightAbort: AbortController | null = null;
+    let pollGen = 0;
+    let consecutiveFailures = 0;
     const poll = async () => {
       if (cancelled) return;
       timer = null;
@@ -378,6 +392,9 @@ export function registerPhoneSync(
         return;
       }
       paused = false;
+      const gen = ++pollGen;
+      const ac = new AbortController();
+      inFlightAbort = ac;
       let nextDelay = 1200;
       try {
         if (untracked(() => store.remoteStateStale())) {
@@ -385,8 +402,10 @@ export function registerPhoneSync(
           held = {};
           store.remoteStateStale.set(false);
         }
-        const res = await fetchRemoteDesktopStatus(cfg, stateVersion, held);
-        if (cancelled) return;
+        const res = await fetchRemoteDesktopStatus(cfg, stateVersion, held, ac.signal);
+        if (cancelled || gen !== pollGen) return;
+        inFlightAbort = null;
+        consecutiveFailures = 0;
         if (res.state) stateVersion = res.version ?? "";
         store.remoteConnected.set(true);
         store.remoteLastError.set("");
@@ -395,7 +414,11 @@ export function registerPhoneSync(
         applySnapshot(res.state);
         if (store.isGenerating()) nextDelay = 350;
       } catch (err) {
-        if (!cancelled) store.remoteConnected.set(false);
+        if (inFlightAbort === ac) inFlightAbort = null;
+        // Aborted intentionally on background pause or immediate foreground re-probe
+        if (cancelled || gen !== pollGen || ac.signal.aborted) return;
+        consecutiveFailures += 1;
+        store.remoteConnected.set(false);
         if (err instanceof RemoteHttpError && (err.status === 401 || err.status === 403)) {
           cancelled = true;
           store.remoteLastError.set(
@@ -413,33 +436,46 @@ export function registerPhoneSync(
           );
           return;
         }
-        if (!cancelled) {
-          const host = formatDisplayRemoteHost(cfg.url).host || cfg.url;
-          store.remoteLastError.set(tr(store.locale(), "mobileNav.errorUnreachable", { host }));
-        }
-        nextDelay = 2500;
+        const host = formatDisplayRemoteHost(cfg.url).host || cfg.url;
+        store.remoteLastError.set(tr(store.locale(), "mobileNav.errorUnreachable", { host }));
+        nextDelay = consecutiveFailures === 1 ? 800 : 2500;
       }
-      if (!cancelled) {
+      if (!cancelled && gen === pollGen) {
         timer = setTimeout(() => void poll(), nextDelay);
       }
     };
     void poll();
-    checkRemoteLink = () => {
-      if (paused) {
-        paused = false;
-        void poll();
-        return;
+    pauseRemoteLink = () => {
+      paused = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
       }
-      // Without a timer a request is under way already
-      if (!timer) return;
-      clearTimeout(timer);
+      if (inFlightAbort) {
+        inFlightAbort.abort();
+        inFlightAbort = null;
+      }
+    };
+    checkRemoteLink = () => {
+      paused = false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      // Abort any zombie fetch frozen during backgrounding so resume probes immediately at 0ms
+      if (inFlightAbort) {
+        inFlightAbort.abort();
+        inFlightAbort = null;
+      }
       void poll();
     };
     cleanup(() => {
       disposed = true;
       checkRemoteLink = null;
+      pauseRemoteLink = null;
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (inFlightAbort) inFlightAbort.abort();
     });
   });
 }

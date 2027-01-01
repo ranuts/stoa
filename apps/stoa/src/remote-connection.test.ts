@@ -455,3 +455,28 @@ test("on Wi-Fi a computer that is away or no longer knows the phone is reported 
   globalThis.fetch = (async () => Response.json(strangers)) as typeof fetch;
   expect(await failure(fetchRemoteScreenFrame(onWifi))).toBe(zh.remoteProblem.screenUnreadable);
 });
+
+test("after a healthy socket drops, the first reconnect fires quickly without full backoff", async () => {
+  const { changes } = connect();
+  await wait(80);
+  const [first] = FakeSocket.all;
+  first.dispatchEvent(Object.assign(new Event("close"), { code: 1006 }));
+  await wait(250);
+  expect(FakeSocket.all.length).toBe(2);
+  expect(changes).toEqual([true, false, true]);
+});
+
+test("pausing while backgrounded suppresses retry churn and returning after >=15s replaces a dead socket within 500ms", async () => {
+  const { connection, changes } = connect();
+  await wait(80);
+  const [dead] = FakeSocket.all;
+  connection.pause?.();
+  FakeSocket.answers = (sock, message) => {
+    if (sock !== dead && message === "ping") setTimeout(() => sock.say("pong"), 20);
+  };
+  // Returning after 20s away must probe aggressively (350ms) and swap in a fresh socket quickly
+  connection.check(20_000);
+  await wait(500);
+  expect(changes).toEqual([true]);
+  expect(FakeSocket.all.map((s) => s.readyState)).toEqual([2, 1]);
+});

@@ -324,12 +324,19 @@ export function remoteProblemOf(err: unknown): RemoteProblem {
 
 const PING_INTERVAL_MS = 30_000;
 const PONG_TIMEOUT_MS = 10_000;
+/** TCP/TLS/WS handshake cap so a hung SYN on Wi-Fi↔5G handoff recovers fast instead of waiting 40s. */
+const HANDSHAKE_TIMEOUT_MS = 6_000;
 /** The first state may be 2 MB, and the answer to a ping waits behind it on a slow network. */
 const FIRST_ANSWER_TIMEOUT_MS = 40_000;
 /** Somebody is looking at the phone, and a socket that died in the background still counts as open. */
-const RETURN_PONG_TIMEOUT_MS = 2500;
-const MIN_BACKOFF_MS = 1500;
-const MAX_BACKOFF_MS = 20_000;
+const RETURN_PONG_TIMEOUT_MS = 900;
+/** After >=15s in background mobile OS/NAT usually dropped the TCP socket; race a spare almost immediately. */
+const AWAY_FAST_PROBE_MS = 15_000;
+const RETURN_AWAY_PONG_TIMEOUT_MS = 350;
+/** First reconnect after a previously open socket drops (e.g. OS sleep kill): near-instant. */
+const FIRST_DROP_RETRY_MS = 120;
+const MIN_BACKOFF_MS = 800;
+const MAX_BACKOFF_MS = 12_000;
 
 /** Until the whole state comes, after a part could not be used. */
 const ASK_ALL_AGAIN_MS = 5000;
@@ -346,7 +353,9 @@ interface RelayLink {
 
 export interface RemoteConnection {
   /** For the moment the app comes back to the foreground: tests the socket at once, and replaces a dead one. */
-  check: () => void;
+  check: (awayMs?: number) => void;
+  /** Pauses background ping/retry churn while the app is not active without dropping an open socket. */
+  pause?: () => void;
   close: () => void;
 }
 
@@ -364,6 +373,7 @@ export function connectRemoteDesktopWs(
   },
 ): RemoteConnection {
   let closed = false;
+  let paused = false;
   let link: RelayLink | null = null;
   /** Opened because `link` is silent, which a slow network also causes: the first of the two to deliver stays. */
   let spare: RelayLink | null = null;
@@ -463,9 +473,17 @@ export function connectRemoteDesktopWs(
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
     failPendingCommands(new UnconfirmedError(tr(locale, "remoteProblem.connectionLost")));
     handlers.onConnectionChange?.(false);
+    if (paused) {
+      // Do not escalate backoff or surface transient background failures while the phone is asleep;
+      // check() reconnects at 0ms when the user brings the app back to the foreground.
+      backoffMs = MIN_BACKOFF_MS;
+      return;
+    }
     if (!wasOpen) void explainFailure();
-    const wait = backoffMs + Math.floor(Math.random() * 400);
-    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+    const wait = wasOpen
+      ? FIRST_DROP_RETRY_MS
+      : backoffMs + Math.floor(Math.random() * 250);
+    if (!wasOpen) backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
     retryTimer = setTimeout(connectNow, wait);
   };
 
@@ -594,16 +612,31 @@ export function connectRemoteDesktopWs(
     }
     const own: RelayLink = { ws, isOpen: false, hasState: false, pingedAt: 0 };
     const isLive = () => own === link || own === spare;
-    expectAnswer(own, FIRST_ANSWER_TIMEOUT_MS, () => lose(own.isOpen));
+    // Short handshake timeout while CONNECTING; once open, upgrade to FIRST_ANSWER_TIMEOUT_MS for large state.
+    expectAnswer(own, HANDSHAKE_TIMEOUT_MS, () => {
+      if (own === spare && link) {
+        spare = null;
+        end(own);
+        const last = link;
+        expectAnswer(last, PONG_TIMEOUT_MS, () => lose(last.isOpen));
+      } else {
+        lose(own.isOpen);
+      }
+    });
     ws.addEventListener("open", () => {
       if (!isLive()) return;
       own.isOpen = true;
-      if (own === link) {
+      expectAnswer(own, FIRST_ANSWER_TIMEOUT_MS, () => lose(own.isOpen));
+      if (own === spare && link && !link.isOpen) {
+        // Primary link was a frozen handshake from before backgrounding; promote spare immediately.
+        keepOnly(own);
+      } else if (own === link) {
         keepActive(own);
         handlers.onConnectionChange?.(true);
       }
       ping(own);
       own.pingTimer = setInterval(() => {
+        if (paused) return;
         // One that still waits for an answer keeps its limit
         if (own.answerTimer === undefined) expectAnswer(own, PONG_TIMEOUT_MS, openSpare);
         ping(own);
@@ -656,23 +689,40 @@ export function connectRemoteDesktopWs(
   connectNow();
 
   return {
-    check: () => {
+    pause: () => {
       if (closed) return;
+      paused = true;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      if (link) {
+        clearTimeout(link.answerTimer);
+        link.answerTimer = undefined;
+      }
+      end(spare);
+      spare = null;
+    },
+    check: (awayMs = 0) => {
+      if (closed) return;
+      paused = false;
+      backoffMs = MIN_BACKOFF_MS;
       if (link) {
         // One from before the app was left may have died as well
         end(spare);
         spare = null;
-        backoffMs = MIN_BACKOFF_MS;
         if (link.isOpen) {
-          expectAnswer(link, RETURN_PONG_TIMEOUT_MS, openSpare);
+          const probeLimit = awayMs >= AWAY_FAST_PROBE_MS ? RETURN_AWAY_PONG_TIMEOUT_MS : RETURN_PONG_TIMEOUT_MS;
+          expectAnswer(link, probeLimit, openSpare);
           ping(link);
         } else {
-          // Half-open handshake frozen by OS backgrounding — open a fresh socket right away
-          openSpare();
+          // Half-open handshake frozen by OS backgrounding — replace with a fresh socket right away
+          const stale = link;
+          link = null;
+          end(stale);
+          connectNow();
         }
-      } else if (retryTimer !== undefined) {
+      } else {
         clearTimeout(retryTimer);
-        backoffMs = MIN_BACKOFF_MS;
+        retryTimer = undefined;
         connectNow();
       }
     },
@@ -921,11 +971,26 @@ async function requestRemote(
 ): Promise<Response> {
   const { base, key } = splitRemoteUrl(cfg.url);
   const ident = await getMobileClientIdentity();
-  const deadline = AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
   const request: RequestInit = {
     ...init,
     redirect: "manual",
-    signal: deadline,
+    signal: controller.signal,
     headers: {
       Authorization: `Bearer ${cfg.token}`,
       "X-Stoa-Client-Id": ident.id,
@@ -940,9 +1005,12 @@ async function requestRemote(
     return await fetch(`${base}${path}`, request);
   } catch (err) {
     const isCommand = init?.method === "POST";
-    const text = tr(locale, isCommand && deadline.aborted ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable");
+    const text = tr(locale, isCommand && timedOut ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable");
     // The connection may also have broken after the command was through
     throw isCommand ? new UnconfirmedError(text, { cause: err }) : new Error(text, { cause: err });
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -988,6 +1056,7 @@ export async function fetchRemoteDesktopStatus(
   cfg: RemoteDesktopConfig,
   knownVersion = "",
   held: HeldRemoteState = {},
+  signal?: AbortSignal,
 ): Promise<{
   ok: boolean;
   lanIp: string | null;
@@ -1008,9 +1077,10 @@ export async function fetchRemoteDesktopStatus(
     "/stoa/v1/status",
     {
       method: "GET",
+      signal,
       headers: { ...(knownVersion ? { "X-Stoa-State": knownVersion } : {}), "X-Stoa-Has": describeHeld(held), "X-Stoa-Reads": "session-parts" },
     },
-    4000,
+    3500,
   );
   const state = await openRemoteState(cfg, res.state, held);
   return {

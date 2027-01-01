@@ -2562,8 +2562,10 @@ var RELAY_ORIGIN = trimSlash(config.relayOrigin);
 var { relaySecret: RELAY_SECRET, relayRoomId: ROOM_ID, desktopSecret: DESKTOP_SECRET } = config;
 var PING_INTERVAL_MS = 30000;
 var PONG_TIMEOUT_MS = 1e4;
-var MIN_BACKOFF_MS = 2000;
-var MAX_BACKOFF_MS = 30000;
+var HANDSHAKE_TIMEOUT_MS = 1e4;
+var FIRST_DROP_RETRY_MS = 250;
+var MIN_BACKOFF_MS = 1000;
+var MAX_BACKOFF_MS = 15000;
 var SCREEN_IDLE_MS = 180000;
 var isRelayConfigured = Boolean(RELAY_ORIGIN && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY);
 var ws = null;
@@ -2838,6 +2840,7 @@ function receive2(sock, raw) {
 }
 var backoffMs = MIN_BACKOFF_MS;
 var reconnectTimer;
+var handshakeTimer;
 var pingTimer;
 var pongTimer;
 function connect() {
@@ -2850,7 +2853,19 @@ function connect() {
   ]);
   ws = sock;
   let opened = false;
+  let isGone = false;
+  clearTimeout(handshakeTimer);
+  handshakeTimer = setTimeout(() => {
+    if (opened || isGone)
+      return;
+    try {
+      sock.close();
+    } catch {}
+    onDisconnect(1006);
+  }, HANDSHAKE_TIMEOUT_MS);
   sock.addEventListener("open", () => {
+    clearTimeout(handshakeTimer);
+    handshakeTimer = undefined;
     backoffMs = MIN_BACKOFF_MS;
     opened = true;
     reportRelay("connected");
@@ -2874,11 +2889,12 @@ function connect() {
       reportBadMessage(err);
     }
   });
-  let isGone = false;
   const onDisconnect = (code) => {
     if (isGone)
       return;
     isGone = true;
+    clearTimeout(handshakeTimer);
+    handshakeTimer = undefined;
     stopScreenStream();
     clearInterval(pingTimer);
     clearTimeout(pongTimer);
@@ -2904,7 +2920,7 @@ function connect() {
         });
       }, 0);
     }
-    connectLater();
+    connectLater(opened);
   };
   sock.addEventListener("error", () => {
     if (isGone)
@@ -2918,9 +2934,11 @@ function connect() {
   });
   sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }
-function connectLater() {
-  reconnectTimer = setTimeout(tryConnect, backoffMs);
-  backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+function connectLater(wasOpen = false) {
+  const wait = wasOpen ? FIRST_DROP_RETRY_MS : backoffMs;
+  if (!wasOpen)
+    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  reconnectTimer = setTimeout(tryConnect, wait);
 }
 function tryConnect() {
   try {
