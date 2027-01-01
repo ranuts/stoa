@@ -12,3 +12,4 @@ export * from "./openrouter-oauth";
 export * from "./presets";
 export * from "./router";
 export * from "./stream-guard";
+export * from "./token-estimate";

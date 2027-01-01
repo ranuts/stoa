@@ -1,7 +1,7 @@
 import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
-import "ranui/style";
 import { getTheme, initTheme, setTheme } from "ranui/theme";
+import { DOWNLOADS_PUBLIC } from "./content";
 import { escapeHtml, renderMarkdown, renderMarkdownBlocks } from "./web-markdown";
 import {
   WEB_PROVIDERS,
@@ -494,7 +494,7 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
     abort.signal,
     async (cb) => {
       if (!msg.isPreview) return streamWebCompletion(thread, settings, abort.signal, cb);
-      await streamPreviewDemo(prompt, lang, abort.signal, cb);
+      await streamPreviewDemo(prompt, lang, abort.signal, cb, MOD_KEY);
       return undefined;
     },
     { change: paint, save: saveAndRepaint },
@@ -917,6 +917,11 @@ function renderSettingsModalHtml(): string {
         )}" value="${settings.temperature ?? ""}" />
         <p class="field-help">${escapeHtml(dict.tempHelp)}</p>
       </div>
+      <div>
+        <label class="check-row"><input id="set-thinking" type="checkbox"${
+          settings.enableThinking ? " checked" : ""
+        } /><span>${escapeHtml(lang === "zh" ? "启用深度思考 / 推理过程" : "Enable thinking / reasoning")}</span></label>
+      </div>
       <div class="row-actions">
         <button type="button" class="btn-ink-sm" data-action="save-general">${escapeHtml(
           dict.saveBtn,
@@ -1224,7 +1229,7 @@ function render(): void {
         </div>
         <div class="tb-right">
           <a class="c-download-link" href="/download" aria-label="${escapeHtml(dict.getApp)}" title="${escapeHtml(dict.getApp)}">
-            ${ICONS.download}
+            ${DOWNLOADS_PUBLIC ? ICONS.download : ""}
             <span>${escapeHtml(dict.getApp)}</span>
           </a>
           <span class="c-util-sep" aria-hidden="true"></span>
@@ -1351,6 +1356,9 @@ function captureSettingsFormDrafts(): void {
   const modelEl = document.getElementById("set-model") as HTMLInputElement | null;
   if (modelEl && settings.providerId !== "custom") {
     settings.model = modelEl.value.trim();
+    if (settings.model) {
+      settings.providerModels = { ...settings.providerModels, [settings.providerId]: settings.model };
+    }
   }
   const customUrlEl = document.getElementById("set-custom-url") as HTMLInputElement | null;
   if (customUrlEl) settings.customBaseUrl = customUrlEl.value.trim();
@@ -1363,6 +1371,10 @@ function captureSettingsFormDrafts(): void {
     const raw = tempEl.value.trim();
     const parsed = raw === "" ? NaN : Number(raw);
     settings.temperature = Number.isFinite(parsed) ? Math.min(2, Math.max(0, parsed)) : null;
+  }
+  const thinkingEl = document.getElementById("set-thinking") as HTMLInputElement | null;
+  if (thinkingEl) {
+    settings.enableThinking = thinkingEl.checked;
   }
 }
 
@@ -1477,7 +1489,10 @@ document.addEventListener("click", (e) => {
     const prov = modelBtn.getAttribute("data-select-model") as WebProviderId;
     const model = modelBtn.getAttribute("data-model-name") ?? "";
     settings.providerId = prov;
-    if (prov !== "custom" && model) settings.model = model;
+    if (prov !== "custom" && model) {
+      settings.model = model;
+      settings.providerModels = { ...settings.providerModels, [prov]: model };
+    }
     modelMenuOpen = false;
     saveSettings();
     render();
@@ -1496,7 +1511,7 @@ document.addEventListener("click", (e) => {
     const prov = settingsProvBtn.getAttribute("data-settings-provider") as WebProviderId;
     captureSettingsFormDrafts();
     if (prov !== settings.providerId && prov !== "custom") {
-      settings.model = getProviderPreset(prov).defaultModel;
+      settings.model = settings.providerModels?.[prov] || getProviderPreset(prov).defaultModel;
     }
     settings.providerId = prov;
     render();

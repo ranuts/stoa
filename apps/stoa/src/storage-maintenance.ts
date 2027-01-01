@@ -111,8 +111,8 @@ async function scanFlatDir(
 async function scanDirRecursive(
   dir: string,
   maxDepth = 4,
-): Promise<{ bytes: number; count: number; files: Array<{ path: string; size: number }> }> {
-  const files: Array<{ path: string; size: number }> = [];
+): Promise<{ bytes: number; count: number; files: Array<{ path: string; size: number; mtimeMs: number }> }> {
+  const files: Array<{ path: string; size: number; mtimeMs: number }> = [];
   let bytes = 0;
   const walk = async (cur: string, depth: number): Promise<void> => {
     if (depth < 0) return;
@@ -130,7 +130,7 @@ async function scanDirRecursive(
         await walk(full, depth - 1);
       } else if (st.isFile()) {
         bytes += st.size;
-        files.push({ path: full, size: st.size });
+        files.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
       }
     }
   };
@@ -186,6 +186,8 @@ export async function inspectStorageUsage(
     voice,
     spills,
     traces,
+    artifactsPreview,
+    cliTmp,
     undo,
     composer,
     tmpArtifacts,
@@ -200,6 +202,8 @@ export async function inspectStorageUsage(
     scanFlatDir(`${dataDir}/voice`),
     scanFlatDir(`${dataDir}/spills`),
     scanFlatDir(`${dataDir}/traces`),
+    scanDirRecursive(`${dataDir}/artifacts-preview`, 3),
+    scanDirRecursive(`${dataDir}/tmp`, 3),
     scanFlatDir(`${dataDir}/undo`),
     scanFlatDir(`${dataDir}/composer`),
     customTmpDir !== undefined || isDesktopPlatform()
@@ -251,8 +255,8 @@ export async function inspectStorageUsage(
 
   const modelsBytes = ggufModels.bytes + whisperModels.bytes;
   const modelsCount = modelFiles.length;
-  const tempCacheBytes = voice.bytes + spills.bytes + traces.bytes + tmpArtifacts.bytes;
-  const tempCacheCount = voice.count + spills.count + traces.count + tmpArtifacts.count;
+  const tempCacheBytes = voice.bytes + spills.bytes + traces.bytes + artifactsPreview.bytes + cliTmp.bytes + tmpArtifacts.bytes;
+  const tempCacheCount = voice.count + spills.count + traces.count + artifactsPreview.count + cliTmp.count + tmpArtifacts.count;
   const threadsBytes = threads.bytes + attachments.bytes + composer.bytes + undo.bytes + (indexStat?.size ?? 0) + (indexBackupStat?.size ?? 0);
   const reclaimableBytes = kvSlots.bytes + tempCacheBytes + partModels.bytes;
   const totalBytes = reclaimableBytes + runtimeDir.bytes + modelsBytes + threadsBytes;
@@ -275,6 +279,20 @@ export async function inspectStorageUsage(
     reclaimableBytes,
     totalBytes,
   };
+}
+
+async function removeTree(dir: string, maxDepth = 4): Promise<void> {
+  if (maxDepth < 0) return;
+  const entries = await fs.readdir(dir).catch(() => null);
+  if (!entries) return;
+  for (const name of entries) {
+    const full = `${dir}/${name}`;
+    const st = await fs.stat(full).catch(() => null);
+    if (!st) continue;
+    if (st.isDirectory()) await removeTree(full, maxDepth - 1);
+    else await fs.unlink(full).catch(() => undefined);
+  }
+  await fs.rmdir(dir).catch(() => undefined);
 }
 
 async function unlinkScannedFiles(
@@ -307,23 +325,30 @@ export async function clearRuntimeCaches(
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
 
-  const [kvSlots, voice, spills, traces, tmpArtifacts] = await Promise.all([
+  const [kvSlots, voice, spills, traces, artifactsPreview, cliTmp, tmpArtifacts] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
     scanFlatDir(`${dataDir}/voice`),
     scanFlatDir(`${dataDir}/spills`),
     scanFlatDir(`${dataDir}/traces`),
+    scanDirRecursive(`${dataDir}/artifacts-preview`, 3),
+    scanDirRecursive(`${dataDir}/tmp`, 3),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
   ]);
 
-  return unlinkScannedFiles([
+  const outcome = await unlinkScannedFiles([
     ...kvSlots.files,
     ...voice.files,
     ...spills.files,
     ...traces.files,
+    ...artifactsPreview.files,
+    ...cliTmp.files,
     ...tmpArtifacts.files,
   ]);
+  await removeTree(`${dataDir}/artifacts-preview`, 3);
+  await removeTree(`${dataDir}/tmp`, 3);
+  return outcome;
 }
 
 /**
@@ -804,7 +829,7 @@ const KEPT_SESSION_SLOTS = 3;
 export async function runStartupStorageMaintenance(
   customDataDir?: string,
   customTmpDir?: string,
-  opts?: { kvMaxAgeMs?: number; artifactMaxAgeMs?: number; attachmentGraceMs?: number },
+  opts?: { kvMaxAgeMs?: number; artifactMaxAgeMs?: number; attachmentGraceMs?: number; undoMaxAgeMs?: number },
 ): Promise<CleanupOutcome> {
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
@@ -812,9 +837,14 @@ export async function runStartupStorageMaintenance(
   const now = Date.now();
   const kvCutoff = now - (opts?.kvMaxAgeMs ?? 14 * 24 * 60 * 60_000);
   const artifactCutoff = now - (opts?.artifactMaxAgeMs ?? 7 * 24 * 60 * 60_000);
+  const undoCutoff = now - (opts?.undoMaxAgeMs ?? 7 * 24 * 60 * 60_000);
+  const tempCutoff = now - (opts?.attachmentGraceMs ?? 24 * 60 * 60_000);
 
-  const [kvSlots, tmpArtifacts, orphanResult, partsResult] = await Promise.all([
+  const [kvSlots, artifactsPreview, cliTmp, undoFiles, tmpArtifacts, orphanResult, partsResult] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
+    scanDirRecursive(`${dataDir}/artifacts-preview`, 3),
+    scanDirRecursive(`${dataDir}/tmp`, 3),
+    scanFlatDir(`${dataDir}/undo`),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
@@ -834,9 +864,24 @@ export async function runStartupStorageMaintenance(
       (f) =>
         f.mtimeMs < kvCutoff || (f.name.startsWith(SESSION_SLOT_PREFIX) && !newestSessionSlots.has(f)),
     ),
+    ...artifactsPreview.files.filter((f) => f.mtimeMs < artifactCutoff),
+    ...cliTmp.files.filter((f) => f.mtimeMs < tempCutoff),
+    ...undoFiles.files.filter((f) => f.mtimeMs < undoCutoff),
     ...tmpArtifacts.files.filter((f) => f.mtimeMs < artifactCutoff),
   ];
   const staleResult = await unlinkScannedFiles(stale);
+  // Remove stale empty subdirs in `${dataDir}/tmp` and `${dataDir}/backups/*.incomplete`
+  for (const parent of [`${dataDir}/tmp`, `${dataDir}/backups`]) {
+    const entries = await fs.readdir(parent).catch(() => [] as string[]);
+    for (const name of entries) {
+      if (parent.endsWith("/backups") && !name.endsWith(UNFINISHED)) continue;
+      const full = `${parent}/${name}`;
+      const st = await fs.stat(full).catch(() => null);
+      if (st?.isDirectory() && st.mtimeMs < tempCutoff) {
+        await removeTree(full, 3);
+      }
+    }
+  }
   return {
     freedBytes: staleResult.freedBytes + orphanResult.freedBytes + partsResult.freedBytes,
     removedFiles: staleResult.removedFiles + orphanResult.removedFiles + partsResult.removedFiles,

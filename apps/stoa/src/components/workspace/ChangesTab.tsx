@@ -128,6 +128,36 @@ function ChangedFileCard(
   const commented = () => comments.list().length;
   const isOpen = () => reviewOf(sessionId).open[path] ?? props.isOnly();
   const toolCallId = () => props.file().toolCallId ?? "";
+  const writeIds = computed(() => {
+    const ids = (props.writes()?.writes ?? []).map((w) => w.id);
+    if (ids.length > 0) return ids;
+    const single = toolCallId();
+    return single ? [single] : [];
+  });
+  const anyTooLargeToUndo = computed(() => writeIds().some((id) => isTooLargeToUndo(id)));
+  const anyUndoable = computed(() => writeIds().some((id) => hasUndoableBackup(id)));
+  const undoAllWrites = async () => {
+    const ids = [...writeIds()].reverse();
+    let lastRes: Awaited<ReturnType<typeof undoFileWrite>> = { ok: false, code: "no_backup", message: "" };
+    for (const id of ids) {
+      if (!hasUndoableBackup(id)) continue;
+      const res = await undoFileWrite(id);
+      lastRes = res;
+      if (!res.ok && res.code !== "undone") break;
+    }
+    const loc = props.locale();
+    const msg =
+      lastRes.code === "restored"
+        ? tr(loc, "changes.undoRestored", { name: lastRes.fileName ?? "" })
+        : lastRes.code === "removed"
+          ? tr(loc, "changes.undoRemoved", { name: lastRes.fileName ?? "" })
+          : lastRes.code === "changed"
+            ? tr(loc, "changes.undoChanged")
+            : lastRes.code === "failed"
+              ? tr(loc, "changes.undoFailed", { error: lastRes.error ?? "" })
+              : tr(loc, "changes.undoNoBackup");
+    props.onNotice(msg, !["restored", "removed"].includes(lastRes.code));
+  };
 
   return (
     <View class="rounded-xl bg-card border border-border overflow-hidden flex-col">
@@ -169,28 +199,13 @@ function ChangedFileCard(
             label={L("changes.reveal")}
             onPress={() => void revealPath(resolveToolPath(path, props.rootDir() || undefined)).catch(() => undefined)}
           />
-          <If when={isTooLargeToUndo(toolCallId())}>
+          <If when={anyTooLargeToUndo()}>
             <Text class="text-xs text-muted-foreground">{L("tools.tooLargeToUndo")}</Text>
           </If>
-          <If when={hasUndoableBackup(toolCallId())}>
+          <If when={anyUndoable()}>
             <SmallButton
               label={L("changes.undo")}
-              onPress={() =>
-                void undoFileWrite(toolCallId()).then((res) => {
-                  const loc = props.locale();
-                  const msg =
-                    res.code === "restored"
-                      ? tr(loc, "changes.undoRestored", { name: res.fileName ?? "" })
-                      : res.code === "removed"
-                        ? tr(loc, "changes.undoRemoved", { name: res.fileName ?? "" })
-                        : res.code === "changed"
-                          ? tr(loc, "changes.undoChanged")
-                          : res.code === "failed"
-                            ? tr(loc, "changes.undoFailed", { error: res.error ?? "" })
-                            : tr(loc, "changes.undoNoBackup");
-                  props.onNotice(msg, !["restored", "removed"].includes(res.code));
-                })
-              }
+              onPress={() => void undoAllWrites()}
             />
           </If>
         </View>

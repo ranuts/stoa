@@ -201,7 +201,15 @@ export async function nvmBinDirs(): Promise<string[]> {
 /** PATH for programs the user installed; an app started from the desktop does not get theirs. */
 export async function userProgramPath(): Promise<string> {
   const hostPath = process.env.PATH ?? "";
-  if (detectPlatform() === "windows") return hostPath;
+  if (detectPlatform() === "windows") {
+    const home = os.homedir();
+    const appData = process.env.APPDATA ?? (home ? `${home}\\AppData\\Roaming` : "");
+    const extra = [
+      ...(home ? [`${home}\\.bun\\bin`, `${home}\\.local\\bin`, `${home}\\.cargo\\bin`] : []),
+      ...(appData ? [`${appData}\\npm`] : []),
+    ];
+    return [...extra, ...(hostPath ? [hostPath] : [])].join(";");
+  }
   const home = os.homedir();
   return [
     ...(await nvmBinDirs()).slice(0, 1),

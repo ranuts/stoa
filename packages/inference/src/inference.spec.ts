@@ -6,6 +6,7 @@ import {
   classifyFinishReason,
   createRepetitionGuard,
   estimateKvCacheGbFromGguf,
+  estimateTokens,
   evaluateModelFit,
   isCutOff,
   MODELS,
@@ -243,5 +244,15 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     const parsed = parseGgufHeader(merged);
     expect(parsed).not.toBeNull();
     expect(parsed?.version).toBe(3);
+  });
+
+  test("shared estimateTokens stays bounded and accurate on multi-MB inputs", () => {
+    expect(estimateTokens("Hello world")).toBeGreaterThan(0);
+    expect(estimateTokens("你好世界")).toBe(4);
+    const big = "abcdef1234 ".repeat(400_000); // ~4.4 MB
+    const t0 = performance.now();
+    const tokens = estimateTokens(big);
+    expect(tokens).toBeGreaterThan(1_000_000);
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 });

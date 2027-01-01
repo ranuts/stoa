@@ -45,7 +45,6 @@ fs.mkdirSync(downloadDistDir, { recursive: true });
 
 // 1. Build structured JSON-LD (SoftwareApplication + FAQPage) for SEO & GEO
 const en = I18N.en;
-const zh = I18N.zh;
 const today = new Date().toISOString().slice(0, 10);
 
 const softwareJsonLd = {
@@ -202,45 +201,45 @@ fs.writeFileSync(
 const ssrRowsHtml = ALL_PLATFORMS.map(
   (p) => `<div class="folio-row">
     <div class="folio-left"><div><div class="folio-name">${esc(p.name)}</div><div class="folio-arch">${esc(p.arch)}</div></div></div>
-    <div><div class="folio-desc">${esc(zh[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
+    <div><div class="folio-desc">${esc(en[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
     ${
       !DOWNLOADS_PUBLIC
-        ? `<span class="folio-soon">${esc(zh.notPublicShort)}</span>`
+        ? `<span class="folio-soon">${esc(en.notPublicShort)}</span>`
         : p.released
         ? `<a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>`
-        : `<a class="folio-action" href="${BUILD_GUIDE_URL}">${esc(zh.buildFromSource)}</a>`
+        : `<a class="folio-action" href="${BUILD_GUIDE_URL}">${esc(en.buildFromSource)}</a>`
     }
   </div>`,
 ).join("\n");
 
 const ssrSpecsHtml = SPEC_ROWS.map(
-  (r) => `<div class="spec-row"><dt class="spec-dt">${esc(zh[r.labelKey])}</dt><dd class="spec-dd">${esc(zh[r.valueKey])}</dd></div>`,
+  (r) => `<div class="spec-row"><dt class="spec-dt">${esc(en[r.labelKey])}</dt><dd class="spec-dd">${esc(en[r.valueKey])}</dd></div>`,
 ).join("\n");
 
 const ssrFaqHtml = FAQ_ITEMS.map(
-  (f, i) => `<details class="faq-item"${i === 0 ? " open" : ""}><summary>${esc(zh[f.qKey])}</summary><p class="faq-body">${esc(zh[f.aKey])}</p></details>`,
+  (f, i) => `<details class="faq-item"${i === 0 ? " open" : ""}><summary>${esc(en[f.qKey])}</summary><p class="faq-body">${esc(en[f.aKey])}</p></details>`,
 ).join("\n");
 
 const ssrDownloadHtml = `<main class="spine">
   <section class="hero">
-    <div class="kicker">${DEFAULT_TAG} · ${esc(zh.eyebrow)}</div>
-    <h1 class="hero-h1">${esc(zh.heroTitlePre)}<em>${esc(zh.heroTitleItalic)}</em></h1>
-    <p class="hero-sub">${esc(zh.heroSub)}</p>
+    <div class="kicker">${DEFAULT_TAG} · ${esc(en.eyebrow)}</div>
+    <h1 class="hero-h1">${esc(en.heroTitlePre)}<em>${esc(en.heroTitleItalic)}</em></h1>
+    <p class="hero-sub">${esc(en.heroSub)}</p>
     <div class="cta-row">${
       DOWNLOADS_PUBLIC
-        ? `<a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">打开网页版 →</a>`
-        : `<a class="btn-ink" href="/">打开网页版 →</a>`
+        ? `<a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">Open Web App →</a>`
+        : `<a class="btn-ink" href="/">Open Web App →</a>`
     }</div>
-    <div class="hero-note">${esc(DOWNLOADS_PUBLIC ? zh.slimNote : zh.dlNotPublic)}</div>
+    <div class="hero-note">${esc(DOWNLOADS_PUBLIC ? en.slimNote : en.dlNotPublic)}</div>
   </section>
   <section id="downloads" class="section">
-    <div class="section-kicker">${esc(zh.dlIndex)}</div>
-    <h2 class="section-h2">${esc(zh.dlTitle)}</h2>
+    <div class="section-kicker">${esc(en.dlIndex)}</div>
+    <h2 class="section-h2">${esc(en.dlTitle)}</h2>
     <div class="folio-list">${ssrRowsHtml}</div>
   </section>
   <section id="specs" class="section">
-    <div class="section-kicker">${esc(zh.specIndex)}</div>
-    <h2 class="section-h2">${esc(zh.specTitle)}</h2>
+    <div class="section-kicker">${esc(en.specIndex)}</div>
+    <h2 class="section-h2">${esc(en.specTitle)}</h2>
     <dl class="spec-grid">${ssrSpecsHtml}</dl>
     <div class="faq-list">${ssrFaqHtml}</div>
   </section>
@@ -395,7 +394,7 @@ if (rootHtml.includes('"FAQPage"')) {
   process.exit(1);
 }
 const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
-for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : zh.notPublicShort]) {
+for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : en.notPublicShort]) {
   if (!dlHtml.includes(ref)) {
     console.error(`✗ /download/index.html missing expected marker: ${ref}`);
     process.exit(1);

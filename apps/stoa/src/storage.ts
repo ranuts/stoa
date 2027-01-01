@@ -448,6 +448,8 @@ let filesChanged = 0;
 
 /** Threads kept in memory besides those in use. */
 export const LOADED_THREAD_LIMIT = 12;
+/** Number of recently active threads eagerly hydrated at launch; older threads load lazily on open. */
+const EAGER_BOOT_THREADS = 3;
 
 /** Whether the file holds exactly these messages, so that they can be read again. */
 export const isThreadSaved = (id: string, messages: ChatMessage[]): boolean =>
@@ -692,7 +694,7 @@ export async function loadPersistedState(
         if (draft || files?.docs.length || files?.images.length) {
           composer[meta.id] = { draft, docs: files?.docs ?? [], images: files?.images ?? [] };
         }
-        const shouldEagerLoad = meta.id === activeId || i < LOADED_THREAD_LIMIT;
+        const shouldEagerLoad = meta.id === activeId || i < EAGER_BOOT_THREADS;
         let messages: ChatMessage[] = [];
         if (shouldEagerLoad) {
           try {
@@ -758,6 +760,37 @@ async function saveDrafts(dataDir: string, composer: PersistedState["composer"])
   if (json === lastDraftsJson) return;
   await atomicWriteText(draftsFile(dataDir), json);
   lastDraftsJson = json;
+}
+
+/**
+ * Persists only `drafts.json` without re-serializing `index.json` or scanning threads.
+ * Returns `false` when filesystem storage is unavailable so callers can fall back to full save.
+ */
+export function saveDraftsOnly(
+  drafts: Record<string, string>,
+  dataDir = process.dataDir,
+): Promise<boolean> {
+  if (!dataDir || !indexFilePath(dataDir)) return Promise.resolve(false);
+  let wrote = false;
+  saveQueue = saveQueue
+    .catch(() => undefined)
+    .then(async () => {
+      if (writesBlocked) return;
+      const json = JSON.stringify(drafts);
+      if (json === lastDraftsJson) {
+        wrote = true;
+        return;
+      }
+      try {
+        await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
+        await atomicWriteText(draftsFile(dataDir), json);
+        lastDraftsJson = json;
+        wrote = true;
+      } catch {
+        // Next full save will retry
+      }
+    });
+  return saveQueue.then(() => wrote);
 }
 
 /** Null without a readable file, as after an update from a version that had none. */

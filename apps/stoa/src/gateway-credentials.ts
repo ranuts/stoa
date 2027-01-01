@@ -1,5 +1,8 @@
+import { sha256Hex } from "@stoa/core/protocol";
 import { generateE2eeKey } from "./e2ee";
 import { readSecret, saveCloudApiKeySecure, type SecretRead } from "./keychain";
+
+export { sha256Hex };
 
 /** Everything that identifies this desktop to its phones and its relay room. Replaced only as a whole. */
 export interface CompanionSecrets {
@@ -28,11 +31,6 @@ export class SecretReadError extends Error {
     );
     this.name = "SecretReadError";
   }
-}
-
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function randomHex(byteCount: number): string {
@@ -109,7 +107,12 @@ export async function loadOrCreateCompanionSecrets(
   if (!forceRotate && lastSecrets) return lastSecrets;
   const existing = forceRotate ? null : await readSaved(store);
   const secrets = existing ?? (await generate());
-  lastSecrets = { ...secrets, saved: existing !== null || (await saveInTime(store, encode(secrets))) };
+  const saved = existing !== null || (await saveInTime(store, encode(secrets)));
+  if (forceRotate && !saved) {
+    // Fail-closed: clear the old keychain slot so revoked credentials cannot resurrect on next launch
+    await saveInTime(store, "");
+  }
+  lastSecrets = { ...secrets, saved };
   return lastSecrets;
 }
 

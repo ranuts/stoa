@@ -19,6 +19,7 @@
 
 import {
   ROOM_ID_PATTERN,
+  sha256Hex,
   toE2eeEnvelope,
   WS_PROTOCOL,
   type E2eeEnvelope,
@@ -68,11 +69,6 @@ function readProtocolCredential(request: Request, prefix: "auth" | "key" | "desk
   } catch {
     return "";
   }
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -127,6 +123,10 @@ const DESKTOP_SILENT_AFTER_MS = 75_000;
 // Fits prompts with compressed image attachments, encrypted and base64 encoded
 const MAX_MOBILE_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_DESKTOP_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+/** Caps concurrent mobile WebSockets per room to prevent O(N) fan-out amplification. */
+const MAX_MOBILE_SOCKETS = 8;
+const MOBILE_MSG_RATE_WINDOW_MS = 10_000;
+const MOBILE_MSG_RATE_LIMIT = 80;
 
 export class StoaRoom {
   private ctx: DurableObjectState;
@@ -136,6 +136,7 @@ export class StoaRoom {
   private lastDesktopSeenAt = 0;
   private revokedClientIds = new Set<string>();
   private revokedLoaded = false;
+  private mobileRates = new WeakMap<WebSocket, { windowStart: number; count: number }>();
 
   private async ensureRevokedLoaded(): Promise<Set<string>> {
     if (this.revokedLoaded) return this.revokedClientIds;
@@ -455,6 +456,37 @@ export class StoaRoom {
         const clientId =
           (url.searchParams.get("clientId") ?? "").trim().slice(0, 64) ||
           `relay-${Date.now().toString(36)}`;
+        // Close duplicate sockets for the same clientId and enforce MAX_MOBILE_SOCKETS cap (evict oldest)
+        const existingMobiles = this.ctx.getWebSockets("mobile").filter((w) => w !== server);
+        const keptMobiles: Array<{ ws: WebSocket; connectedAt: number }> = [];
+        for (const oldWs of existingMobiles) {
+          let att: PeerAttachment = {};
+          try {
+            att = (oldWs.deserializeAttachment() as PeerAttachment | null) ?? {};
+          } catch {
+            att = {};
+          }
+          if (att.clientId && att.clientId === clientId) {
+            try {
+              oldWs.close(1000, "superseded");
+            } catch {
+              // ignore
+            }
+          } else {
+            keptMobiles.push({ ws: oldWs, connectedAt: att.connectedAt ?? 0 });
+          }
+        }
+        if (keptMobiles.length >= MAX_MOBILE_SOCKETS) {
+          keptMobiles.sort((a, b) => a.connectedAt - b.connectedAt);
+          const toEvict = keptMobiles.slice(0, keptMobiles.length - MAX_MOBILE_SOCKETS + 1);
+          for (const item of toEvict) {
+            try {
+              item.ws.close(1008, "too_many_connections");
+            } catch {
+              // ignore
+            }
+          }
+        }
         const name =
           (url.searchParams.get("deviceName") ?? "").trim().slice(0, 48) || "Stoa Mobile";
         const platform =
@@ -542,6 +574,23 @@ export class StoaRoom {
 
     const tags = this.ctx.getTags(ws);
     const isDesktop = tags.includes("desktop");
+    if (!isDesktop) {
+      const now = Date.now();
+      const rate = this.mobileRates.get(ws);
+      if (!rate || now - rate.windowStart >= MOBILE_MSG_RATE_WINDOW_MS) {
+        this.mobileRates.set(ws, { windowStart: now, count: 1 });
+      } else {
+        rate.count += 1;
+        if (rate.count > MOBILE_MSG_RATE_LIMIT) {
+          try {
+            ws.send(JSON.stringify({ type: "rate_limited" }));
+          } catch {
+            // ignore
+          }
+          return;
+        }
+      }
+    }
     const maxChars = isDesktop ? MAX_DESKTOP_PAYLOAD_BYTES : MAX_MOBILE_PAYLOAD_BYTES;
     if (message.length > maxChars) {
       // Dropped in silence, the sender would go on as if it had arrived

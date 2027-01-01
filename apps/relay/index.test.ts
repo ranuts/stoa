@@ -448,4 +448,76 @@ describe("stoa-relay Worker & StoaRoom", () => {
     );
     expect(res.status).toBe(403);
   });
+
+  test("caps concurrent mobile sockets per room and rate-limits mobile message floods", async () => {
+    const { room, connect, send, storageMap } = createMockRoom();
+    storageMap.set("tokenHash", await sha256Hex(TOKEN));
+    connect("desktop");
+    const mobileWs = connect("mobile");
+    for (let i = 0; i < 80; i++) {
+      await send(mobileWs, { type: "noop" });
+    }
+    await send(mobileWs, { type: "noop" });
+    expect(mobileWs.sent.some((s) => s.includes('"rate_limited"'))).toBe(true);
+    // Verify socket eviction when exceeding MAX_MOBILE_SOCKETS via WebSocket upgrade requests
+    const prevPair = (globalThis as Record<string, unknown>).WebSocketPair;
+    const prevResponse = globalThis.Response;
+    const opened: Array<{ closed: boolean; closeCode?: number; attachment: unknown }> = [];
+    (globalThis as Record<string, unknown>).WebSocketPair = class {
+      0: unknown;
+      1: unknown;
+      constructor() {
+        const sock = {
+          closed: false,
+          closeCode: undefined as number | undefined,
+          attachment: null as unknown,
+          accept() {},
+          send() {},
+          close(code?: number) {
+            this.closed = true;
+            this.closeCode = code;
+          },
+          serializeAttachment(v: unknown) {
+            this.attachment = v;
+          },
+          deserializeAttachment() {
+            return this.attachment;
+          },
+        };
+        opened.push(sock);
+        this[0] = sock;
+        this[1] = sock;
+      }
+    };
+    const PatchedResponse = class extends prevResponse {
+      readonly customStatus?: number;
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        const status = init?.status === 101 ? 200 : init?.status;
+        super(body, init ? { ...init, status } : undefined);
+        if (init?.status === 101) this.customStatus = 101;
+      }
+      override get status() {
+        return this.customStatus ?? super.status;
+      }
+    };
+    globalThis.Response = PatchedResponse as unknown as typeof Response;
+    try {
+      for (let i = 0; i < 10; i++) {
+        const res = await room.fetch(
+          new Request(`https://relay.example.com/stoa/v1/ws?role=mobile&clientId=mob-${i}`, {
+            headers: {
+              Upgrade: "websocket",
+              Authorization: `Bearer ${TOKEN}`,
+              "X-Stoa-Room": await ownRoom(),
+            },
+          }),
+        );
+        expect(res.status).toBe(101);
+      }
+      expect(opened.some((s) => s.closeCode === 1008)).toBe(true);
+    } finally {
+      (globalThis as Record<string, unknown>).WebSocketPair = prevPair;
+      globalThis.Response = prevResponse;
+    }
+  });
 });

@@ -45,6 +45,12 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(parts.join(""));
 }
 
+/** Lowercase hex SHA-256 digest via Web Crypto (runtime-agnostic across NSH, Bun, Workers, browsers). */
+export async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function base64ToBytes(b64: string): Uint8Array {
   const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
   const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4));

@@ -91,7 +91,8 @@ export function createCloudKeys(
   const unread = () => Object.keys(saved).filter((id) => saved[id].status === "failed");
 
   async function read(): Promise<void> {
-    saved = await readSecrets([SHARED_ENTRY, ...CLOUD_PROVIDERS.map((p) => p.id)], keychain.read);
+    const keyedProviderIds = CLOUD_PROVIDERS.filter((p) => requiresKey(p, p.baseUrl)).map((p) => p.id);
+    saved = await readSecrets([SHARED_ENTRY, ...keyedProviderIds], keychain.read);
     lastReadAt = Date.now();
   }
 

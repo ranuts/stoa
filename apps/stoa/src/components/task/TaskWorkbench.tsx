@@ -108,6 +108,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   const state = () => taskStateOf(session().id, activity());
   const isScheduledPage = () => store.mainView() === "scheduled";
   const isBlank = () => store.isEmptyThread() && state() === "done";
+  const hasDraft = computed(() => Boolean(store.draft().trim()));
   const ofThis = <T extends { sessionId: string }>(ask: T | null) => (ask?.sessionId === session().id ? ask : null);
   const isCovered = () =>
     store.drawerOpen() ||
@@ -450,7 +451,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                             ofThis(store.pendingAskUser())
                           }
                           // With a draft in the box, the same keys are about the draft
-                          covered={() => isCovered() || Boolean(store.draft().trim())}
+                          covered={() => isCovered() || hasDraft()}
                           speakingMsgId={props.speakingMsgId}
                           processView={store.processView}
                           jumpTo={() => store.jumpTargetIn(session().id)}

@@ -36,6 +36,7 @@ import {
   onStorageProblem,
   onThreadDeleted,
   onThreadsRestored,
+  saveDraftsOnly,
   savePersistedState,
   type StorageProblem,
   LOADED_THREAD_LIMIT,
@@ -43,6 +44,7 @@ import {
 import {
   hydrateAppStore,
   snapshotAppStore,
+  snapshotDrafts,
   trackPersistedStoreSignals,
   type AppStore,
   type WaitingPrompt,
@@ -85,6 +87,8 @@ export interface AppLifecycleHooks {
   /** What was sent while the app was starting can go out now. */
   onLaunched?: () => void;
   onPairDeepLink?: (rawUrl: string) => void;
+  onAskDeepLink?: (prompt: string) => void;
+  onNewDeepLink?: () => void;
 }
 
 const SAVE_DEBOUNCE_MS = 350;
@@ -368,6 +372,20 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cleanup(() => clearTimeout(timer));
   });
 
+  // 3b. Lightweight debounced draft persistence — avoids serializing index.json on every keystroke
+  effect(() => {
+    if (!store.hydrated()) return;
+    store.draft();
+    const timer = setTimeout(() => {
+      if (!untracked(() => store.hydrated())) return;
+      const drafts = untracked(() => snapshotDrafts(store));
+      void saveDraftsOnly(drafts).then((ok) => {
+        if (!ok) void saveNow();
+      });
+    }, SAVE_DEBOUNCE_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+
   const saveNow = async (): Promise<void> => {
     if (!untracked(() => store.hydrated())) return;
     lastSaveAt = Date.now();
@@ -564,22 +582,33 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   effect(() => setRemoteLocale(store.locale()));
   if (!desktop) registerPhoneSync(hooks);
 
-  const earlyPairLinks: string[] = [];
+  const earlyDeepLinks: string[] = [];
+  const dispatchMobileDeepLink = (url: string) => {
+    const parsed = parseStoaUrl(url);
+    if (parsed.action === "pair") {
+      hooks.onPairDeepLink?.(url);
+    } else if (parsed.action === "ask" && parsed.query) {
+      hooks.onAskDeepLink?.(parsed.query);
+    } else if (parsed.action === "new") {
+      hooks.onNewDeepLink?.();
+    }
+  };
   effect(() => {
     if (!store.hydrated()) return;
-    for (const url of earlyPairLinks.splice(0)) hooks.onPairDeepLink?.(url);
+    for (const url of earlyDeepLinks.splice(0)) dispatchMobileDeepLink(url);
   });
 
-  // 11. Mobile `stoa://pair?...` deep-link handler (1-tap pairing from WeChat / Notes / Safari)
+  // 11. Mobile `stoa://pair|ask|new` deep-link handler
   effect(() => {
-    if (desktop || !hooks.onPairDeepLink) return;
+    if (desktop) return;
     let unsub: (() => void) | undefined;
     try {
       unsub = UrlScheme.on("open", (e) => {
-        if (parseStoaUrl(e.url).action !== "pair") return;
-        // The link that starts the app comes before the paired computers are loaded
-        if (untracked(() => store.hydrated())) hooks.onPairDeepLink?.(e.url);
-        else earlyPairLinks.push(e.url);
+        const action = parseStoaUrl(e.url).action;
+        if (action !== "pair" && action !== "ask" && action !== "new") return;
+        // The link that starts the app comes before threads & paired computers are loaded
+        if (untracked(() => store.hydrated())) dispatchMobileDeepLink(e.url);
+        else earlyDeepLinks.push(e.url);
       });
     } catch {
       // ignore in headless test runner

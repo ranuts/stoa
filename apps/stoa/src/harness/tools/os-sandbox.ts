@@ -264,7 +264,7 @@ const CONFINED_SHELL = [
 
 /** bubblewrap may be installed yet refused by the kernel, so it has to be tried once. */
 function canUseBwrap(): Promise<boolean> {
-  bwrapUsable ??= run(BWRAP_BIN, ["--ro-bind", "/", "/", "--dev", "/dev", "/bin/true"])
+  bwrapUsable ??= run(BWRAP_BIN, ["--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/tmp", "--new-session", "/bin/true"])
     .then((res) => res.code === 0)
     .catch(() => false);
   return bwrapUsable;
@@ -278,12 +278,14 @@ function canHideRuntimeDir(): Promise<boolean> {
   return runtimeDirHideable;
 }
 
-/** Confines `/proc` and process signaling when the kernel allows PID namespaces. */
+/** Confines `/proc`, IPC, UTS, and process signaling when the kernel allows namespaces. */
 function canUnsharePid(): Promise<boolean> {
   bwrapPidNsUsable ??= run(BWRAP_BIN, [
     "--ro-bind", "/", "/",
     "--dev", "/dev",
     "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-uts",
     "--proc", "/proc",
     "/bin/true",
   ])
@@ -303,11 +305,14 @@ export async function isOsSandboxAvailable(platform = detectPlatform()): Promise
 const LATER_RUN_FILES = [
   ".git/hooks",
   ".git/config",
+  ".git/config.worktree",
+  ".git/commondir",
   ".mcp.json",
   ".claude/settings.json",
   ".claude/settings.local.json",
   ".claude/hooks",
   ".codex/config.toml",
+  ".codex/hooks.json",
   ".gemini/settings.json",
   ".cursor/mcp.json",
   ".cursor/hooks.json",
@@ -316,7 +321,7 @@ const LATER_RUN_FILES = [
 
 /**
  * Builds bubblewrap arguments close to the rules of the Seatbelt profile: the
- * filesystem is read-only except the workspace and `/tmp`, credentials are hidden.
+ * filesystem is read-only except the workspace and an isolated `/tmp`, credentials are hidden.
  */
 export function buildBwrapArgs(
   fullCmd: string,
@@ -326,9 +331,9 @@ export function buildBwrapArgs(
   readable: string[] = [],
   opts: { unsharePid?: boolean; readonlyPaths?: string[] } = {},
 ): string[] {
-  const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
-  if (opts.unsharePid) args.push("--unshare-pid", "--proc", "/proc");
-  args.push("--bind", "/tmp", "/tmp");
+  const args = ["--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev"];
+  if (opts.unsharePid) args.push("--unshare-pid", "--unshare-ipc", "--unshare-uts", "--proc", "/proc");
+  args.push("--tmpfs", "/tmp");
   if (mode === "workspace-write" && workspaceDir?.trim()) {
     const root = workspaceDir.trim();
     args.push("--bind", root, root);

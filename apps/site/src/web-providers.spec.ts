@@ -259,6 +259,22 @@ describe("web settings storage", () => {
     expect(loadWebSettings(local, session).keys).toEqual({ openai: "sk-1" });
   });
 
+  test("preserves per-provider model selections and thinking toggle across saves", () => {
+    const local = memoryStore();
+    const session = memoryStore();
+    const saved: WebSettings = {
+      ...defaultWebSettings(),
+      providerId: "anthropic",
+      model: "claude-sonnet-4-6",
+      providerModels: { openai: "gpt-5.4", anthropic: "claude-sonnet-4-6" },
+      enableThinking: true,
+    };
+    saveWebSettings(saved, local, session);
+    const loaded = loadWebSettings(local, session);
+    expect(loaded.enableThinking).toBe(true);
+    expect(loaded.providerModels).toEqual({ openai: "gpt-5.4", anthropic: "claude-sonnet-4-6" });
+  });
+
   test("a tab takes over another tab's new key, and keeps its own when keys are for the session", () => {
     const local = memoryStore();
     const tabA = { ...defaultWebSettings(), keys: { openai: "sk-1" } };

@@ -245,6 +245,11 @@ function secretLookupCommand(
 /** Reads a secret and tells "never saved" from "could not be read", which must not be treated alike. */
 export async function readSecret(providerId?: string): Promise<SecretRead> {
   const platform = detectPlatform();
+  if (platform === "windows") {
+    const filePath = windowsSecretPath(providerId);
+    const exists = await fs.exists(filePath).catch(() => false);
+    if (!exists) return { status: "missing" };
+  }
   const lookup = secretLookupCommand(platform, providerId);
   try {
     if (lookup) {

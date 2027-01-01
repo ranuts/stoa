@@ -41,15 +41,18 @@ export function loadWebSettings(local: KeyValueStore, session: KeyValueStore): W
     return typeof value === "string" ? value : base[key];
   };
   const keyStorage = saved.keyStorage === "session" ? "session" : "local";
+  const providerModels = parseKeys(saved.providerModels);
   return {
     providerId: isProviderId(saved.providerId) ? saved.providerId : base.providerId,
     model: str("model"),
+    ...(Object.keys(providerModels).length > 0 ? { providerModels } : {}),
     keys: parseKeys(keyStorage === "session" ? readRecord(session, SESSION_KEYS_KEY) : saved.keys),
     keyStorage,
     customBaseUrl: str("customBaseUrl"),
     customModel: str("customModel"),
     systemPrompt: str("systemPrompt"),
     temperature: typeof saved.temperature === "number" ? saved.temperature : base.temperature,
+    ...(typeof saved.enableThinking === "boolean" ? { enableThinking: saved.enableThinking } : {}),
   };
 }
 

@@ -119,6 +119,7 @@ export function TurnView(props: TurnViewProps) {
   const reply = computed(() => props.turn().reply);
   const user = computed(() => props.turn().user);
   const live = computed(() => {
+    if (!props.running()) return null;
     const o = props.overlay();
     return o && o.msgId === reply()?.id ? o : null;
   });
@@ -133,7 +134,7 @@ export function TurnView(props: TurnViewProps) {
       ? parseStreamingBlocksCached(content(), `${reply()?.id ?? "turn"}:content`)
       : parseCompletedBlocksCached(reply()?.id ?? "", content()),
   );
-  const settled = () => !props.running() && Boolean(reply());
+  const settled = computed(() => !props.running() && Boolean(reply()));
   /** Whether the reply was written while it was on screen. */
   let wasRunning = props.running();
   effect(() => {
@@ -168,8 +169,8 @@ export function TurnView(props: TurnViewProps) {
     cleanup(() => clearTimeout(id));
   });
 
-  const versionCount = () => reply()?.versions?.length ?? 0;
-  const versionIndex = () => reply()?.activeVersionIndex ?? versionCount() - 1;
+  const versionCount = computed(() => reply()?.versions?.length ?? 0);
+  const versionIndex = computed(() => reply()?.activeVersionIndex ?? versionCount() - 1);
 
   const saveEdit = () => {
     const next = editDraft()?.trim();
@@ -179,9 +180,9 @@ export function TurnView(props: TurnViewProps) {
   };
 
   const startEdit = () => editDraft.set(wholeRequest(user()?.content ?? "", reply()?.supplements));
-  const editChoice = () => (user() ? [{ label: L("task.editRequest"), onPress: startEdit }] : []);
+  const editChoice = computed(() => (user() ? [{ label: L("task.editRequest"), onPress: startEdit }] : []));
   /** Redoing an earlier reply happens in a copy, so that what followed it is kept. */
-  const retryLabel = () => L(props.isLast() ? "task.retry" : "task.redoInNew");
+  const retryLabel = computed(() => L(props.isLast() ? "task.retry" : "task.redoInNew"));
   const fixCommand = computed(() => commandInError(error() ?? ""));
   const copyFixCommand = () => {
     const cmd = fixCommand()?.command;
@@ -189,7 +190,7 @@ export function TurnView(props: TurnViewProps) {
     void Clipboard.writeText(cmd).then(() => props.actions.onNotice(L("task.commandCopied", { cmd })));
   };
   const retry = () => props.actions.onRegenerate(reply()?.id ?? "");
-  const canGoOn = () => props.isLast() && Boolean(content() || reply()?.toolCalls?.length);
+  const canGoOn = computed(() => props.isLast() && Boolean(content() || reply()?.toolCalls?.length));
 
   const openMore = (at?: { x: number; y: number }) => {
     const r = reply();

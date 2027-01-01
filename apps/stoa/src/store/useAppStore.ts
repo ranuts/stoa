@@ -1017,6 +1017,17 @@ export function releaseIdleThreads(store: AppStore, recentIds: readonly string[]
   for (const { id } of released) forgetSavedThread(id);
 }
 
+export function snapshotDrafts(store: AppStore): Record<string, string> {
+  const stash = store.localThreadsStash();
+  const sessions = stash?.sessions ?? store.sessions();
+  const out: Record<string, string> = {};
+  for (const s of sessions) {
+    const text = store.draft.of(s.id);
+    if (text) out[s.id] = text;
+  }
+  return out;
+}
+
 /**
  * Subscribes a reactive `effect()` to every signal serialized by `snapshotAppStore`
  * without allocating thread copies or composer maps on every keystroke.
@@ -1026,7 +1037,6 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.sessions();
   store.runningIds();
   store.activeSessionId();
-  store.draft();
   store.attachedDocs();
   store.pendingImages();
   store.locale();

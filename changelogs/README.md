@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `ranuts/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [wave2-bugs-perf-cross-platform-and-hardening](2027-01-01-wave2-bugs-perf-cross-platform-and-hardening.md) | Fix mobile voice double-prefix/thread leak, ChangesTab multi-write undo, storage-maintenance leaks, shared bounded `estimateTokens`, Linux `bwrap` `/tmp`+IPC/UTS isolation, split OTA verify/sign with sig verification, startup/reactivity perf, Windows Git/HITL/NTFS parity, remote screen gating, site/Web Workbench/Relay hardening, and `write-backups.ts` extraction |
 | 2027-01-01 | [ci-nsh-binary-cache-and-parallelism](2027-01-01-ci-nsh-binary-cache-and-parallelism.md) | Cache compiled NSH `nsh-extra` binaries alongside `.built` stamps (`nsh-v2-*`), skip duplicate `nsh test --release` in CI desktop packaging via `--skip-tests`, add concurrency + docs-only fast path, and parallelize `fast-checks` and release packaging |
 | 2027-01-01 | [bound-js-hot-loops-and-linux-shortcuts-test](2027-01-01-bound-js-hot-loops-and-linux-shortcuts-test.md) | Bound `shortContentHash`, `denseChars`, and `HIGH_RISK_SHELL_RE` git matching to stay well under NSH's 2s JS call budget on multi-MB inputs, and match platform shortcut label in `shortcuts.test.ts` |
 | 2027-01-01 | [relay-handshake-error-handling](2027-01-01-relay-handshake-error-handling.md) | Trigger relay disconnect/failure-explanation directly on pre-open WebSocket error events for Node 22 compatibility, and include subprocess output in E2E relay assertions |

@@ -123,7 +123,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
 
   const commitMobileTranscript = (sendNow: boolean) => {
     clearMobileStopTimer();
-    const text = combineTranscript(mobileSpeechPrefix, voiceTranscript());
+    const text = voiceTranscript().trim();
     const threadId = mobileSpeechThreadId || store.activeSessionId();
     mobileSpeech = null;
     mobileSpeechPrefix = "";
@@ -133,15 +133,15 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     voiceElapsedSec.set(0);
     if (!text) return;
 
-    const existing = store.draft().trim();
+    const existing = store.draft.of(threadId).trim();
     const merged = existing ? `${existing} ${text}` : text;
-    if (sendNow && onSendPrompt) {
+    if (sendNow && onSendPrompt && threadId === store.activeSessionId()) {
       store.draft.set("", threadId);
       onSendPrompt(merged);
       return;
     }
     store.draft.set(merged, threadId);
-    focusComposer();
+    if (threadId === store.activeSessionId()) focusComposer();
   };
 
   const mobileSpeechErrorText = (code: string): string => {
@@ -198,7 +198,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         voiceElapsedSec.set(0);
         return;
       }
-      const hadText = Boolean(combineTranscript(mobileSpeechPrefix, voiceTranscript()));
+      const hadText = Boolean(voiceTranscript().trim());
       if (error && !hadText) {
         clearMobileStopTimer();
         mobileSpeech = null;
@@ -217,8 +217,8 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
     const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
     voiceLang.set(next);
-    if (!desktop && mobileSpeech && !mobileSpeech.ended) {
-      const carried = combineTranscript(mobileSpeechPrefix, voiceTranscript());
+    if (mobileSpeech && !mobileSpeech.ended) {
+      const carried = voiceTranscript().trim();
       const prev = mobileSpeech;
       mobileSpeech = null;
       prev.abort();
@@ -227,7 +227,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   }
 
   async function handleCancelVoice() {
-    if (!desktop && mobileSpeech) {
+    if (mobileSpeech) {
       clearMobileStopTimer();
       mobileSpeechCancelled = true;
       const prev = mobileSpeech;
@@ -253,7 +253,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   }
 
   async function handleFinishVoice(sendImmediately = false) {
-    if (!desktop && mobileSpeech) {
+    if (mobileSpeech) {
       mobileSpeechSendOnEnd = sendImmediately;
       const session = mobileSpeech;
       if (!session.ended) {
@@ -345,7 +345,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     if (voiceTranscribing() || voiceStartInFlight) {
       return;
     }
-    if (voiceHandle) {
+    if (mobileSpeech || voiceHandle) {
       await handleFinishVoice(false);
       return;
     }
@@ -389,6 +389,13 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
           const msg = err instanceof Error ? err.message : String(err);
           showNotice(tr(store.locale(), "voice.unavailable", { error: msg }), true);
         }
+        return;
+      }
+
+      // Prefer bundled nsh-extra native Speech on macOS/Windows when ffmpeg+whisper aren't installed
+      const nativeSpeechAvailable = await Speech.available().catch(() => false);
+      if (nativeSpeechAvailable) {
+        startMobileSpeechSession("");
         return;
       }
 

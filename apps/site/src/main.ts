@@ -1,6 +1,5 @@
 import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
-import "ranui/style";
 import { getTheme, initTheme, setTheme } from "ranui/theme";
 import {
   computed,

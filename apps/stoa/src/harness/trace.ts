@@ -135,6 +135,7 @@ export function buildTurnTrace(input: {
 }
 
 const traceWriteQueues = new Map<string, Promise<void>>();
+const traceTextCache = new Map<string, { text: string; size: number }>();
 
 /**
  * Appends a single privacy-safe JSONL trace line under `${dataDir}/traces/turns.jsonl`.
@@ -154,20 +155,27 @@ export async function appendTurnTrace(
     .then(async () => {
       try {
         await fs.mkdir(`${dataDir}/traces`, { recursive: true });
-        let existing = "";
-        try {
-          existing = await fs.readFile(file, "utf8");
-        } catch {
-          existing = "";
-        }
         const line = `${JSON.stringify(record)}\n`;
+        const st = await fs.stat(file).catch(() => null);
+        const cached = traceTextCache.get(file);
+        let existing = "";
+        if (!st) {
+          existing = "";
+        } else if (cached && cached.size === st.size) {
+          existing = cached.text;
+        } else {
+          existing = await fs.readFile(file, "utf8").catch(() => "");
+        }
         const nextBody =
           existing.length + line.length > MAX_TRACE_FILE_BYTES
             ? `${[...existing.trimEnd().split("\n").slice(-KEEP_LINES_ON_ROTATE), JSON.stringify(record)].join("\n")}\n`
             : existing + line;
         await fs.writeFile(file, nextBody);
+        const afterStat = await fs.stat(file).catch(() => null);
+        if (afterStat) traceTextCache.set(file, { text: nextBody, size: afterStat.size });
         ok = true;
       } catch {
+        traceTextCache.delete(file);
         ok = false;
       }
     });

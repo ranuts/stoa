@@ -3470,20 +3470,46 @@ function addReasoningDetail(all, next) {
   }
   return [...all.slice(0, -1), joined];
 }
-
-// apps/gateway/src/token-count.ts
+// packages/inference/src/token-estimate.ts
 var LATIN_CHARS_PER_TOKEN = 3.2;
-var ATTACHMENT_TOKENS = 1600;
-function estimateTokens(text) {
+var DENSE_EXACT_LIMIT = 65536;
+var DENSE_SAMPLES = 32768;
+function denseChars(text) {
+  const len = text.length;
+  if (len <= DENSE_EXACT_LIMIT) {
+    let dense = 0;
+    for (let i = 0;i < len; i++) {
+      const c = text.charCodeAt(i);
+      const isAsciiLetter = c >= 65 && c <= 90 || c >= 97 && c <= 122;
+      if (c >= 11904 || c > 32 && c < 127 && !isAsciiLetter)
+        dense++;
+    }
+    return dense;
+  }
+  const step = Math.max(1, Math.floor(len / DENSE_SAMPLES));
   let dense = 0;
-  for (let i = 0;i < text.length; i++) {
+  let sampled = 0;
+  for (let i = 0;i < len; i += step) {
     const c = text.charCodeAt(i);
     const isAsciiLetter = c >= 65 && c <= 90 || c >= 97 && c <= 122;
     if (c >= 11904 || c > 32 && c < 127 && !isAsciiLetter)
       dense++;
+    sampled++;
   }
-  return Math.ceil(dense + (text.length - dense) / LATIN_CHARS_PER_TOKEN);
+  return sampled > 0 ? Math.round(dense / sampled * len) : 0;
 }
+function tokenDensityOf(dense, length) {
+  const denseShare = length > 0 ? dense / length : 0;
+  return denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
+}
+function tokensPerChar(prompt) {
+  return tokenDensityOf(denseChars(prompt), prompt.length);
+}
+function estimateTokens(text) {
+  return Math.ceil(text.length * tokensPerChar(text));
+}
+// apps/gateway/src/token-count.ts
+var ATTACHMENT_TOKENS = 1600;
 function contentTokens(content) {
   if (typeof content === "string")
     return estimateTokens(content);

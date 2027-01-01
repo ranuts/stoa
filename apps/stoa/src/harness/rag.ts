@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
+import { denseChars, estimateTokens, tokenDensityOf, tokensPerChar } from "@stoa/inference";
 import { detectPlatform } from "../platform";
 import { changedFiles } from "../task-state";
 import { compactToolOutput, resolveToolPath, savedOutputNote } from "./tools/sandbox";
@@ -481,47 +482,10 @@ export async function pickLocalDocuments(): Promise<PickedDocuments> {
 /** Used when the caller does not know the model's context size (about 15K English tokens). */
 const DEFAULT_PROMPT_BUDGET_CHARS = 48_000;
 const PROMPT_CONTEXT_SHARE = 0.6;
-const LATIN_CHARS_PER_TOKEN = 3.2;
 
-/**
- * CJK text, digits and punctuation count one token per character, as in Qwen's
- * tokenizer: tables of numbers are that dense.
- */
-export function tokensPerChar(prompt: string): number {
-  return densityOf(denseChars(prompt), prompt.length);
-}
+export { estimateTokens, tokensPerChar };
 
-const DENSE_EXACT_LIMIT = 65_536;
-const DENSE_SAMPLES = 32_768;
-
-function denseChars(text: string): number {
-  const len = text.length;
-  if (len <= DENSE_EXACT_LIMIT) {
-    let dense = 0;
-    for (let i = 0; i < len; i++) {
-      const c = text.charCodeAt(i);
-      const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
-      if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
-    }
-    return dense;
-  }
-  // Uniform stride sampling keeps multi-megabyte token estimation well under 5 ms in QuickJS
-  const step = Math.max(1, Math.floor(len / DENSE_SAMPLES));
-  let dense = 0;
-  let sampled = 0;
-  for (let i = 0; i < len; i += step) {
-    const c = text.charCodeAt(i);
-    const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
-    if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
-    sampled++;
-  }
-  return sampled > 0 ? Math.round((dense / sampled) * len) : 0;
-}
-
-function densityOf(dense: number, length: number): number {
-  const denseShare = length > 0 ? dense / length : 0;
-  return denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
-}
+const densityOf = tokenDensityOf;
 
 // Messages are replaced, never changed in place, so what was counted of one stays right
 const denseCharsByMessage = new WeakMap<ChatMessage, number>();
@@ -534,8 +498,6 @@ function denseCharsOf(message: ChatMessage): number {
   denseCharsByMessage.set(message, dense);
   return dense;
 }
-
-export const estimateTokens = (text: string): number => Math.ceil(text.length * tokensPerChar(text));
 
 /**
  * Characters one prompt may take in a model's context, leaving the rest for the

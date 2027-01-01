@@ -248,7 +248,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 />
               </View>
 
-              <If when={phonesOn()}>
+              <If when={phonesOn() && isMacDesktop}>
                 <View class="flex-row items-center justify-between gap-3 pt-4 border-t border-border/60">
                   <View class="flex-1 min-w-0">
                     <Text class="text-sm font-medium text-foreground">{L("settings.phoneScreenTitle")}</Text>

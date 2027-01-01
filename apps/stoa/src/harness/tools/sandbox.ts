@@ -338,12 +338,16 @@ export function safeCalculate(expression: string): number {
 }
 
 export function normalizePosixPath(p: string): string {
-  const unified = p.replaceAll("\\", "/");
-  // Handle Windows drive prefix (e.g. C:/Users/... -> normalized drive root)
-  const driveMatch = unified.match(/^([A-Za-z]:)(\/.*)?$/);
-  if (driveMatch) {
-    const drive = driveMatch[1].toUpperCase();
-    const rest = driveMatch[2] ?? "/";
+  // Strip Windows extended-length / device prefixes (\\?\, \\.\) and NTFS Alternate Data Streams (::$DATA)
+  let unified = p.replaceAll("\\", "/");
+  if (/^\/\/[?.]\//.test(unified)) {
+    unified = unified.slice(4);
+    if (/^UNC\//i.test(unified)) unified = `//${unified.slice(4)}`;
+  }
+  const drivePrefix = unified.match(/^([A-Za-z]:)(\/.*)?$/);
+  if (drivePrefix) {
+    const drive = drivePrefix[1].toUpperCase();
+    const rest = (drivePrefix[2] ?? "/").replace(/:[^/]*$/, "");
     const parts = rest.split("/");
     const stack: string[] = [];
     for (const part of parts) {
@@ -356,6 +360,7 @@ export function normalizePosixPath(p: string): string {
     }
     return `${drive}/${stack.join("/")}`;
   }
+  unified = unified.replace(/:[^/]*$/, "");
   const isAbs = unified.startsWith("/");
   const parts = unified.split("/");
   const stack: string[] = [];
@@ -418,6 +423,10 @@ export const SENSITIVE_HOME_REL_PATHS = [
   ".config/BraveSoftware",
   ".config/microsoft-edge",
   ".mozilla",
+  "AppData/Roaming/Microsoft/Credentials",
+  "AppData/Local/Google/Chrome/User Data",
+  "AppData/Local/Microsoft/Edge/User Data",
+  "AppData/Roaming/Mozilla/Firefox",
   ".local/share/keyrings",
   ".claude/.credentials.json",
   ".claude.json",

@@ -310,7 +310,10 @@ test("holistic audit regressions: nested $(...) & empty-quote shell bypasses, OA
     unsharePid: true,
     readonlyPaths: ["/home/u/.bashrc"],
   }).join(" ");
-  expect(bwrap).toContain("--unshare-pid --proc /proc");
+  expect(bwrap).toContain("--new-session");
+  expect(bwrap).toContain("--tmpfs /tmp");
+  expect(bwrap).not.toContain("--bind /tmp /tmp");
+  expect(bwrap).toContain("--unshare-pid --unshare-ipc --unshare-uts --proc /proc");
   expect(bwrap).toContain("--ro-bind-try /home/u/.bashrc /home/u/.bashrc");
 });
 

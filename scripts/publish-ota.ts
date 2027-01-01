@@ -14,6 +14,7 @@
  * follows the live feed, so nothing has to be committed afterwards.
  */
 
+import * as crypto from "node:crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -26,9 +27,12 @@ const otaDir = path.join(distDir, "ota");
 const keyDir = process.env.STOA_OTA_KEY_DIR || path.join(os.homedir(), ".stoa-keys");
 const baseUrl = (process.env.STOA_OTA_BASE_URL || "https://stoa.chaxus.com/ota").replace(/\/+$/, "");
 
-const mode = process.argv[2] ?? "";
-if (process.argv.length > 3 || !["", "--no-deploy", "--deploy", "--installer", "--status"].includes(mode)) {
-  console.error(`Unknown option: ${process.argv.slice(2).join(" ")} (expected --no-deploy, --deploy, --installer or --status)`);
+const args = process.argv.slice(2);
+const skipVerify = args.includes("--skip-verify");
+const modeArgs = args.filter((a) => a !== "--skip-verify");
+const mode = modeArgs[0] ?? "";
+if (modeArgs.length > 1 || !["", "--no-deploy", "--deploy", "--installer", "--status"].includes(mode)) {
+  console.error(`Unknown option: ${args.join(" ")} (expected [--no-deploy | --deploy | --installer | --status] [--skip-verify])`);
   process.exit(1);
 }
 
@@ -101,7 +105,31 @@ const nshJson = JSON.parse(fs.readFileSync(nshJsonPath, "utf8")) as {
   id: string;
   version: string;
   build: number;
+  updater?: { publicKey?: string };
 };
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+function verifyManifestSignature(manifest: Uint8Array, sigBytes: Uint8Array, publicKeyB64: string): boolean {
+  try {
+    const rawKey = Buffer.from(publicKeyB64.trim(), "base64");
+    if (rawKey.length !== 32) return false;
+    const keyObj = crypto.createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, rawKey]),
+      format: "der",
+      type: "spki",
+    });
+    // NSH signs latest.json with raw 64-byte Ed25519 (or base64-encoded 64 bytes in latest.json.sig)
+    const rawSig =
+      sigBytes.length === 64
+        ? Buffer.from(sigBytes)
+        : Buffer.from(new TextDecoder().decode(sigBytes).trim(), "base64");
+    if (rawSig.length !== 64) return false;
+    return crypto.verify(null, Buffer.from(manifest), keyObj, rawSig);
+  } catch {
+    return false;
+  }
+}
 
 const download = async (name: string): Promise<Uint8Array | null> => {
   const res = await fetch(`${baseUrl}/${name}`, { cache: "no-store" });
@@ -111,8 +139,12 @@ const download = async (name: string): Promise<Uint8Array | null> => {
 };
 
 async function readLiveFeed(): Promise<LiveFeed> {
-  const manifest = await download("latest.json");
+  const [manifest, sig] = await Promise.all([download("latest.json"), download("latest.json.sig")]);
   if (!manifest) return abort(`No live feed at ${baseUrl}: its build number is needed to go on from.`);
+  const pubKey = nshJson.updater?.publicKey;
+  if (pubKey && sig && !verifyManifestSignature(manifest, sig, pubKey)) {
+    abort(`Live feed signature mismatch at ${baseUrl}/latest.json.sig against nsh.json updater.publicKey.`);
+  }
   const live = JSON.parse(new TextDecoder().decode(manifest)) as LiveFeed;
   if (live.id !== nshJson.id || !Number.isSafeInteger(live.package?.build)) {
     abort(`Unexpected live feed: ${live.id} build ${live.package?.build}.`);
@@ -206,9 +238,11 @@ if (!/^\d+\.\d+\.\d+/.test(nshVersion) || Bun.semver.order(nshVersion, minNsh) <
   abort(`Refusing to sign: needs nsh ${minNsh} or newer, found ${nshVersion || "none"}.`);
 }
 
-run(["bun", "run", "verify:all"]);
-// The checks take minutes: make sure nothing changed under them.
-requirePublishedMain();
+if (!skipVerify) {
+  run(["bun", "run", "verify:all"]);
+  // The checks take minutes: make sure nothing changed under them.
+  requirePublishedMain();
+}
 
 console.log("==> Reading the live feed");
 const live = await readLiveFeed();

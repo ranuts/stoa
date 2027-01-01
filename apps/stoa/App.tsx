@@ -639,6 +639,13 @@ function App() {
     onLaunched: () => void turns.startWaiting(),
     cancelPendingPrompts,
     onPairDeepLink: (raw) => void remoteBridge.pairDesktopFromDeepLink(raw),
+    onAskDeepLink: (prompt) => {
+      openOrCreateEmptyThread(store);
+      store.draft.set(prompt);
+    },
+    onNewDeepLink: () => {
+      openOrCreateEmptyThread(store);
+    },
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -1952,6 +1959,7 @@ function App() {
           onSelectDevice={remoteBridge.selectRemoteDevice}
           onRenameDevice={remoteBridge.renameRemoteDevice}
           onUnpairDevice={remoteBridge.unpairDesktop}
+          screenSupported={() => store.remoteHostCapabilities()?.screenCapture !== false}
           onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onShowWaiting={() => {
             const s = waitingThread();

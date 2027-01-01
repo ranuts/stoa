@@ -53,17 +53,20 @@ export function TaskSidebar(props: TaskSidebarProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const groups = computed(() => groupTasks(props.sessions(), props.activity()));
   const showAll = signal(false);
-  const doneRows = () => (showAll() ? groups().done : groups().done.slice(0, DONE_LIMIT));
+  const doneRows = computed(() => (showAll() ? groups().done : groups().done.slice(0, DONE_LIMIT)));
   const showAllFailed = signal(false);
-  const failedRows = () =>
-    showAllFailed() ? groups().failed : groups().failed.slice(0, DONE_LIMIT);
-  const isEmpty = () =>
-    groups().waiting.length +
-      groups().active.length +
-      groups().failed.length +
-      groups().done.length ===
-    0;
-  const enabledTasks = () => props.scheduledTasks().filter((t) => t.enabled).length;
+  const failedRows = computed(() =>
+    showAllFailed() ? groups().failed : groups().failed.slice(0, DONE_LIMIT),
+  );
+  const isEmpty = computed(
+    () =>
+      groups().waiting.length +
+        groups().active.length +
+        groups().failed.length +
+        groups().done.length ===
+      0,
+  );
+  const enabledTasks = computed(() => props.scheduledTasks().filter((t) => t.enabled).length);
   const mac = detectPlatform() === "macos";
 
   const now = signal(Date.now());

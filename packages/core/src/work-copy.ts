@@ -8,15 +8,27 @@ const MAX_NEW_FILE_BYTES = 50 * 1024 * 1024;
 const BATCH = 500;
 const CONFLICT_MARK = /^<{7} /m;
 /** Only the user may start what a project's hooks do. The names are for commits that no branch gets to see. */
-const GIT_SETTINGS = [
-  "core.hooksPath=/dev/null",
-  "core.fsmonitor=false",
-  "core.quotePath=false",
-  "advice.detachedHead=false",
-  "commit.gpgSign=false",
-  "user.name=Stoa",
-  "user.email=stoa@localhost",
-].flatMap((setting) => ["-c", setting]);
+function gitSettingsFor(homeDir: string): string[] {
+  const nullHooks = /^[A-Za-z]:[\\/]/.test(homeDir) ? "NUL" : "/dev/null";
+  return [
+    `core.hooksPath=${nullHooks}`,
+    "core.fsmonitor=false",
+    "core.quotePath=false",
+    "advice.detachedHead=false",
+    "commit.gpgSign=false",
+    "user.name=Stoa",
+    "user.email=stoa@localhost",
+  ].flatMap((setting) => ["-c", setting]);
+}
+
+const normalizePath = (p: string): string => p.replaceAll("\\", "/").replace(/\/+$/, "");
+
+function isInsideHome(at: string, home: string): boolean {
+  const win = /^[A-Za-z]:\//.test(home);
+  return win
+    ? at.toLowerCase().startsWith(`${home.toLowerCase()}/`)
+    : at.startsWith(`${home}/`);
+}
 
 export class WorkCopyError extends Error {}
 class NothingWritten extends WorkCopyError {}
@@ -68,10 +80,12 @@ export type MergeResult =
 export const folderInCopy = (copy: WorkCopy): string => `${copy.root}/${copy.prefix}`.replace(/\/+$/, "");
 
 export function createWorkCopies(host: WorkCopyHost) {
-  const copiesDir = `${host.homeDir}/.stoa/worktrees`;
+  const home = normalizePath(host.homeDir);
+  const copiesDir = `${home}/.stoa/worktrees`;
+  const gitSettings = gitSettingsFor(host.homeDir);
 
   const tryGit = (dir: string, args: string[], env: string[] = []): Promise<GitResult> =>
-    host.git(["-C", dir, ...GIT_SETTINGS, ...args], [...env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"]);
+    host.git(["-C", dir, ...gitSettings, ...args], [...env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"]);
 
   async function git(dir: string, args: string[], env: string[] = []): Promise<string> {
     const res = await tryGit(dir, args, env);
@@ -82,17 +96,17 @@ export function createWorkCopies(host: WorkCopyHost) {
   /** The git project `dir` lies in, or null when there is none that a copy can be made of. */
   async function projectOf(dir: string): Promise<Project | null> {
     if (!dir) return null;
-    const home = host.homeDir;
-    let at = dir.replace(/\/+$/, "");
+    let at = normalizePath(dir);
     // Without developer tools, macOS answers `git` with a dialog, so only a real project may ask
-    while (at.startsWith(`${home}/`) && !(await host.exists(`${at}/.git`).catch(() => false))) {
+    while (isInsideHome(at, home) && !(await host.exists(`${at}/.git`).catch(() => false))) {
       at = at.slice(0, at.lastIndexOf("/"));
     }
-    if (!at.startsWith(`${home}/`)) return null;
+    if (!isInsideHome(at, home)) return null;
     const res = await tryGit(dir, ["rev-parse", "--show-toplevel", "--show-prefix"]).catch(() => null);
     if (res?.code !== 0) return null;
-    const [root, prefix = ""] = res.stdout.split("\n");
-    return root ? { root, prefix } : null;
+    const [rawRoot = "", rawPrefix = ""] = res.stdout.replaceAll("\r", "").split("\n");
+    const root = normalizePath(rawRoot);
+    return root ? { root, prefix: rawPrefix } : null;
   }
 
   const newFiles = async (root: string): Promise<string[]> =>

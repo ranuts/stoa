@@ -277,13 +277,16 @@ export async function executeSingleToolCall(
       } else {
         const workspace = ctx.workspaceDir || undefined;
         const unconfinedShell = tc.name === "run_shell" && !(await isOsSandboxAvailable());
-        const risk = unconfinedShell
-          ? {
-              level: "high" as const,
-              code: "no_os_sandbox" as const,
-              reason: "No OS sandbox on this machine confines the command",
-            }
-          : assessToolRisk(tc.name, tc.args, workspace);
+        const assessed = assessToolRisk(tc.name, tc.args, workspace);
+        // Never hide a specific destructive/exfil risk behind a generic no_os_sandbox banner
+        const risk =
+          unconfinedShell && assessed.level !== "high"
+            ? {
+                level: "high" as const,
+                code: "no_os_sandbox" as const,
+                reason: "No OS sandbox on this machine confines the command",
+              }
+            : assessed;
         const scope =
           risk.level === "high"
             ? { key: null, label: "" }

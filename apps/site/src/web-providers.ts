@@ -88,6 +88,8 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = CLOUD_PROVIDERS.filte
 export interface WebSettings {
   providerId: WebProviderId;
   model: string;
+  /** Last selected model per provider so switching providers preserves prior choices. */
+  providerModels?: Partial<Record<WebProviderId, string>>;
   keys: Partial<Record<WebProviderId, string>>;
   /** "session" keeps API keys in sessionStorage only. */
   keyStorage: "local" | "session";
@@ -96,6 +98,8 @@ export interface WebSettings {
   systemPrompt: string;
   /** null leaves it to the model. */
   temperature: number | null;
+  /** Enables reasoning / thinking blocks for models that support them. */
+  enableThinking?: boolean;
 }
 
 export interface WebAttachment {
@@ -344,8 +348,9 @@ export async function streamWebCompletion(
     extraHeaders,
     systemPrompt: settings.systemPrompt.trim(),
     history: toSharedChatHistory(thread),
-    enableThinking: false,
-    reasoningEffort: preset.protocol === "anthropic" ? "none" : undefined,
+    enableThinking: Boolean(settings.enableThinking),
+    reasoningEffort:
+      preset.protocol === "anthropic" ? (settings.enableThinking ? "medium" : "none") : undefined,
     cachePrompt: false,
     maxTokens: preset.protocol === "anthropic" ? ANTHROPIC_MAX_TOKENS : 0,
     temperature: preset.protocol === "anthropic" ? undefined : (settings.temperature ?? undefined),
@@ -372,6 +377,7 @@ export async function streamPreviewDemo(
   lang: "zh" | "en",
   signal: AbortSignal,
   cb: StreamCallbacks,
+  modKey = "⌘",
 ): Promise<void> {
   const shortPrompt = prompt.trim().slice(0, 64);
   const reasoning =
@@ -385,13 +391,13 @@ export async function streamPreviewDemo(
 
 你正在使用 **Stoa Web 预览模式** —— 无需注册、完全纯浏览器运行。连接真实模型只需 10 秒，有两种方式：
 
-1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`⌘,\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前的浏览器，直连模型厂商，绝不经过 Stoa 服务器）。
+1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`${modKey},\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前的浏览器，直连模型厂商，绝不经过 Stoa 服务器）。
 2. **桌面端应用（本地模型）**：想在本机运行 GGUF / Apple MLX 模型、离线语音或能操作文件的 Agent，点击右上角 **桌面端应用** 了解。`
       : `Got your prompt: "${shortPrompt}"
 
 You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your browser. Two ways to run a live model:
 
-1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`⌘,\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser, sent directly to your provider).
+1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`${modKey},\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser, sent directly to your provider).
 2. **Desktop app (local models)**: For GGUF / Apple MLX models on your own computer, offline voice and tools that work on your files, see **Desktop app** in the top bar.`;
 
   const sleep = (ms: number) =>

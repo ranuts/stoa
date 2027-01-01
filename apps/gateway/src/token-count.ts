@@ -1,17 +1,7 @@
-const LATIN_CHARS_PER_TOKEN = 3.2;
+import { estimateTokens } from "@stoa/inference";
+
 /** What Anthropic counts for an image at its largest useful size. */
 const ATTACHMENT_TOKENS = 1600;
-
-/** Same rule as estimateTokens in apps/stoa/src/harness/rag.ts, which only loads inside nsh. */
-function estimateTokens(text: string): number {
-  let dense = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
-    if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
-  }
-  return Math.ceil(dense + (text.length - dense) / LATIN_CHARS_PER_TOKEN);
-}
 
 function contentTokens(content: unknown): number {
   if (typeof content === "string") return estimateTokens(content);

@@ -36,6 +36,7 @@ export interface MobileRemoteHubProps {
   onSelectDevice: (id: string) => void;
   onRenameDevice?: (id: string, name: string) => void;
   onUnpairDevice: (id?: string) => void;
+  screenSupported?: () => boolean;
   onOpenRemoteScreen: () => void;
   onShowWaiting: () => void;
   onBack: () => void;
@@ -344,16 +345,18 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   </View>
                 </View>
 
-                <View
-                  role="button"
-                  class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
-                  onPress={() => props.onOpenRemoteScreen()}
-                >
-                  <Icon name="terminal" size={16} tone="primary-foreground" />
-                  <Text class="text-sm font-semibold text-primary-foreground">
-                    {L("mobileHub.openRemoteScreenBtn")}
-                  </Text>
-                </View>
+                <If when={props.screenSupported ? props.screenSupported() : true}>
+                  <View
+                    role="button"
+                    class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
+                    onPress={() => props.onOpenRemoteScreen()}
+                  >
+                    <Icon name="terminal" size={16} tone="primary-foreground" />
+                    <Text class="text-sm font-semibold text-primary-foreground">
+                      {L("mobileHub.openRemoteScreenBtn")}
+                    </Text>
+                  </View>
+                </If>
               </View>
             </If>
 

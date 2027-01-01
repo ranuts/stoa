@@ -248,9 +248,17 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
     arch = rawArch === "arm64" || rawArch === "aarch64" ? "arm64" : "x64";
     try {
       const nv = await run("nvidia-smi", ["-L"], { timeoutMs: 1500 });
-      gpu = nv.code === 0 ? "cuda" : "vulkan";
+      if (nv.code === 0) {
+        gpu = "cuda";
+      } else {
+        const winDir = (process.env.WINDIR || "C:\\Windows").replaceAll("\\", "/");
+        const hasVulkan = arch === "x64" && (await fs.exists(`${winDir}/System32/vulkan-1.dll`).catch(() => false));
+        gpu = hasVulkan ? "vulkan" : "cpu";
+      }
     } catch {
-      gpu = "vulkan";
+      const winDir = (process.env.WINDIR || "C:\\Windows").replaceAll("\\", "/");
+      const hasVulkan = arch === "x64" && (await fs.exists(`${winDir}/System32/vulkan-1.dll`).catch(() => false));
+      gpu = hasVulkan ? "vulkan" : "cpu";
     }
   } else {
     try {
@@ -411,14 +419,20 @@ export function resolveDepInstallPlan(
       sizeHint: "~45 MB",
     };
   }
+  if (isWin) {
+    return {
+      id,
+      strategy: "pkg-manager",
+      pkgCmd: ["powershell.exe", "-NoProfile", "-Command", "winget install -e --id Gyan.FFmpeg"],
+      binaryName: `ffmpeg${exe}`,
+      sizeHint: "~45 MB",
+    };
+  }
   return {
     id,
-    strategy: "pkg-manager",
-    pkgCmd: isWin
-      ? ["powershell.exe", "-NoProfile", "-Command", "winget install -e --id Gyan.FFmpeg"]
-      : ["sh", "-c", "command -v brew >/dev/null || { echo 'Please install ffmpeg via your Linux package manager (e.g. sudo apt install ffmpeg)' >&2; exit 1; }; brew install ffmpeg"],
-    binaryName: `ffmpeg${exe}`,
-    sizeHint: "~45 MB",
+    strategy: "unavailable",
+    binaryName: "ffmpeg",
+    sizeHint: "~45 MB (sudo apt install ffmpeg)",
   };
 }
 

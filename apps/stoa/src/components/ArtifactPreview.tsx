@@ -21,24 +21,34 @@ export function isPreviewableArtifact(art: ArtifactItem | null): boolean {
 
 const ARTIFACT_ERROR_SHIM = `<script>window.addEventListener("error",function(e){var d=document.createElement("div");d.style.cssText="position:fixed;bottom:8px;left:8px;right:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font:12px/1.4 -apple-system,monospace;z-index:99999";d.textContent="Runtime error: "+(e.message||e.error);document.body&&document.body.appendChild(d);});</script>`;
 
-/** A page may draw with these libraries. It cannot send anything elsewhere, as what it shows may be private. */
-const LIBRARY_HOSTS = ["https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com", "https://unpkg.com", "https://cdn.tailwindcss.com"].join(" ");
-const ARTIFACT_CSP = [
+const MERMAID_CDN_URL = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
+const ARTIFACT_BASE_CSP = [
   "default-src 'none'",
-  `script-src 'unsafe-inline' 'unsafe-eval' ${LIBRARY_HOSTS}`,
-  `style-src 'unsafe-inline' ${LIBRARY_HOSTS} https://fonts.googleapis.com`,
-  `font-src data: ${LIBRARY_HOSTS} https://fonts.gstatic.com`,
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "font-src data:",
   "img-src data: blob:",
   "media-src data: blob:",
   "worker-src blob:",
   "base-uri 'none'",
   "form-action 'none'",
 ].join("; ");
+const MERMAID_ARTIFACT_CSP = [
+  "default-src 'none'",
+  `script-src 'unsafe-inline' ${MERMAID_CDN_URL}`,
+  "style-src 'unsafe-inline'",
+  "font-src data:",
+  "img-src data: blob:",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
 
 /** The rules come before anything of the artifact, or what stands above them would not be bound by them. */
 export function buildArtifactPreviewHtml(art: ArtifactItem, dark: boolean): string {
+  const isMermaid = (art.lang || "").toLowerCase() === "mermaid";
+  const csp = isMermaid ? MERMAID_ARTIFACT_CSP : ARTIFACT_BASE_CSP;
   const page = artifactPage(art, dark).replace(/^\s*<!doctype[^>]*>/i, "");
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">${page}`;
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">${page}`;
 }
 
 function escapeArtifactHtml(raw: string): string {

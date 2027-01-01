@@ -52,6 +52,7 @@ function buildQuickKeys(primaryMod: "cmd" | "ctrl"): ReadonlyArray<{
     { label: "Esc", key: "Escape" },
     { label: "Tab", key: "Tab" },
     { label: "⌫", key: "Backspace" },
+    ...(primaryMod === "cmd" ? [{ label: "⌃C", key: "c", modifiers: ["ctrl"] }] : []),
     { label: `${modLabel}C`, key: "c", modifiers: [primaryMod] },
     { label: `${modLabel}V`, key: "v", modifiers: [primaryMod] },
     { label: `${modLabel}Z`, key: "z", modifiers: [primaryMod] },
@@ -484,11 +485,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <View
               class={`w-2 h-2 rounded-full ${
-                liveMode()
-                  ? "bg-emerald-400"
-                  : frame()?.dataUrl
-                    ? "bg-sky-400"
-                    : "bg-zinc-500"
+                props.remoteConnected && !props.remoteConnected()
+                  ? "bg-amber-400"
+                  : liveMode()
+                    ? "bg-emerald-400"
+                    : frame()?.dataUrl
+                      ? "bg-sky-400"
+                      : "bg-zinc-500"
               }`}
             />
             <View class="flex-col min-w-0 flex-1">
@@ -497,7 +500,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 {frame()?.width ? ` · ${frame()!.width}×${frame()!.height}` : ""}
               </Text>
               <Text class="text-xs text-zinc-400" style={{ numberOfLines: 1 }}>
-                {displayHost()} · {frameStatusText()}
+                {displayHost()} · {props.remoteConnected && !props.remoteConnected() ? L("remote.connecting") : frameStatusText()}
               </Text>
             </View>
           </View>
