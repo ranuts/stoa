@@ -2,8 +2,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { generateQrMatrix } from "../../stoa/src/qr";
 import {
   ALL_PLATFORMS,
+  ANDROID_APK_URL,
   BUILD_GUIDE_URL,
   DEFAULT_TAG,
   DEFAULT_VERSION,
@@ -158,6 +160,23 @@ const latinFont = publishFonts(path.join(distDir, "web-app.css"));
 publishFonts(path.join(downloadDistDir, "main.css"));
 const fontPreload = `<link rel="preload" as="font" type="font/woff2" href="${latinFont}" crossorigin />`;
 
+// Emit crisp vector QR SVG pointing straight to the latest Android APK
+const apkQr = generateQrMatrix(ANDROID_APK_URL);
+const qrQuiet = 3;
+const qrFull = apkQr.size + qrQuiet * 2;
+const qrPaths: string[] = [];
+for (let r = 0; r < apkQr.size; r++) {
+  for (let c = 0; c < apkQr.size; c++) {
+    if (apkQr.modules[r * apkQr.size + c]) {
+      qrPaths.push(`M${c + qrQuiet},${r + qrQuiet}h1v1h-1z`);
+    }
+  }
+}
+fs.writeFileSync(
+  path.join(downloadDistDir, "android-apk-qr.svg"),
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qrFull} ${qrFull}" shape-rendering="crispEdges"><rect width="${qrFull}" height="${qrFull}" fill="#ffffff"/><path d="${qrPaths.join("")}" fill="#0a0a0b"/></svg>`,
+);
+
 const staticAssets = [
   "logo.png",
   "favicon.png",
@@ -173,9 +192,25 @@ for (const asset of staticAssets) {
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.svg"), path.join(distDir, "favicon.svg"));
+// Synchronous pre-paint theme & language initializer so reloads never flash light before dark.
+// Authorized via exact SHA-256 hash in CSP (`dist/_headers`), avoiding `'unsafe-inline'`.
+const THEME_BOOT_SCRIPT =
+  '(()=>{try{var e=document.documentElement,t=localStorage.getItem("ran-theme"),d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme:dark)").matches);if(t==="dark"||t==="light"||t==="system"){var m=t==="system"?(d?"dark":"light"):t;e.setAttribute("data-ran-theme",m);e.setAttribute("theme",m)}var l=localStorage.getItem("stoa-lang");if(l==="zh"||l==="en")e.lang=l==="zh"?"zh-CN":"en"}catch(_){}})();';
+const themeBootHash = crypto.createHash("sha256").update(THEME_BOOT_SCRIPT, "utf8").digest("base64");
+const themeInitTag = `<script>${THEME_BOOT_SCRIPT}</script>`;
+
 const headersFile = path.join(publicDir, "_headers");
 if (fs.existsSync(headersFile)) {
-  fs.copyFileSync(headersFile, path.join(distDir, "_headers"));
+  const rawHeaders = fs.readFileSync(headersFile, "utf8");
+  const patchedHeaders = rawHeaders.replace(
+    "script-src 'self';",
+    `script-src 'self' 'sha256-${themeBootHash}';`,
+  );
+  if (!patchedHeaders.includes(`'sha256-${themeBootHash}'`)) {
+    console.error("✗ Failed to inject theme boot script hash into dist/_headers CSP");
+    process.exit(1);
+  }
+  fs.writeFileSync(path.join(distDir, "_headers"), patchedHeaders);
 }
 
 const webJsVer = fileHash(path.join(distDir, "web-app.js"));
@@ -189,6 +224,7 @@ const wbTemplate = fs.readFileSync(path.join(publicDir, "workbench.html"), "utf8
 fs.writeFileSync(
   path.join(distDir, "index.html"),
   wbTemplate
+    .replace("<!--__THEME_INIT__-->", themeInitTag)
     .replace("<!--__JSONLD__-->", workbenchJsonLdBlock)
     .replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml)
     .replace("<!--__FONT_PRELOAD__-->", fontPreload)
@@ -198,57 +234,55 @@ fs.writeFileSync(
     .replace('href="/favicon.png"', `href="/favicon.png?v=${favPngVer}"`),
 );
 
-const ssrRowsHtml = ALL_PLATFORMS.map(
-  (p) => `<div class="folio-row">
-    <div class="folio-left"><div><div class="folio-name">${esc(p.name)}</div><div class="folio-arch">${esc(p.arch)}</div></div></div>
-    <div><div class="folio-desc">${esc(en[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
-    ${
-      !DOWNLOADS_PUBLIC
-        ? `<span class="folio-soon">${esc(en.notPublicShort)}</span>`
-        : p.released
-        ? `<a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>`
-        : `<a class="folio-action" href="${BUILD_GUIDE_URL}">${esc(en.buildFromSource)}</a>`
-    }
+const ssrCardsHtml = ALL_PLATFORMS.map(
+  (p) => `<div class="dl-card">
+    <div><div class="dl-card-title">${esc(p.name)}</div><div class="dl-card-arch">${esc(p.arch)}</div><div class="dl-card-desc">${esc(en[p.descKey])}</div></div>
+    <div class="dl-card-foot"><div class="dl-file-meta"><span>${esc(p.asset || p.format)}</span></div>${
+      p.released
+        ? `<a class="dl-btn" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>`
+        : `<a class="dl-btn" href="${BUILD_GUIDE_URL}">${esc(en.buildFromSource)}</a>`
+    }</div>
   </div>`,
 ).join("\n");
 
 const ssrSpecsHtml = SPEC_ROWS.map(
-  (r) => `<div class="spec-row"><dt class="spec-dt">${esc(en[r.labelKey])}</dt><dd class="spec-dd">${esc(en[r.valueKey])}</dd></div>`,
+  (r) => `<div class="arch-card"><div class="arch-kicker">${esc(en[r.kickerKey])}</div><div class="arch-title">${esc(en[r.labelKey])}</div><div class="arch-desc">${esc(en[r.valueKey])}</div></div>`,
 ).join("\n");
 
 const ssrFaqHtml = FAQ_ITEMS.map(
-  (f, i) => `<details class="faq-item"${i === 0 ? " open" : ""}><summary>${esc(en[f.qKey])}</summary><p class="faq-body">${esc(en[f.aKey])}</p></details>`,
+  (f, i) => `<details class="faq-item"${i < 2 ? " open" : ""}><summary>${esc(en[f.qKey])}</summary><p class="faq-body">${esc(en[f.aKey])}</p></details>`,
 ).join("\n");
 
-const ssrDownloadHtml = `<main class="spine">
+const ssrDownloadHtml = `<div class="page-shell"><main class="canvas">
   <section class="hero">
-    <div class="kicker">${DEFAULT_TAG} · ${esc(en.eyebrow)}</div>
+    <a class="release-pill" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}"><span class="live-dot"></span><span class="release-pill-ver">${DEFAULT_TAG}</span> · ${esc(en.eyebrow)}</a>
     <h1 class="hero-h1">${esc(en.heroTitlePre)}<em>${esc(en.heroTitleItalic)}</em></h1>
     <p class="hero-sub">${esc(en.heroSub)}</p>
-    <div class="cta-row">${
-      DOWNLOADS_PUBLIC
-        ? `<a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">Open Web App →</a>`
-        : `<a class="btn-ink" href="/">Open Web App →</a>`
-    }</div>
-    <div class="hero-note">${esc(DOWNLOADS_PUBLIC ? en.slimNote : en.dlNotPublic)}</div>
+    <div class="cta-row"><a class="btn-primary" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-secondary" href="${ANDROID_APK_URL}">Android APK</a><a class="btn-secondary" href="/">Open Web App →</a></div>
+    <div class="hero-note">${esc(en.slimNote)}</div>
   </section>
   <section id="downloads" class="section">
     <div class="section-kicker">${esc(en.dlIndex)}</div>
     <h2 class="section-h2">${esc(en.dlTitle)}</h2>
-    <div class="folio-list">${ssrRowsHtml}</div>
+    <div class="bento-desktop">${ssrCardsHtml}</div>
   </section>
   <section id="specs" class="section">
     <div class="section-kicker">${esc(en.specIndex)}</div>
     <h2 class="section-h2">${esc(en.specTitle)}</h2>
-    <dl class="spec-grid">${ssrSpecsHtml}</dl>
-    <div class="faq-list">${ssrFaqHtml}</div>
+    <div class="arch-grid">${ssrSpecsHtml}</div>
   </section>
-</main>`;
+  <section id="faq" class="section">
+    <div class="section-kicker">${esc(en.faqIndex)}</div>
+    <h2 class="section-h2">${esc(en.faqTitle)}</h2>
+    <div class="faq-grid">${ssrFaqHtml}</div>
+  </section>
+</main></div>`;
 
 const dlTemplate = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
 fs.writeFileSync(
   path.join(downloadDistDir, "index.html"),
   dlTemplate
+    .replace("<!--__THEME_INIT__-->", themeInitTag)
     .replace("<!--__JSONLD__-->", jsonLdBlock)
     .replace("<!--__SSR_APP__-->", ssrDownloadHtml)
     .replace("<!--__FONT_PRELOAD__-->", fontPreload)
@@ -357,7 +391,7 @@ const requiredRoot = [
   "favicon.png",
   "favicon.svg",
 ];
-const requiredDownload = ["index.html", "main.js", "main.css", ...staticAssets];
+const requiredDownload = ["index.html", "main.js", "main.css", "android-apk-qr.svg", ...staticAssets];
 for (const file of requiredRoot) {
   const full = path.join(distDir, file);
   const st = fs.existsSync(full) ? fs.statSync(full) : null;
@@ -383,7 +417,7 @@ for (const file of requiredDownload) {
   }
 }
 const rootHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
-for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareApplication"]) {
+for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareApplication", themeInitTag, 'name="color-scheme"']) {
   if (!rootHtml.includes(ref)) {
     console.error(`✗ /index.html missing expected marker: ${ref}`);
     process.exit(1);
@@ -394,7 +428,16 @@ if (rootHtml.includes('"FAQPage"')) {
   process.exit(1);
 }
 const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
-for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : en.notPublicShort]) {
+for (const ref of [
+  "/download/main.js",
+  "/download/main.css",
+  "SoftwareApplication",
+  "FAQPage",
+  themeInitTag,
+  'name="color-scheme"',
+  DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : en.notPublicShort,
+  DOWNLOADS_PUBLIC ? "/latest/download/Stoa-android.apk" : en.notPublicShort,
+]) {
   if (!dlHtml.includes(ref)) {
     console.error(`✗ /download/index.html missing expected marker: ${ref}`);
     process.exit(1);

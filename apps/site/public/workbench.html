@@ -3,6 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#191918" media="(prefers-color-scheme: dark)" />
+  <!--__THEME_INIT__-->
   <title>Stoa — Local-First AI Workbench</title>
   <meta name="description" content="Stoa Web — Minimalist browser AI workbench with direct BYOK Cloud APIs (OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek). Native macOS, Windows, Linux, Android & iOS apps are described at /download." />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
@@ -22,7 +26,6 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" href="/favicon.png" />
   <!--__FONT_PRELOAD__-->
-  <link rel="stylesheet" href="/web-app.css" />
   <!--__JSONLD__-->
   <style>
     @font-face {
@@ -86,6 +89,7 @@
 
     @media (prefers-color-scheme: dark) {
       :root:not([data-ran-theme="light"]) {
+        color-scheme: dark;
         --bg: #191918;
         --bg-sidebar: #141413;
         --bg-elevated: #222220;
@@ -694,6 +698,7 @@
       .c-download-link { min-height: 44px; padding: 0 11px; }
     }
   </style>
+  <link rel="stylesheet" href="/web-app.css" />
 </head>
 <body>
   <div id="app" class="wb-shell"><!--__SSR_WORKBENCH__--></div>

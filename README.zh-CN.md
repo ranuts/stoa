@@ -32,12 +32,10 @@ Stoa 不是单一的本地模型聊天壳，而是一个**把本地推理、官�
 
 ## 快速开始
 
-> **安装包暂未公开。** 本仓库目前是私有的，一行命令安装脚本无法使用，Release 链接也只有获得权限的人能打开。网页版所有人都可以使用。
-
 ### Web 工作台 — 免安装直接体验
 
 - **浏览器即开即用**：访问 **[stoa.chaxus.com](https://stoa.chaxus.com)** —— 无需登录即可直接流式体验交互演示，也可配置自己的云端 API Key（OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek）。
-- **应用介绍页**：访问 **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)**（同时提供面向 AI Agent 的 [`/llms.txt`](https://stoa.chaxus.com/llms.txt) 与 [`/releases.json`](https://stoa.chaxus.com/releases.json)）。安装包公开后，这里会提供下载链接。
+- **全平台下载页**：访问 **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** 直接下载最新安装包（macOS DMG、Windows ZIP、Linux TAR.GZ、Android APK），并同时提供面向 AI Agent 的 [`/llms.txt`](https://stoa.chaxus.com/llms.txt) 与 [`/releases.json`](https://stoa.chaxus.com/releases.json)。
 
 ### macOS（Apple Silicon）— 精简原生包
 

@@ -32,12 +32,10 @@ Stoa is one calm, fast, privacy-first workspace for all your AI compute and codi
 
 ## Quick Start
 
-> **Downloads are not public yet.** This repository is private, so the one-line installer does not work, and only people with access can open the release links. The web app works for everybody.
-
 ### Web Workbench — Zero Install
 
 - **Try instantly in browser**: Open **[stoa.chaxus.com](https://stoa.chaxus.com)** — stream an interactive preview immediately with zero sign-up, or bring your own Cloud API key (OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek).
-- **Apps page**: Visit **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** (also serves [`/llms.txt`](https://stoa.chaxus.com/llms.txt) and [`/releases.json`](https://stoa.chaxus.com/releases.json) for AI agents). It links to the downloads once they are public.
+- **Downloads page**: Visit **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** for direct installers (macOS DMG, Windows ZIP, Linux TAR.GZ, Android APK) plus [`/llms.txt`](https://stoa.chaxus.com/llms.txt) and [`/releases.json`](https://stoa.chaxus.com/releases.json) for AI agents.
 
 ### macOS (Apple Silicon) — Slim Native Bundle
 
