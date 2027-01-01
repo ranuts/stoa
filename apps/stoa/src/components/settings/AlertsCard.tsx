@@ -1,5 +1,6 @@
 import { batch, effect, lifecycle, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { AppSettings } from "nsh/mobile";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { savePushAddressSecure } from "../../keychain";
 import {
@@ -13,6 +14,13 @@ import { FormRow, SectionLabel, SegmentedRow, SwitchRow, type SettingsModalProps
 /** When Stoa may show a system alert; the notification list gets every entry anyway. */
 export function AlertsCard(props: SettingsModalProps) {
   const L = (k: I18nKey) => tr(props.locale(), k);
+  const canOpenSettings = signal(false);
+  effect(() => {
+    if (props.desktop) return;
+    void AppSettings.available()
+      .then((ok) => canOpenSettings.set(ok))
+      .catch(() => canOpenSettings.set(false));
+  });
   // The user may come back from the system settings, where the answer was changed
   effect(() => {
     if (lifecycle() === "active") void refreshNotificationPermission();
@@ -36,6 +44,14 @@ export function AlertsCard(props: SettingsModalProps) {
               {L("notify.permissionDenied")}
             </Text>
           </View>
+          <If when={canOpenSettings()}>
+            <FormRow
+              label={L("notify.openSystemSettings")}
+              value="→"
+              active
+              onPress={() => void AppSettings.open().catch(() => undefined)}
+            />
+          </If>
         </If>
         <SegmentedRow
           label={L("notify.doneLabel")}

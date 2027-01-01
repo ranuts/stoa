@@ -61,6 +61,7 @@
     "share": true,
     "speech": true,
     "notifications": true,
+    "statusBar": true,
     "windows": true,
     "webview": {
       "hosts": []

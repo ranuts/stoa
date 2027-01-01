@@ -1,7 +1,6 @@
 import * as fs from "fs/promises";
-import os from "os";
 import process, { run } from "process";
-import { detectPlatform } from "../../platform";
+import { detectPlatform, safeHomedir } from "../../platform";
 import {
   AI_STARTUP_DIRS,
   AI_STARTUP_FILES,
@@ -150,14 +149,7 @@ export function buildSeatbeltProfile(
   }
 
   // Block reads of sensitive credential containers and Stoa's own dataDir
-  let homeDir = canonicalOverrides?.homeDir ?? "";
-  if (!homeDir) {
-    try {
-      homeDir = os.homedir();
-    } catch {
-      // ignore
-    }
-  }
+  const homeDir = canonicalOverrides?.homeDir || safeHomedir();
   const dataDir = canonicalOverrides?.dataDir ?? process.dataDir ?? "";
   const credentialPaths = homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : [];
   const deniedReadSubpaths = [...credentialPaths, ...expandMacPrivateAlias(dataDir)];
@@ -404,12 +396,7 @@ export async function wrapCommandWithOsSandbox(
 
   if (platform === "macos") {
     if (await canUseSeatbelt()) {
-      let rawHome = "";
-      try {
-        rawHome = os.homedir();
-      } catch {
-        // ignore
-      }
+      const rawHome = safeHomedir();
       const [realWorkspace, realHome, realDataDir] = await Promise.all([
         canonicalizePath(workspaceDir),
         canonicalizePath(rawHome),
@@ -436,12 +423,7 @@ export async function wrapCommandWithOsSandbox(
   }
 
   if (platform === "linux" && (await canUseBwrap())) {
-    let rawHome = "";
-    try {
-      rawHome = os.homedir();
-    } catch {
-      // No home folder means there are no user credentials to hide.
-    }
+    const rawHome = safeHomedir();
     const [realWorkspace, realHome, realDataDir] = await Promise.all([
       canonicalizePath(workspaceDir),
       canonicalizePath(rawHome),

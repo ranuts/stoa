@@ -40,6 +40,7 @@ import { CLOUD_CONTEXT_TOKENS } from "../harness/context-window";
 import { sessionContextTokens, type AttachedDocument } from "../harness/rag";
 import type { ComposerInput, PersistedState } from "../storage";
 import type { TaskRecord } from "../schedule";
+import type { NoticeAction } from "../notice-duration";
 import { pushAppNotification } from "../notifications";
 import { folderInCopy } from "@stoa/core/work-copy";
 import { applyThemePreference, type ThemePreference } from "../theme";
@@ -299,6 +300,7 @@ export function createAppStore(mobile: boolean) {
   });
   const notice = signal<string>("");
   const isNoticeFailure = signal(false);
+  const noticeAction = signal<NoticeAction | null>(null);
   /** Stands apart from the notices, so that a later one cannot take the way back away. */
   const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
   const isCliSelected = computed(() => routeTarget() === "cloud" && cloudConfig().baseUrl.startsWith("cli://"));
@@ -598,6 +600,7 @@ export function createAppStore(mobile: boolean) {
     status,
     notice,
     isNoticeFailure,
+    noticeAction,
     undoOffer,
     pickCliMode,
     readyClis,

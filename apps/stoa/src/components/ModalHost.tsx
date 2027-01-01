@@ -255,7 +255,15 @@ export function ModalHost(props: ModalHostProps) {
             </View>
           </If>
           <If when={Boolean(store.notice())}>
-            <NoticeCard text={store.notice} isFailure={store.isNoticeFailure} onPress={() => store.notice.set("")} />
+            <NoticeCard
+              text={store.notice}
+              isFailure={store.isNoticeFailure}
+              action={store.noticeAction}
+              onPress={() => {
+                store.notice.set("");
+                store.noticeAction.set(null);
+              }}
+            />
           </If>
         </View>
       </If>
@@ -269,7 +277,12 @@ const NOTICE_CLASS = `px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row it
 }`;
 const NOTICE_WIDTH = isMobilePlatform() ? "w-full max-w-sm" : "max-w-full";
 
-export function NoticeCard(props: { text: () => string; isFailure?: () => boolean; onPress: () => void }) {
+export function NoticeCard(props: {
+  text: () => string;
+  isFailure?: () => boolean;
+  action?: () => { label: string; onPress: () => void } | null;
+  onPress: () => void;
+}) {
   return (
     <View
       class={NOTICE_WIDTH}
@@ -278,6 +291,21 @@ export function NoticeCard(props: { text: () => string; isFailure?: () => boolea
     >
       <View role="button" class={`${NOTICE_CLASS} active:scale-95 transition-all`} onPress={props.onPress}>
         <NoticeText text={props.text} isFailure={props.isFailure} />
+        <If when={Boolean(props.action?.())}>
+          <View
+            role="button"
+            class={`${isMobilePlatform() ? "min-h-11 -my-2 justify-center" : "py-1"} px-2 rounded-md hover:opacity-80 active:scale-95 shrink-0`}
+            onPress={() => {
+              const act = props.action?.();
+              props.onPress();
+              act?.onPress();
+            }}
+          >
+            <Text class="text-xs leading-4 font-semibold text-background underline">
+              {props.action?.()?.label ?? ""}
+            </Text>
+          </View>
+        </If>
       </View>
     </View>
   );

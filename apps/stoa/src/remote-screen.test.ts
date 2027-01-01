@@ -7,6 +7,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function typePassword(isLocked: boolean) {
   const app = await open("./remote-screen.fixture.tsx", { platform: "ios", width: 390, height: 844 });
   if (isLocked) await app.press("lock");
+  await app.press("open");
   await app.press(`label:${words.passwordModeToggle}`);
   await app.type(words.passwordPlaceholder, "secret");
   await app.press(words.unlockSend);
@@ -23,6 +24,7 @@ test("Enter follows a typed password once the computer has taken it", async () =
 
 test("the button that wakes the computer is tall enough for a finger", async () => {
   const app = await open("./remote-screen.fixture.tsx", { platform: "ios", width: 390, height: 844 });
+  await app.press("open");
   await app.waitFor(words.wakeAndRetry);
   const button = app.accessibility(`role:button[${words.wakeAndRetry}]`);
   expect(button?.name).toBe(words.wakeAndRetry);

@@ -1361,6 +1361,7 @@
     "questionLabel": "问我问题时提醒",
     "permission": "系统还没有允许 Stoa 发提醒",
     "permissionDenied": "系统设置里关掉了 Stoa 的提醒，请到系统设置里打开。",
+    "openSystemSettings": "前往系统设置",
     "allow": "允许"
   },
   "workSheet": {

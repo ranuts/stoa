@@ -14,7 +14,7 @@ import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
 import { downloadHfFile, freeDiskBytes, hfFileUrl, modelDownloadIo } from "./model-file-download";
 import type { ModelSpec } from "./models";
-import { detectPlatform, isDesktopPlatform } from "../platform";
+import { detectPlatform, isDesktopPlatform, safeHomedir } from "../platform";
 import { engineCommand, forgetLlamaServer, llamaServerToStart } from "../runtime-installer";
 import type { EngineBackend, ServerStatus } from "../types";
 import type { SpecMode } from "@stoa/inference/auto-tuner";
@@ -134,14 +134,6 @@ export async function getEngineRssMb(): Promise<number | null> {
     return Math.round(kb / 1024);
   } catch {
     return null;
-  }
-}
-
-function safeHomedir(): string | null {
-  try {
-    return os.homedir();
-  } catch {
-    return process.env.HOME ?? null;
   }
 }
 

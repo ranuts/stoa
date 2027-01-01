@@ -1,6 +1,7 @@
 import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { cleanup, effect, signal } from "nsh";
+import { AppSettings } from "nsh/mobile";
 import { Speech, type SpeechSession } from "nsh-extra";
 import { tr } from "../i18n";
 import { detectPlatform } from "../platform";
@@ -144,9 +145,14 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     if (threadId === store.activeSessionId()) focusComposer();
   };
 
+  const isPermissionDeniedSpeechError = (code: string): boolean => {
+    const lower = code.toLowerCase();
+    return lower.includes("not-allowed") || lower.includes("notallowed") || lower.includes("denied");
+  };
+
   const mobileSpeechErrorText = (code: string): string => {
     const lower = code.toLowerCase();
-    if (lower.includes("not-allowed") || lower.includes("notallowed") || lower.includes("denied")) {
+    if (isPermissionDeniedSpeechError(code)) {
       return tr(store.locale(), "voice.permissionDenied");
     }
     if (lower.includes("no-speech") || lower.includes("nospeech")) {
@@ -159,6 +165,28 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       return tr(store.locale(), "voice.speechUnavailable");
     }
     return tr(store.locale(), "voice.failed", { error: code });
+  };
+
+  const notifyMobileSpeechError = (code: string) => {
+    const text = mobileSpeechErrorText(code);
+    if (!desktop && isPermissionDeniedSpeechError(code)) {
+      void AppSettings.available()
+        .then((ok) => {
+          showNotice(
+            text,
+            true,
+            ok
+              ? {
+                  label: tr(store.locale(), "notify.openSystemSettings"),
+                  onPress: () => void AppSettings.open().catch(() => undefined),
+                }
+              : undefined,
+          );
+        })
+        .catch(() => showNotice(text, true));
+      return;
+    }
+    showNotice(text, true);
   };
 
   function startMobileSpeechSession(carryPrefix = "") {
@@ -209,7 +237,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         voiceRecording.set(false);
         voiceTranscript.set("");
         voiceElapsedSec.set(0);
-        showNotice(mobileSpeechErrorText(String(error)), true);
+        notifyMobileSpeechError(String(error));
         return;
       }
       commitMobileTranscript(mobileSpeechSendOnEnd);

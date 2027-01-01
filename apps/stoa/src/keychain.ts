@@ -1,8 +1,9 @@
 import * as fs from "fs/promises";
 import { Storage } from "nsh";
-import os from "os";
 import process, { run, spawn } from "process";
-import { detectPlatform, safeHomedir } from "./platform";
+import { detectPlatform, escapePsSingle, safeHomedir } from "./platform";
+
+export { escapePsSingle };
 
 const SERVICE = "com.chaxus.stoa";
 const ACCOUNT = "cloud-api-key";
@@ -10,17 +11,6 @@ const ACCOUNT = "cloud-api-key";
 const SECURITY_LINE_MAX = 4000;
 const PS_UTF8 =
   "[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8";
-
-/** PowerShell treats ASCII `'` and Unicode curly single quotes (`\u2018`–`\u201B`) as single-quote delimiters. */
-export function escapePsSingle(val: string): string {
-  return val
-    .replaceAll("\0", "")
-    .replaceAll("'", "''")
-    .replaceAll("\u2018", "\u2018\u2018")
-    .replaceAll("\u2019", "\u2019\u2019")
-    .replaceAll("\u201A", "\u201A\u201A")
-    .replaceAll("\u201B", "\u201B\u201B");
-}
 
 function escapeSecurityArg(val: string): string {
   return val

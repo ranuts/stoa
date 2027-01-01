@@ -31,8 +31,35 @@ export function safeHomedir(): string {
   try {
     return os.homedir();
   } catch {
-    return "";
+    return process.env.HOME ?? "";
   }
+}
+
+/** PowerShell treats ASCII `'` and Unicode curly single quotes (`\u2018`–`\u201B`) as single-quote delimiters. */
+export function escapePsSingle(val: string): string {
+  return val
+    .replaceAll("\0", "")
+    .replaceAll("'", "''")
+    .replaceAll("\u2018", "\u2018\u2018")
+    .replaceAll("\u2019", "\u2019\u2019")
+    .replaceAll("\u201A", "\u201A\u201A")
+    .replaceAll("\u201B", "\u201B\u201B");
+}
+
+/** Replaces any character outside `[A-Za-z0-9_-]` with `_` for safe filename slugs. */
+export function sanitizeSlug(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 95 ||
+      c === 45;
+    out += ok ? raw[i] : "_";
+  }
+  return out;
 }
 
 /** Normalizes slashes, trims trailing slashes, and canonicalizes Windows drive-letter casing. */

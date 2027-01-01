@@ -1,7 +1,7 @@
 import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, FileDialog, Window } from "nsh/desktop";
 import {
-  BackHandler,
+  AppSettings,
   isAvailable as isMobileNative,
 } from "nsh/mobile";
 import {
@@ -46,11 +46,12 @@ import { TerminalSessions } from "./src/components/TerminalSessions";
 import { WorkSheet } from "./src/components/WorkSheet";
 import { suggestedMessage } from "./src/commit-request";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
-import { closeActionMenu, isActionMenuOpen, openActionMenu } from "./src/components/ui/ActionMenu";
+import { isActionMenuOpen, openActionMenu } from "./src/components/ui/ActionMenu";
 import { trackAskCover } from "./src/controllers/ask-cover";
 import { createComputerRequests } from "./src/controllers/computer-requests";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
+import { registerMobileBackHandler } from "./src/controllers/mobile-back-handler";
 import { createModalQueues } from "./src/controllers/modal-queues";
 import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
 import { createReplyActions } from "./src/controllers/reply-actions";
@@ -117,7 +118,7 @@ import {
   pushAppNotification,
   unreadNotificationCount,
 } from "./src/notifications";
-import { noticeDuration } from "./src/notice-duration";
+import { noticeDuration, type NoticeAction } from "./src/notice-duration";
 import {
   compactSession,
   mountFileFromPath,
@@ -154,10 +155,11 @@ function App() {
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-  function showNotice(msg: string, isFailure = false) {
+  function showNotice(msg: string, isFailure = false, action?: NoticeAction) {
     batch(() => {
       store.notice.set(msg);
       store.isNoticeFailure.set(isFailure);
+      store.noticeAction.set(action ?? null);
     });
     const trimmed = msg.trim();
     if (trimmed) {
@@ -172,9 +174,35 @@ function App() {
     }
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
-      if (store.notice() === msg) store.notice.set("");
+      if (store.notice() === msg) {
+        batch(() => {
+          store.notice.set("");
+          store.noticeAction.set(null);
+        });
+      }
       noticeTimer = null;
     }, noticeDuration(trimmed));
+  }
+
+  function showPermissionDeniedNotice(msg: string) {
+    if (!mobile || !isMobileNative) {
+      showNotice(msg, true);
+      return;
+    }
+    void AppSettings.available()
+      .then((ok) => {
+        showNotice(
+          msg,
+          true,
+          ok
+            ? {
+                label: tr(store.locale(), "notify.openSystemSettings"),
+                onPress: () => void AppSettings.open().catch(() => undefined),
+              }
+            : undefined,
+        );
+      })
+      .catch(() => showNotice(msg, true));
   }
 
   const notificationsReady = signal(false);
@@ -274,106 +302,20 @@ function App() {
     () => store.searchOpen() || isActionMenuOpen(),
   );
 
-  // Android native system back-button stack (sorted strictly descending by Z_LAYER)
-  effect(() => {
-    if (!mobile || !isMobileNative) return;
-    const offBack = BackHandler.on("press", () => {
-      // Z_LAYER.PAIR_MODAL (110)
-      const link = remoteBridge.pendingPairLink();
-      if (link) {
-        link.resolve(false);
-        return true;
-      }
-      // Z_LAYER.ASK (105)
-      const pendingAppr = store.asksInPage() ? null : store.pendingApproval();
-      if (pendingAppr) {
-        pendingAppr.resolve({ decision: "deny" });
-        return true;
-      }
-      const pendingAsk = store.asksInPage() ? null : store.pendingAskUser();
-      if (pendingAsk) {
-        pendingAsk.resolve("");
-        return true;
-      }
-      // Z_LAYER.WEB_SETUP (100)
-      const pendingWeb = store.pendingWebSetup();
-      if (pendingWeb) {
-        pendingWeb.resolve("local-only");
-        return true;
-      }
-      // Z_LAYER.ACTION_MENU (95)
-      if (isActionMenuOpen()) {
-        closeActionMenu();
-        return true;
-      }
-      // Z_LAYER.NOTIFICATIONS (90)
-      if (notificationsOpen()) {
-        notificationsOpen.set(false);
-        return true;
-      }
-      // Z_LAYER.MODAL (75)
-      if (remoteBridge.remoteScreenOpen()) {
-        remoteBridge.remoteScreenOpen.set(false);
-        return true;
-      }
-      if (store.shortcutsOpen()) {
-        store.shortcutsOpen.set(false);
-        return true;
-      }
-      if (store.compareModalPrompt()) {
-        store.compareModalPrompt.set(null);
-        return true;
-      }
-      // Z_LAYER.PALETTE (70)
-      if (store.searchOpen()) {
-        store.searchOpen.set(false);
-        return true;
-      }
-      // Z_LAYER.SETTINGS (60)
-      if (store.drawerOpen() && settingsDetailOpen()) {
-        settingsDetailOpen.set(false);
-        return true;
-      }
-      if (store.drawerOpen()) {
-        store.drawerOpen.set(false);
-        return true;
-      }
-      // Z_LAYER.SHEET (50)
-      if (workSheet.close()) return true;
-      if (activeSourcesPanel()) {
-        activeSourcesPanel.set(null);
-        return true;
-      }
-      if (terminalListOpen()) {
-        terminalListOpen.set(false);
-        return true;
-      }
-      if (remoteModelSheetOpen()) {
-        remoteModelSheetOpen.set(false);
-        return true;
-      }
-      // Z_LAYER.PAGE (40)
-      if (computerPageOpen()) {
-        computerPageOpen.set(false);
-        return true;
-      }
-      // Active voice dictation: Back cancels recording instead of exiting the app
-      if (voiceRecording()) {
-        void handleCancelVoice();
-        return true;
-      }
-      // Z_LAYER.POPOVER / Z_LAYER.SIDEBAR (30)
-      if (store.activePopover() !== null) {
-        store.activePopover.set(null);
-        return true;
-      }
-      if (store.sidebarOpen()) {
-        store.sidebarOpen.set(false);
-        return true;
-      }
-      return false;
-    });
-    cleanup(offBack);
+  registerMobileBackHandler({
+    mobile,
+    store,
+    pendingPairLink: remoteBridge.pendingPairLink,
+    remoteScreenOpen: remoteBridge.remoteScreenOpen,
+    notificationsOpen,
+    settingsDetailOpen,
+    closeWorkSheet: () => workSheet.close(),
+    activeSourcesPanel,
+    terminalListOpen,
+    remoteModelSheetOpen,
+    computerPageOpen,
+    voiceRecording,
+    handleCancelVoice,
   });
 
   function openDrawer(tab: SettingsTab) {
@@ -1185,7 +1127,7 @@ function App() {
                 if (res.status === "ok") {
                   attachImages([res.image], threadId);
                 } else if (res.status === "denied") {
-                  showNotice(tr(store.locale(), "composer.cameraDenied"), true);
+                  showPermissionDeniedNotice(tr(store.locale(), "composer.cameraDenied"));
                 } else if (res.status === "unavailable") {
                   showNotice(tr(store.locale(), "composer.cameraUnavailable"), true);
                 }

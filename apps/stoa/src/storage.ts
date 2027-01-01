@@ -30,6 +30,7 @@ import type { ModelSpec } from "./inference/models";
 import type { AttachedDocument } from "./harness/rag";
 import type { TaskRecord } from "./schedule";
 import type { ThemePreference } from "./theme";
+import { sanitizeSlug } from "./platform";
 import type { SearchApiProvider } from "./web";
 import { hasFailed } from "./task-state";
 import type {
@@ -218,20 +219,7 @@ function threadsDirPath(dataDir = process.dataDir): string | null {
   return dataDir ? `${dataDir}/threads` : null;
 }
 
-function safeThreadName(id: string): string {
-  let out = "";
-  for (let i = 0; i < id.length; i++) {
-    const c = id.charCodeAt(i);
-    const ok =
-      (c >= 48 && c <= 57) ||
-      (c >= 65 && c <= 90) ||
-      (c >= 97 && c <= 122) ||
-      c === 95 ||
-      c === 45;
-    out += ok ? id[i] : "_";
-  }
-  return out;
-}
+const safeThreadName = sanitizeSlug;
 
 const safeThreadFile = (id: string) => `${safeThreadName(id)}.jsonl`;
 

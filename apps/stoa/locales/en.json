@@ -1361,6 +1361,7 @@
     "questionLabel": "Alert me when it asks me something",
     "permission": "The system does not let Stoa send alerts yet",
     "permissionDenied": "Alerts for Stoa are off in the system settings. Turn them on there.",
+    "openSystemSettings": "Open Settings",
     "allow": "Allow"
   },
   "workSheet": {

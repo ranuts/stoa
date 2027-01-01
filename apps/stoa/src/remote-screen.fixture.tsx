@@ -20,6 +20,7 @@ globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
 
 function App() {
   const notice = signal("");
+  const open = signal(false);
   return (
     <View class="flex-1 bg-background">
       <Text>{`log ${log().join(",")}`}</Text>
@@ -27,12 +28,15 @@ function App() {
       <View role="button" onPress={() => isLocked.set(true)}>
         <Text>lock</Text>
       </View>
+      <View role="button" onPress={() => open.set(true)}>
+        <Text>open</Text>
+      </View>
       <View class="flex-1 relative">
         <RemoteScreenModal
-          open={() => true}
+          open={open}
           locale={() => "en"}
           remoteConfig={() => computer}
-          onClose={() => undefined}
+          onClose={() => open.set(false)}
           onNotice={(text) => notice.set(text)}
         />
       </View>

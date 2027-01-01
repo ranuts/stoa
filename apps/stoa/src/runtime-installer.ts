@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
-import { detectPlatform, findJsRuntime, safeHomedir, type StoaPlatform, toUnixExecCommand } from "./platform";
+import { detectPlatform, escapePsSingle, findJsRuntime, safeHomedir, type StoaPlatform, toUnixExecCommand } from "./platform";
 
 export type CpuArch = "arm64" | "x64";
 export type GpuBackend = "metal" | "cuda" | "vulkan" | "cpu";
@@ -204,25 +204,13 @@ export interface RuntimeInstallEvent {
 }
 
 export function getRuntimeBinDir(): string {
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return process.env.HOME ?? "";
-    }
-  })();
+  const home = safeHomedir();
   if (process.dataDir) return `${process.dataDir}/runtime/bin`;
   return home ? `${home}/.stoa/runtime/bin` : "/tmp/stoa-runtime/bin";
 }
 
 export function getRuntimeModelsDir(): string {
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return process.env.HOME ?? "";
-    }
-  })();
+  const home = safeHomedir();
   if (process.dataDir) return `${process.dataDir}/models`;
   return home ? `${home}/.cache/whisper` : "/tmp/stoa-models";
 }
@@ -442,14 +430,7 @@ export function resolveDepInstallPlan(
  * directory, so binaries there start through a listed launcher.
  */
 function quotePsSingle(val: string): string {
-  const escaped = val
-    .replaceAll("\0", "")
-    .replaceAll("'", "''")
-    .replaceAll("\u2018", "\u2018\u2018")
-    .replaceAll("\u2019", "\u2019\u2019")
-    .replaceAll("\u201A", "\u201A\u201A")
-    .replaceAll("\u201B", "\u201B\u201B");
-  return `'${escaped}'`;
+  return `'${escapePsSingle(val)}'`;
 }
 
 export function toSpawnCommand(
@@ -629,13 +610,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
     ),
   ]);
 
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return process.env.HOME ?? "";
-    }
-  })();
+  const home = safeHomedir();
   const whisperModelPath = await findWhisperModel(
     [env.modelsDir, home ? `${home}/.cache/whisper` : ""].filter(Boolean),
   );

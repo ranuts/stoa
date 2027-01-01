@@ -12,7 +12,7 @@ import {
   Text,
   View,
 } from "nsh";
-import { Input } from "nsh/base";
+import { Dialog, Input } from "nsh/base";
 import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
@@ -474,8 +474,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   return (
     <If when={props.open()}>
-      <View
-        class="absolute inset-0 bg-zinc-950 flex-col"
+      <Dialog
+        open={props.open()}
+        onOpenChange={(e) => {
+          if (!e.open) props.onClose();
+        }}
+        animation="fade"
+        accessibilityLabel={L("remote.screenTitle")}
+        statusBar={{ foreground: "light" }}
+        android={{ statusBarTranslucent: true }}
+        class="w-full h-full bg-zinc-950 flex-col"
         style={{
           zIndex: Z_LAYER.MODAL,
           paddingTop: Math.max(safeArea().top, 14),
@@ -812,7 +820,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
           </View>
         </View>
-      </View>
+      </Dialog>
     </If>
   );
 }

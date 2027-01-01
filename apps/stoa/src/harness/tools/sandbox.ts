@@ -1,24 +1,9 @@
 import * as fs from "fs/promises";
 import process from "process";
-import { detectPlatform, safeHomedir } from "../../platform";
+import { detectPlatform, safeHomedir, sanitizeSlug } from "../../platform";
 import { maskSecretsForCloud } from "../../secret-mask";
 import { tokenizeTs } from "ranlexer/ts";
 import type { RiskReasonCode } from "./registry";
-
-function sanitizeSlug(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    const ok =
-      (c >= 48 && c <= 57) ||
-      (c >= 65 && c <= 90) ||
-      (c >= 97 && c <= 122) ||
-      c === 95 ||
-      c === 45;
-    out += ok ? raw[i] : "_";
-  }
-  return out;
-}
 
 /** A cloud model can follow a long task; a small local one fills its context and starts to go round in circles. */
 export const MAX_AGENT_STEPS = { cloud: 40, local: 8 } as const;

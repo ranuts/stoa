@@ -3,7 +3,7 @@ import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
 import { versionedApiBase } from "./inference/client";
 import { detectCloudProvider, resolveProviderCapabilities } from "./inference/cloud-presets";
-import { detectPlatform } from "./platform";
+import { detectPlatform, safeHomedir } from "./platform";
 import {
   findWhisperModel,
   getRuntimeBinDir,
@@ -143,13 +143,7 @@ export async function checkExternalCliDependencies(): Promise<CliDependencyStatu
 }
 
 export async function findLocalWhisperModel(): Promise<string | null> {
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return process.env.HOME ?? "";
-    }
-  })();
+  const home = safeHomedir();
   const dirs = [
     process.dataDir ? `${process.dataDir}/models` : "",
     home ? `${home}/.cache/whisper` : "",
