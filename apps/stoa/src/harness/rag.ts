@@ -491,14 +491,31 @@ export function tokensPerChar(prompt: string): number {
   return densityOf(denseChars(prompt), prompt.length);
 }
 
+const DENSE_EXACT_LIMIT = 65_536;
+const DENSE_SAMPLES = 32_768;
+
 function denseChars(text: string): number {
+  const len = text.length;
+  if (len <= DENSE_EXACT_LIMIT) {
+    let dense = 0;
+    for (let i = 0; i < len; i++) {
+      const c = text.charCodeAt(i);
+      const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+      if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
+    }
+    return dense;
+  }
+  // Uniform stride sampling keeps multi-megabyte token estimation well under 5 ms in QuickJS
+  const step = Math.max(1, Math.floor(len / DENSE_SAMPLES));
   let dense = 0;
-  for (let i = 0; i < text.length; i++) {
+  let sampled = 0;
+  for (let i = 0; i < len; i += step) {
     const c = text.charCodeAt(i);
     const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
     if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
+    sampled++;
   }
-  return dense;
+  return sampled > 0 ? Math.round((dense / sampled) * len) : 0;
 }
 
 function densityOf(dense: number, length: number): number {

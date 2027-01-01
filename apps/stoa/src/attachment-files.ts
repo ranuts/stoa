@@ -61,13 +61,30 @@ function attachmentsDirPath(dataDir = process.dataDir): string | null {
   return dataDir ? `${dataDir}/attachments` : null;
 }
 
+const HASH_FULL_LIMIT = 65_536;
+const HASH_EDGE_CHARS = 8_192;
+const HASH_MID_SAMPLES = 32_768;
+
 function shortContentHash(text: string): string {
+  const len = text.length;
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
+  const mix = (ch: number, idx: number) => {
     h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + idx), 0x85ebca6b) >>> 0;
+  };
+  if (len <= HASH_FULL_LIMIT) {
+    // Keep exact FNV seed & full-string hash for <=64 KiB pictures so existing attachment filenames stay stable
+    for (let i = 0; i < len; i++) mix(text.charCodeAt(i), i);
+  } else {
+    // Bounded-time hash for multi-megabyte attachments so QuickJS never trips NSH's 2s single-call budget
+    h1 = (h1 ^ len) >>> 0;
+    h2 = (h2 ^ (len * 31)) >>> 0;
+    for (let i = 0; i < HASH_EDGE_CHARS; i++) mix(text.charCodeAt(i), i);
+    const midEnd = len - HASH_EDGE_CHARS;
+    const step = Math.max(1, Math.floor((midEnd - HASH_EDGE_CHARS) / HASH_MID_SAMPLES));
+    for (let i = HASH_EDGE_CHARS; i < midEnd; i += step) mix(text.charCodeAt(i), i);
+    for (let i = midEnd; i < len; i++) mix(text.charCodeAt(i), i);
   }
   return `${h1.toString(36)}-${h2.toString(36)}`;
 }

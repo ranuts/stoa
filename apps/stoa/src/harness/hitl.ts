@@ -39,6 +39,7 @@ const cmdStart = (separators: string, valuePrefix: string) =>
 const CMD_START = cmdStart(";&|\\n\\r`(\"'{)", VALUE_PREFIX);
 const ARGS = "[^;&|\\n]*";
 
+const GIT_PREFIX = "git(?:\\s+(?:-[Cc]\\s+\\S+|-\\S+))*\\s+";
 const HIGH_RISK_COMMANDS = [
   "(?:sudo|doas|mkfs(?:\\.\\w+)?|shutdown|reboot|halt|poweroff|shred|truncate|eval)(?=$|[\\s;&|<>()\"'`}])",
   `rm\\s${ARGS}(?:-\\w*r|--recursive)`,
@@ -48,13 +49,13 @@ const HIGH_RISK_COMMANDS = [
   `(?:chmod|chown)\\s${ARGS}(?:-\\w*R|--recursive)`,
   "diskutil\\s+(?:erase|partition|apfs\\s+delete)",
   "crontab\\s+-r",
-  `git\\s${ARGS}\\breset\\s${ARGS}--hard`,
-  `git\\s${ARGS}\\bclean\\s${ARGS}(?:-\\w*f|--force)`,
-  `git\\s${ARGS}\\bpush\\b${ARGS}\\s(?:--force|--delete|--mirror|-\\w*[fd]\\b|[+:]\\S)`,
-  `git\\s${ARGS}\\bbranch\\s${ARGS}(?:-\\w*D|--delete)`,
-  `git\\s${ARGS}\\bcheckout\\s(?:${ARGS}\\s)?(?:--|\\.|-f)(?:\\s|$)`,
-  `git\\s${ARGS}\\b(?:restore|filter-branch|filter-repo)\\b`,
-  `git\\s${ARGS}\\bstash\\s+(?:drop|clear)`,
+  `${GIT_PREFIX}reset\\s${ARGS}--hard`,
+  `${GIT_PREFIX}clean\\s${ARGS}(?:-\\w*f|--force)`,
+  `${GIT_PREFIX}push\\b${ARGS}\\s(?:--force|--delete|--mirror|-\\w*[fd]\\b|[+:]\\S)`,
+  `${GIT_PREFIX}branch\\s${ARGS}(?:-\\w*D|--delete)`,
+  `${GIT_PREFIX}checkout\\s(?:${ARGS}\\s)?(?:--|\\.|-f)(?:\\s|$)`,
+  `${GIT_PREFIX}(?:restore|filter-branch|filter-repo)\\b`,
+  `${GIT_PREFIX}stash\\s+(?:drop|clear)`,
   // Code that is only known once it runs
   `(?:ba|z|da|k|fi)?sh\\s${ARGS}-\\w*c\\s+["']?(?:\\$\\(|\`)`,
   `(?:curl|wget|base64)\\b[^\\n]*\\|\\s*(?:/[^\\s]*/)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby|bun)\\b`,
@@ -638,7 +639,7 @@ export function assessToolRisk(
       }
       const cmd = String(parsed.command ?? "");
       const visible = asShellReads(cmd);
-      if (visible === null || isHighRiskCommand(cmd) || HIGH_RISK_SHELL_RE.test(visible)) {
+      if (visible === null || isHighRiskCommand(cmd) || (visible !== cmd && isHighRiskCommand(visible))) {
         return {
           level: "high",
           code: "destructive_shell",

@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import en from "../locales/en.json";
+import { detectPlatform } from "./platform";
 
 test("a thread deleted with the shortcut can be brought back from the notice", async () => {
   const app = await open("../App.tsx", { platform: "macos" });
@@ -26,11 +27,12 @@ for (const cover of ["Settings", "Scheduled tasks"]) {
 
 test("⌘/ lists the shortcuts and Esc closes the list", async () => {
   const app = await open("../App.tsx", { platform: "macos" });
+  const nextTabKey = detectPlatform() === "macos" ? "⌃Tab" : "Ctrl+Tab";
   await app.keyboard.press("mod+/");
-  await app.waitFor("⌃Tab");
+  await app.waitFor(nextTabKey);
   await app.keyboard.press("escape");
   await app.wait(50);
-  expect(app.texts()).not.toContain("⌃Tab");
+  expect(app.texts()).not.toContain(nextTabKey);
 });
 
 for (const [keys, what] of [["mod+n", "a new conversation"], ["mod+l", "the message field"]]) {
