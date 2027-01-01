@@ -137,7 +137,7 @@ Stoa 采用标准 **Bun Workspace Monorepo** 结构，按「独立可部署应�
 
 ## 开发与运行
 
-全仓库基于 **Bun + TypeScript**，需安装 [NSH CLI](https://nsh.dev/docs/installation) **0.11.1 或更新版本**（`brew install longbridge/tap/nsh`，用 `nsh --version` 查看）、Rust `stable` 工具链（`>= 1.97`，用于编译 `nsh-extra`）与可选的 `llama.cpp`（`brew install llama.cpp`）：
+全仓库基于 **Bun + TypeScript**，需安装 [NSH CLI](https://nsh.dev/docs/installation) **0.12.0 或更新版本**（`brew install longbridge/tap/nsh`，用 `nsh --version` 查看）、Rust `stable` 工具链（`>= 1.97`，用于编译 `nsh-extra`）与可选的 `llama.cpp`（`brew install llama.cpp`）：
 
 ```bash
 bun install

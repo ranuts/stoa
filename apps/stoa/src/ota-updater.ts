@@ -83,10 +83,6 @@ export async function applyDownloadedOta(
   onNotice: ShowNotice,
   isReplying?: () => boolean,
 ): Promise<void> {
-  if (!desktop) {
-    onNotice(tr(locale, "ota.reopenToApply"));
-    return;
-  }
   if (restarting) return;
   if (isReplying?.() && Date.now() - restartAskedAt > RESTART_CONFIRM_MS) {
     restartAskedAt = Date.now();
@@ -105,6 +101,11 @@ export async function applyDownloadedOta(
     await restartToPackage();
   } catch (err) {
     restartFailedHook?.();
+    const code = (err as { code?: string } | null)?.code;
+    if (!desktop && code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+      onNotice(tr(locale, "ota.reopenToApply"));
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }), true);
   } finally {
@@ -180,11 +181,10 @@ export async function checkAndDownloadOta(opts: {
         otaState.set("ready");
       });
       opts.onNotice(
-        tr(
-          opts.locale,
-          opts.desktop ? "ota.readyDesktop" : "ota.readyMobile",
-          { version: pkgUpdate.version, build: pkgUpdate.build },
-        ),
+        tr(opts.locale, "ota.readyDesktop", {
+          version: pkgUpdate.version,
+          build: pkgUpdate.build,
+        }),
       );
       return "ready";
     }

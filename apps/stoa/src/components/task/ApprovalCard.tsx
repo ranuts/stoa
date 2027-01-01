@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { createCardDrafts } from "../../card-drafts";
 import type { ApprovalOutcome } from "../../harness";
@@ -34,7 +34,7 @@ export function ApprovalCard(props: {
     const id = props.pending()?.id;
     if (id) drafts.set(id, next);
   };
-  const feedback = () => draft().feedback;
+  const feedback = computed(() => draft().feedback);
   const wantsOther = () => draft().wantsOther;
   const remember = () => draft().remember;
   const req = () => props.pending()?.req;

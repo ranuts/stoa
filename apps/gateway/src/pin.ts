@@ -189,11 +189,11 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
   }
   const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60_000);
   if (wrongPins >= MAX_WRONG_PINS) {
-    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
   }
   if (attempts >= MAX_ATTEMPTS) {
-    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
     return;
   }
   if (recent.length >= 6) {

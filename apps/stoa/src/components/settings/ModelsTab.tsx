@@ -530,7 +530,8 @@ export function ModelsTab(props: SettingsModalProps) {
           <View class="rounded-2xl bg-secondary overflow-hidden">
             <Each of={visibleCloudProviders()} key={(p) => p.id}>
               {(prov, idx) => {
-                const savedKey = () => props.cloudProviderKeys()[prov().id] ?? "";
+                const savedKey = computed(() => props.cloudProviderKeys()[prov().id] ?? "");
+                const providerUrl = computed(() => props.cloudProviderUrls()[prov().id] ?? prov().baseUrl);
                 const hasKey = () => savedKey().trim().length > 0;
                 const availModels = () => {
                   const fetched = props.cloudProviderModels()[prov().id];
@@ -744,7 +745,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           <Input
                             class={`w-full px-3 ${props.desktop ? "py-1.5" : "h-11"} rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
                             placeholder={prov().baseUrl}
-                            value={props.cloudProviderUrls()[prov().id] ?? prov().baseUrl}
+                            value={providerUrl()}
                             onChange={(e) => props.onSaveProviderUrl(prov().id, e.value)}
                           />
                         </View>

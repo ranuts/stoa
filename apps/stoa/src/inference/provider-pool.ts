@@ -342,7 +342,7 @@ export function resetProviderPoolForTests(): void {
   healthHydrated = true;
   customFailoverOrder = [];
   try {
-    Storage.removeItem(PROVIDER_HEALTH_STORAGE_KEY);
+    void Storage.removeItem(PROVIDER_HEALTH_STORAGE_KEY).catch(() => undefined);
   } catch {
     // ignore
   }

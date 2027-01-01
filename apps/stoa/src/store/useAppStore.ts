@@ -137,8 +137,9 @@ export interface ThreadValue<T> {
 function perThread<T>(activeId: () => string, empty: T): ThreadValue<T> {
   const values = signal<Record<string, T>>({});
   const of = (id: string) => values()[id] ?? empty;
+  const active = computed(() => of(activeId()));
   const set = (value: T, id = activeId()) => values.update((all) => ({ ...all, [id]: value }));
-  return Object.assign(() => of(activeId()), {
+  return Object.assign(active, {
     of,
     set,
     update: (fn: (value: T) => T, id = activeId()) => set(fn(of(id)), id),

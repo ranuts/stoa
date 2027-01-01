@@ -234,19 +234,19 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
   if (platform === "windows") {
     const rawArch = (process.arch || "").toLowerCase();
     arch = rawArch === "arm64" || rawArch === "aarch64" ? "arm64" : "x64";
+    const hasWindowsVulkan = async (): Promise<boolean> => {
+      const vk = await run("where.exe", ["vulkan-1.dll"], { timeoutMs: 1500 }).catch(() => null);
+      return vk?.code === 0;
+    };
     try {
       const nv = await run("nvidia-smi", ["-L"], { timeoutMs: 1500 });
       if (nv.code === 0) {
         gpu = "cuda";
       } else {
-        const winDir = (process.env.WINDIR || "C:\\Windows").replaceAll("\\", "/");
-        const hasVulkan = arch === "x64" && (await fs.exists(`${winDir}/System32/vulkan-1.dll`).catch(() => false));
-        gpu = hasVulkan ? "vulkan" : "cpu";
+        gpu = (await hasWindowsVulkan()) ? "vulkan" : "cpu";
       }
     } catch {
-      const winDir = (process.env.WINDIR || "C:\\Windows").replaceAll("\\", "/");
-      const hasVulkan = arch === "x64" && (await fs.exists(`${winDir}/System32/vulkan-1.dll`).catch(() => false));
-      gpu = hasVulkan ? "vulkan" : "cpu";
+      gpu = (await hasWindowsVulkan()) ? "vulkan" : "cpu";
     }
   } else {
     try {
@@ -270,8 +270,8 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
       if (hasCuda) {
         gpu = "cuda";
       } else {
-        const hasDri = await fs.exists("/dev/dri").catch(() => false);
-        gpu = hasDri ? "vulkan" : "cpu";
+        const dri = await run("/bin/sh", ["-c", "test -d /dev/dri"], { timeoutMs: 1500 }).catch(() => null);
+        gpu = dri?.code === 0 ? "vulkan" : "cpu";
       }
     }
   }

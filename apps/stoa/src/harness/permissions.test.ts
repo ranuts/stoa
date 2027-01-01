@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process from "process";
 import { expect, test } from "nsh/test";
+import { detectPlatform } from "../platform";
 import {
   checkSystemPermissions,
   MACOS_PRIVACY_URLS,
@@ -9,6 +10,10 @@ import {
 } from "./permissions";
 
 test("checkSystemPermissions reports expected permission IDs and probes readable bound workspace", async () => {
+  if (detectPlatform() !== "macos") {
+    expect(await checkSystemPermissions("")).toEqual([]);
+    return;
+  }
   const dir = `${process.dataDir || os.homedir()}/.stoa-perm-test-${Date.now().toString(36)}`;
   await fs.mkdir(dir, { recursive: true });
   try {

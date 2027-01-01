@@ -28,7 +28,7 @@ Before committing or claiming work is complete, always run and confirm passing o
 bun run verify:all
 ```
 
-It type-checks everything and runs every test suite, several at a time, and prints the output of what fails (`scripts/verify-all.ts` has the list; add new suites there). It needs nsh 0.11 or newer. The pre-push hook in `.githooks/` runs it before each push; `bun install` turns the hook on. The hook checks the working tree, so push with everything committed.
+It type-checks everything and runs every test suite, several at a time, and prints the output of what fails (`scripts/verify-all.ts` has the list; add new suites there). It needs nsh 0.12.0 or newer. The pre-push hook in `.githooks/` runs it before each push; `bun install` turns the hook on. The hook checks the working tree, so push with everything committed.
 
 For release or structural changes, also verify `bun run build`.
 

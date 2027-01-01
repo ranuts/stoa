@@ -137,7 +137,7 @@ Stoa is organized as a **Bun Workspace monorepo** with clean boundaries between 
 
 ## Development
 
-100% **Bun + TypeScript** with [Longbridge NSH CLI](https://nsh.dev/docs/installation) **0.11.1 or newer** (`brew install longbridge/tap/nsh`, check with `nsh --version`), a Rust stable toolchain (`>= 1.97`, used by `nsh-extra`), and optional `llama.cpp` (`brew install llama.cpp`):
+100% **Bun + TypeScript** with [Longbridge NSH CLI](https://nsh.dev/docs/installation) **0.12.0 or newer** (`brew install longbridge/tap/nsh`, check with `nsh --version`), a Rust stable toolchain (`>= 1.97`, used by `nsh-extra`), and optional `llama.cpp` (`brew install llama.cpp`):
 
 ```bash
 bun install

@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { isMobilePlatform } from "../../platform";
@@ -33,6 +33,7 @@ export function CommentInput(props: {
 }) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   const focused = signal(props.autoFocus);
+  const draftText = computed(() => props.comments.draft()?.text ?? "");
   const save = () => {
     props.comments.save();
     props.onClose();
@@ -53,7 +54,7 @@ export function CommentInput(props: {
         accessibilityLabel={L("changes.comment")}
         class="w-full px-2 py-1.5 rounded-md bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
         placeholder={L("changes.commentPlaceholder")}
-        value={props.comments.draft()?.text ?? ""}
+        value={draftText()}
         onChange={(e) => props.comments.type(e.value)}
         onFocus={() => focused.set(true)}
         onBlur={() => focused.set(false)}

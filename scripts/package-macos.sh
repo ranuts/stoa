@@ -15,16 +15,32 @@ cd "$APP_DIR"
 THIN_MODE=true
 BUNDLE_MODELS=false
 SKIP_TESTS="${STOA_SKIP_TESTS:-false}"
-for arg in "$@"; do
-  if [[ "$arg" == "--thin" ]]; then
-    THIN_MODE=true
-  elif [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
-    THIN_MODE=false
-  elif [[ "$arg" == "--bundle-models" ]]; then
-    BUNDLE_MODELS=true
-  elif [[ "$arg" == "--skip-tests" ]]; then
-    SKIP_TESTS=true
-  fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --thin)
+      THIN_MODE=true
+      shift
+      ;;
+    --standalone|--bundle-llama)
+      THIN_MODE=false
+      shift
+      ;;
+    --bundle-models)
+      BUNDLE_MODELS=true
+      shift
+      ;;
+    --skip-tests)
+      SKIP_TESTS=true
+      shift
+      ;;
+    --sign)
+      STOA_SIGN_ID="${2:-}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
 done
 
 LLAMA_BIN="${LLAMA_SERVER_BIN:-$(command -v llama-server || echo /opt/homebrew/bin/llama-server)}"

@@ -416,13 +416,13 @@ export function Sidebar(props: SidebarProps) {
         <If when={otaState() === "ready" && Boolean(otaReadyInfo())}>
           <View
             role="button"
-            accessibilityLabel={L("ota.readyPill")}
+            accessibilityLabel={L("ota.restartPill")}
             class="mb-1 px-3 min-h-11 rounded-xl bg-accent/15 active:bg-accent/25 flex-row items-center gap-2 transition-colors"
             onPress={() => props.onApplyUpdate?.()}
           >
             <Icon name="download" size={14} tone="accent" />
             <Text class="flex-1 text-xs font-medium text-accent dark:text-foreground" style={{ numberOfLines: 1 }}>
-              {L("ota.readyPill")}
+              {L("ota.restartPill")}
             </Text>
             <Text class="text-xs font-medium text-accent dark:text-foreground shrink-0">{`#${otaReadyInfo()?.build ?? ""}`}</Text>
           </View>

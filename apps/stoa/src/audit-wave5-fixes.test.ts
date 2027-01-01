@@ -9,6 +9,7 @@ import { registerMcpToolAnnotations } from "./harness/tools/registry";
 import { isMutatingTool } from "./harness/tools/schema";
 import { isSensitivePath, normalizePosixPath, resolveToolPath } from "./harness/tools/sandbox";
 import { shellCommandIn } from "./harness/tools/os-sandbox";
+import { buildWindowsProcessScript, quoteWindowsArg } from "./harness/work-copy";
 import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./harness/write-backups";
 import { formatEnvCommand, safeHomedir } from "./platform";
 import { removeTestDir, setDataDir } from "./test-fs";
@@ -189,4 +190,59 @@ test("isMutatingTool catches conjunction-compound and tail-mutator MCP tools eve
     registerMcpToolAnnotations(name, { readOnlyHint: true });
     expect(isMutatingTool(name)).toBe(true);
   }
+});
+
+test("quoteWindowsArg and buildWindowsProcessScript preserve empty args, embedded quotes, and trailing backslashes", () => {
+  expect(quoteWindowsArg("")).toBe('""');
+  expect(quoteWindowsArg("simple")).toBe("simple");
+  expect(quoteWindowsArg("hello world")).toBe('"hello world"');
+  expect(quoteWindowsArg('say "hi"')).toBe('"say \\"hi\\""');
+  expect(quoteWindowsArg('a\\"b')).toBe('"a\\\\\\"b"');
+  expect(quoteWindowsArg("C:\\path with space\\")).toBe('"C:\\path with space\\\\"');
+
+  const script = buildWindowsProcessScript(
+    "gh.exe",
+    ["pr", "create", "--title", 'fix "quotes"', "--body", ""],
+    ["GIT_TERMINAL_PROMPT=0"],
+    "C:\\Users\\O'Brien\\repo",
+  );
+  expect(script).toContain("System.Diagnostics.ProcessStartInfo");
+  expect(script).toContain("$psi.UseShellExecute = $false");
+  expect(script).toContain("--body \"\"");
+  expect(script).toContain("O''Brien");
+});
+
+test("createCommits.openPr parses gh pr view JSON without --jq and skips non-OPEN PRs", async () => {
+  const seenGhArgs: string[][] = [];
+  let prState = "OPEN";
+  const commits = createCommits({
+    projectOf: async () => ({ root: "/repo", prefix: "" }),
+    run: async (program, args) => {
+      if (program === "gh") {
+        seenGhArgs.push(args);
+        if (args[0] === "pr" && args[1] === "view") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ state: prState, url: "https://github.com/org/repo/pull/42" }),
+            stderr: "",
+          };
+        }
+        if (args[0] === "pr" && args[1] === "create") {
+          return { code: 0, stdout: "https://github.com/org/repo/pull/99\n", stderr: "" };
+        }
+      }
+      if (program === "git" && args.includes("log")) {
+        return { code: 0, stdout: "feat: title only\n", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  const existing = await commits.openPr("/repo", "feat-branch");
+  expect(existing).toBe("https://github.com/org/repo/pull/42");
+  expect(seenGhArgs[0]?.includes("--jq")).toBe(false);
+
+  prState = "CLOSED";
+  const created = await commits.openPr("/repo", "feat-branch");
+  expect(created).toBe("https://github.com/org/repo/pull/99");
 });

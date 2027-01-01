@@ -425,7 +425,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         <View class="flex-1 min-w-0">
                           <Text class="text-sm font-medium text-foreground">
                             {otaState() === "ready" && otaReadyInfo()
-                              ? L("ota.readyPill", { build: otaReadyInfo()!.build })
+                              ? L("ota.restartPill", { build: otaReadyInfo()!.build })
                               : otaState() === "downloading"
                                 ? L("ota.downloadingPct", { pct: otaProgressPct() })
                                 : L("settings.checkForUpdates")}

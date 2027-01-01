@@ -1076,10 +1076,13 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
         const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
         if (isContextOverflowError(stepMsg)) {
           ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
-          messagesForApi = compactConversationHistory(
-            offloadHistoryImages(messagesForApi, 0).messages,
-            1600,
-            2,
+          const offloaded = offloadHistoryImages(withDocsInQuestion(messagesForApi), 0);
+          docsMessage = null;
+          const compacted = compactConversationHistory(offloaded.messages, 1600, 2);
+          messagesForApi = compacted.map((m, i) =>
+            i === compacted.length - 1
+              ? { ...m, content: applyLocalRagIfLong(m.content, overflowPromptChars).prompt }
+              : m,
           );
           extraMessages = dropSignedThinking(extraMessages).map((em, i, all) => {
             const limit = i >= all.length - 2 ? 1200 : 480;

@@ -187,6 +187,7 @@ export function QuickAskPanel(props: QuickAskProps) {
       closeOnEscape={true}
       backdrop="hud"
       titleBar={{ style: "hidden", height: 40 }}
+      smoothWheel={true}
       defaultSize={{ width: 640, height: 420 }}
       defaultPosition="center"
       onOpenChange={(e) => {

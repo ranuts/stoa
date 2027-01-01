@@ -49,6 +49,11 @@ function withGitHub() {
       const branch = args[1] === "view" ? args[2] : args[args.indexOf("--head") + 1];
       const url = `https://github.com/a/b/pull/${branch.length}`;
       if (args[1] === "create") open.add(branch);
+      if (args[1] === "view") {
+        return open.has(branch)
+          ? ok(JSON.stringify({ url, state: "OPEN" }))
+          : { stdout: "", stderr: "no pull requests", code: 1 };
+      }
       return open.has(branch) ? ok(`${url}\n`) : { stdout: "", stderr: "no pull requests", code: 1 };
     },
   });

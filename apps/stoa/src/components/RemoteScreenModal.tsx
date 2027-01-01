@@ -85,6 +85,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
   let pausedByHost = false;
+  let lastLanActivityAt = Date.now();
   let screenControlQueue: Promise<void> = Promise.resolve();
   const enqueueScreenControl = (
     cfg: RemoteDesktopConfig,
@@ -303,10 +304,15 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     }
 
     // LAN Wi-Fi direct mode: fetch 1 snapshot on open; only poll if user enables Live mode
+    if (!isLive && pausedByHost) {
+      pausedByHost = false;
+      return;
+    }
+    pausedByHost = false;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastHash = untracked(() => frame()?.hash ?? "");
-    const startedAt = Date.now();
+    lastLanActivityAt = Date.now();
     const LAN_IDLE_PAUSE_MS = 180_000;
     const pullOnce = async () => {
       if (cancelled) return;
@@ -315,6 +321,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         if (!cancelled) {
           if (next.hash) lastHash = next.hash;
           if (!next.unchanged && (next.dataUrl || next.error)) {
+            lastLanActivityAt = Date.now();
             applyFrame(next);
           }
         }
@@ -322,7 +329,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         if (!cancelled) showFrameError(err);
       }
       if (!cancelled && isLive) {
-        if (Date.now() - startedAt >= LAN_IDLE_PAUSE_MS) {
+        if (Date.now() - lastLanActivityAt >= LAN_IDLE_PAUSE_MS) {
           pausedByHost = true;
           liveMode.set(false);
           return;
@@ -341,6 +348,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const triggerInput = (payload: RemoteScreenInputPayload): Promise<boolean> => {
     const cfg = props.remoteConfig();
     if (!cfg) return Promise.resolve(false);
+    lastLanActivityAt = Date.now();
     return sendRemoteScreenInput(cfg, payload)
       .then(() => {
         if (!isRelayRoomUrl(cfg.url) && props.open()) {

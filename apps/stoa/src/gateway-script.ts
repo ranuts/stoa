@@ -1884,15 +1884,10 @@ function parseMacPort5900Listeners(netstatOut) {
       continue;
     let pid = -1;
     for (let i = 10;i < cols.length; i++) {
-      const tok = cols[i];
-      if (/^0x[0-9a-f]+$/i.test(tok))
-        break;
-      const m = /:(\\d+)$/.exec(tok);
+      const m = /:(\\d+)$/.exec(cols[i]);
       if (m) {
         const parsed = Number.parseInt(m[1], 10);
-        if (Number.isInteger(parsed) && parsed > 0)
-          pid = parsed;
-        break;
+        pid = Number.isInteger(parsed) && parsed > 0 ? parsed : -1;
       }
     }
     listeners.push({ proto, localAddr, pid });
@@ -4469,7 +4464,7 @@ async function handleMcp(req, res) {
     reply({
       protocolVersion: "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "stoa-memory-mcp", version: "0.1.8" }
+      serverInfo: { name: "stoa-memory-mcp", version: "0.1.9" }
     });
   } else if (rpc.method === "ping") {
     reply({});
@@ -4713,11 +4708,11 @@ async function handlePairPin(req, res, ip) {
   }
   const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60000);
   if (wrongPins >= MAX_WRONG_PINS) {
-    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
   }
   if (attempts >= MAX_ATTEMPTS) {
-    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
     return;
   }
   if (recent.length >= 6) {

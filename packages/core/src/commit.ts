@@ -139,8 +139,17 @@ export function createCommits(host: CommitHost) {
     if (!project) throw new CommitError("Not a git project");
     const { root } = project;
     await must("git", root, ["push", "--quiet", "--set-upstream", "origin", `refs/heads/${branch}:refs/heads/${branch}`]);
-    const has = await host.run("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state=="OPEN").url'], QUIET, root);
-    if (has.code === 0 && has.stdout.trim()) return has.stdout.trim();
+    const has = await host.run("gh", ["pr", "view", branch, "--json", "url,state"], QUIET, root);
+    if (has.code === 0 && has.stdout.trim()) {
+      try {
+        const parsed = JSON.parse(has.stdout) as { state?: unknown; url?: unknown };
+        if (parsed.state === "OPEN" && typeof parsed.url === "string" && parsed.url.trim()) {
+          return parsed.url.trim();
+        }
+      } catch {
+        // Non-JSON output from gh; fall through to creating a PR.
+      }
+    }
     const message = await must("git", root, ["log", "-1", "--format=%B", `refs/heads/${branch}`]);
     const [title, ...rest] = message.trim().split("\n");
     const out = await must("gh", root, ["pr", "create", "--head", branch, "--title", title, "--body", rest.join("\n").trim()]);

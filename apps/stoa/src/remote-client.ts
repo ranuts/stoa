@@ -558,11 +558,13 @@ export function connectRemoteDesktopWs(
         if (command.size > limit) command.failed(new Error(command.tooLarge));
       }
     } else if (msg.type === "rate_limited") {
-      // Relay definitely dropped the message before forwarding; fail promptly instead of waiting for ack timeout
-      const err = new RemoteHttpError(429, "Too many requests. Please wait a moment and try again.");
-      for (const [id, command] of [...pendingCommands.entries()]) {
+      // Relay dropped the newest message before forwarding; fail only the latest pending command so earlier
+      // already-forwarded commands (e.g. chat/approval/commit) can still receive their acks.
+      const latest = [...pendingCommands.entries()].at(-1);
+      if (latest) {
+        const [id, command] = latest;
         pendingCommands.delete(id);
-        command.failed(err);
+        command.failed(new RemoteHttpError(429, "Too many requests. Please wait a moment and try again."));
       }
     } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
       void decryptE2eeJson<CommandAck>(msg, cfg.e2eeKey, "ack", {
@@ -762,6 +764,8 @@ async function openRemoteFrame(
       width: typeof fresh.width === "number" ? fresh.width : 0,
       height: typeof fresh.height === "number" ? fresh.height : 0,
       ts: typeof fresh.ts === "number" ? fresh.ts : Date.now(),
+      hash: typeof fresh.hash === "string" ? fresh.hash : undefined,
+      unchanged: fresh.unchanged === true ? true : undefined,
       error: typeof fresh.error === "string" ? fresh.error : undefined,
       code: typeof fresh.code === "string" ? fresh.code : undefined,
     };

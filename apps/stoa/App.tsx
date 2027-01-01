@@ -2024,6 +2024,7 @@ mount(() =>
       titleBar={{ style: "hidden", height: 40 }}
       backdrop="sidebar"
       restoreBounds={true}
+      smoothWheel={true}
       defaultSize={{ width: 1120, height: 760 }}
       defaultPosition="center"
     >

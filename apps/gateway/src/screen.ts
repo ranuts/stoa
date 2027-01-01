@@ -60,17 +60,15 @@ export function parseMacPort5900Listeners(netstatOut: string): Port5900Listener[
     if (state !== "LISTEN" || !localAddr.endsWith(".5900")) continue;
     const host = localAddr.slice(0, -".5900".length);
     if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::") continue;
-    // Process names on macOS may contain spaces (e.g. "My Helper:12345"), so scan from column 10
-    // until the first token ending in `:<digits>` before the trailing hex state flags.
+    // Process names on macOS may contain spaces and colons (e.g. "a:1 b:42424"), whereas trailing
+    // netstat columns (state/options/gencnt/flags) are numeric/hex and never contain `:`.
+    // Scan from column 10 to end and keep the LAST `:<digits>` token; fail closed (`pid = -1`) if none.
     let pid = -1;
     for (let i = 10; i < cols.length; i++) {
-      const tok = cols[i];
-      if (/^0x[0-9a-f]+$/i.test(tok)) break;
-      const m = /:(\d+)$/.exec(tok);
+      const m = /:(\d+)$/.exec(cols[i]);
       if (m) {
         const parsed = Number.parseInt(m[1], 10);
-        if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
-        break;
+        pid = Number.isInteger(parsed) && parsed > 0 ? parsed : -1;
       }
     }
     // Fail closed: retain unparseable port-5900 LISTEN lines with pid = -1 so owner verification rejects them.

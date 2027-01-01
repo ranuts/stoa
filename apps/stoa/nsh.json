@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.8",
-  "build": 26,
+  "version": "0.1.9",
+  "build": 27,
   "updater": {
     "url": "https://stoa.chaxus.com/ota/latest.json",
     "publicKey": "ywwKWSS4z6b7HcBb7gSywM/u9SrIyQaGGC+97DC1TPU=",
