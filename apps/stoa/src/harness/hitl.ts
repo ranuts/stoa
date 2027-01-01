@@ -429,11 +429,16 @@ function sensitiveFilesNamed(visible: string): string[] {
       const pattern = explicit >= 0 ? explicit + 1 : first;
       files = words.filter((_, i) => i !== pattern);
     }
-    const candidates = [...files, ...redirected].flatMap((w) => w.split(/[=,:@{}\u0002]+/));
+    const candidates = [...files, ...redirected].flatMap((w) =>
+      w
+        .split(/[=,@{}\u0002]+/)
+        .flatMap((part) => (/^[A-Za-z]:[/\\]/.test(part) ? [part] : part.split(":"))),
+    );
     for (const candidate of candidates) {
       const file = candidate.replaceAll(KEPT_SPACE, " ");
       if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
-      if (isSensitivePath(file.startsWith("/") ? file : `/${file}`) || globMatchesSensitiveName(file)) found.push(file);
+      const checkPath = /^[A-Za-z]:[/\\]/.test(file) || file.startsWith("/") ? file : `/${file}`;
+      if (isSensitivePath(checkPath) || globMatchesSensitiveName(file)) found.push(file);
     }
   }
   return found;
