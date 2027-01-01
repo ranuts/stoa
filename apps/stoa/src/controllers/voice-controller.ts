@@ -1,6 +1,7 @@
 import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { cleanup, effect, signal } from "nsh";
+import { Speech, type SpeechSession } from "nsh-extra";
 import { tr } from "../i18n";
 import { detectPlatform } from "../platform";
 import type { AppStore } from "../store/useAppStore";
@@ -24,6 +25,7 @@ export interface VoiceControllerHooks {
   store: AppStore;
   focusComposer: () => void;
   showNotice: ShowNotice;
+  onSendPrompt?: (text: string) => void;
 }
 
 /** What dictation needs from the computer; tests bring their own. */
@@ -36,17 +38,33 @@ const defaultIo = {
 };
 export type VoiceIo = typeof defaultIo;
 
+const SPEECH_BCP47: Record<SpeechLang, string | undefined> = {
+  auto: undefined,
+  zh: "zh-CN",
+  en: "en-US",
+  ja: "ja-JP",
+  ko: "ko-KR",
+};
+
 /**
- * Encapsulates voice dictation (STT), neural Read-Aloud (TTS), temp WAV cleanup,
- * and warm whisper-server lifecycle teardown extracted from App.tsx.
+ * Encapsulates voice dictation (desktop Whisper + mobile native `nsh-extra` Speech),
+ * neural Read-Aloud (TTS), temp WAV cleanup, and warm whisper-server lifecycle teardown.
  */
 export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo = defaultIo) {
-  const { desktop, store, focusComposer, showNotice } = hooks;
+  const { desktop, store, focusComposer, showNotice, onSendPrompt } = hooks;
 
   let voiceHandle: VoiceRecordingHandle | null = null;
   let activeSttBackend: SttBackendResolution | null = null;
+  let mobileSpeech: SpeechSession | null = null;
+  let mobileSpeechThreadId = "";
+  let mobileSpeechPrefix = "";
+  let mobileSpeechCancelled = false;
+  let mobileSpeechSendOnEnd = false;
+  let mobileSpeechStopTimer: ReturnType<typeof setTimeout> | null = null;
+
   const voiceRecording = signal<boolean>(false);
   const voiceTranscribing = signal<boolean>(false);
+  const voiceTranscript = signal<string>("");
   const voiceElapsedSec = signal<number>(0);
   const voiceLang = signal<SpeechLang>("auto");
   const speakingMsgId = signal<string | null>(null);
@@ -62,9 +80,19 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     cleanup(() => clearInterval(timer));
   });
 
-  // Ensure background audio / whisper-server child processes are cleaned up on teardown
+  const clearMobileStopTimer = () => {
+    if (mobileSpeechStopTimer) {
+      clearTimeout(mobileSpeechStopTimer);
+      mobileSpeechStopTimer = null;
+    }
+  };
+
+  // Ensure background audio / whisper-server / speech sessions are cleaned up on teardown
   effect(() => {
     cleanup(() => {
+      clearMobileStopTimer();
+      mobileSpeech?.abort();
+      mobileSpeech = null;
       stopVoiceRecording();
       stopSpeaking();
       stopWarmWhisperServer();
@@ -85,13 +113,132 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   let voiceStartInFlight = false;
   let voiceStartCancelled = false;
 
+  const combineTranscript = (prefix: string, current: string): string => {
+    const p = prefix.trim();
+    const c = current.trim();
+    if (!p) return c;
+    if (!c) return p;
+    return `${p} ${c}`;
+  };
+
+  const commitMobileTranscript = (sendNow: boolean) => {
+    clearMobileStopTimer();
+    const text = combineTranscript(mobileSpeechPrefix, voiceTranscript());
+    const threadId = mobileSpeechThreadId || store.activeSessionId();
+    mobileSpeech = null;
+    mobileSpeechPrefix = "";
+    mobileSpeechSendOnEnd = false;
+    voiceRecording.set(false);
+    voiceTranscript.set("");
+    voiceElapsedSec.set(0);
+    if (!text) return;
+
+    const existing = store.draft().trim();
+    const merged = existing ? `${existing} ${text}` : text;
+    if (sendNow && onSendPrompt) {
+      store.draft.set("", threadId);
+      onSendPrompt(merged);
+      return;
+    }
+    store.draft.set(merged, threadId);
+    focusComposer();
+  };
+
+  const mobileSpeechErrorText = (code: string): string => {
+    const lower = code.toLowerCase();
+    if (lower.includes("not-allowed") || lower.includes("notallowed") || lower.includes("denied")) {
+      return tr(store.locale(), "voice.permissionDenied");
+    }
+    if (lower.includes("no-speech") || lower.includes("nospeech")) {
+      return tr(store.locale(), "voice.noSpeech");
+    }
+    if (lower.includes("network")) {
+      return tr(store.locale(), "voice.networkError");
+    }
+    if (lower.includes("unavailable")) {
+      return tr(store.locale(), "voice.speechUnavailable");
+    }
+    return tr(store.locale(), "voice.failed", { error: code });
+  };
+
+  function startMobileSpeechSession(carryPrefix = "") {
+    clearMobileStopTimer();
+    mobileSpeechCancelled = false;
+    mobileSpeechSendOnEnd = false;
+    mobileSpeechPrefix = carryPrefix;
+    mobileSpeechThreadId = store.activeSessionId();
+    voiceTranscript.set(carryPrefix);
+    const langTag = SPEECH_BCP47[voiceLang()];
+    let session: SpeechSession;
+    try {
+      session = Speech.start(langTag ? { lang: langTag } : {});
+    } catch (err) {
+      voiceRecording.set(false);
+      voiceTranscript.set("");
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotice(mobileSpeechErrorText(msg), true);
+      return;
+    }
+    mobileSpeech = session;
+    voiceRecording.set(true);
+
+    session.on("result", ({ text }) => {
+      if (mobileSpeech !== session || mobileSpeechCancelled) return;
+      voiceTranscript.set(combineTranscript(mobileSpeechPrefix, text));
+    });
+
+    session.on("end", ({ error }) => {
+      if (mobileSpeech !== session) return;
+      if (mobileSpeechCancelled) {
+        clearMobileStopTimer();
+        mobileSpeech = null;
+        mobileSpeechPrefix = "";
+        voiceRecording.set(false);
+        voiceTranscript.set("");
+        voiceElapsedSec.set(0);
+        return;
+      }
+      const hadText = Boolean(combineTranscript(mobileSpeechPrefix, voiceTranscript()));
+      if (error && !hadText) {
+        clearMobileStopTimer();
+        mobileSpeech = null;
+        mobileSpeechPrefix = "";
+        voiceRecording.set(false);
+        voiceTranscript.set("");
+        voiceElapsedSec.set(0);
+        showNotice(mobileSpeechErrorText(String(error)), true);
+        return;
+      }
+      commitMobileTranscript(mobileSpeechSendOnEnd);
+    });
+  }
+
   function cycleVoiceLang() {
     const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
     const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
     voiceLang.set(next);
+    if (!desktop && mobileSpeech && !mobileSpeech.ended) {
+      const carried = combineTranscript(mobileSpeechPrefix, voiceTranscript());
+      const prev = mobileSpeech;
+      mobileSpeech = null;
+      prev.abort();
+      startMobileSpeechSession(carried);
+    }
   }
 
   async function handleCancelVoice() {
+    if (!desktop && mobileSpeech) {
+      clearMobileStopTimer();
+      mobileSpeechCancelled = true;
+      const prev = mobileSpeech;
+      mobileSpeech = null;
+      mobileSpeechPrefix = "";
+      voiceRecording.set(false);
+      voiceTranscript.set("");
+      voiceElapsedSec.set(0);
+      prev.abort();
+      return;
+    }
     if (voiceStartInFlight) {
       voiceStartCancelled = true;
     }
@@ -105,7 +252,23 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     }
   }
 
-  async function handleFinishVoice() {
+  async function handleFinishVoice(sendImmediately = false) {
+    if (!desktop && mobileSpeech) {
+      mobileSpeechSendOnEnd = sendImmediately;
+      const session = mobileSpeech;
+      if (!session.ended) {
+        session.stop();
+        clearMobileStopTimer();
+        mobileSpeechStopTimer = setTimeout(() => {
+          if (mobileSpeech === session) {
+            commitMobileTranscript(mobileSpeechSendOnEnd);
+          }
+        }, 1200);
+      } else {
+        commitMobileTranscript(sendImmediately);
+      }
+      return;
+    }
     const h = voiceHandle;
     const backend = activeSttBackend;
     voiceHandle = null;
@@ -167,14 +330,23 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
 
   async function handleToggleVoiceDictation() {
     if (!desktop) {
-      showNotice(tr(store.locale(), "voice.desktopOnly"));
+      if (mobileSpeech) {
+        await handleFinishVoice(false);
+        return;
+      }
+      const avail = await Speech.available().catch(() => false);
+      if (!avail) {
+        showNotice(tr(store.locale(), "voice.speechUnavailable"), true);
+        return;
+      }
+      startMobileSpeechSession("");
       return;
     }
     if (voiceTranscribing() || voiceStartInFlight) {
       return;
     }
     if (voiceHandle) {
-      await handleFinishVoice();
+      await handleFinishVoice(false);
       return;
     }
     voiceStartInFlight = true;
@@ -259,6 +431,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   return {
     voiceRecording,
     voiceTranscribing,
+    voiceTranscript,
     voiceElapsedSec,
     voiceLang,
     speakingMsgId,

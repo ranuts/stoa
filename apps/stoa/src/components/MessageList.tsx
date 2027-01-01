@@ -1,6 +1,7 @@
 import { wholeRequest } from "../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, List, type ListRef, screenReaderEnabled, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input, Tooltip } from "nsh/base";
+import { Share } from "nsh-extra";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
@@ -276,6 +277,23 @@ export function MessageList(props: MessageListProps) {
               icon: "menu" as const,
               label: L("chatExtra.selectText"),
               onSelect: () => selectingMsgId.set(msg.id),
+            },
+          ]
+        : []),
+      ...(isPhone && text.trim()
+        ? [
+            {
+              id: "share",
+              icon: "share" as const,
+              label: L("chatExtra.shareMessage"),
+              onSelect: () => {
+                void Share.available()
+                  .then(async (ok) => {
+                    if (ok) await Share.show({ text });
+                    else await Clipboard.writeText(text);
+                  })
+                  .catch(() => undefined);
+              },
             },
           ]
         : []),

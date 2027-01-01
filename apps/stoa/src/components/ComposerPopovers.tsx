@@ -775,6 +775,19 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Text class="text-sm text-foreground">{L("composer.attachFiles")}</Text>
           </View>
           </If>
+          <If when={!props.desktop && Boolean(props.onTakePhoto)}>
+            <View
+              role="button"
+              class="px-3 h-11 rounded-xl hover:bg-muted/80 active:bg-muted flex-row items-center gap-2.5 transition-colors"
+              onPress={() => {
+                props.onClosePopover();
+                props.onTakePhoto?.();
+              }}
+            >
+              <Icon name="image" size={14} tone="muted" />
+              <Text class="text-sm text-foreground">{L("composer.takePhoto")}</Text>
+            </View>
+          </If>
           <View
             role="button"
             class={`px-3 ${props.desktop ? "py-2" : "h-11"} rounded-xl hover:bg-muted/80 active:bg-muted flex-row items-center gap-2.5 transition-colors`}

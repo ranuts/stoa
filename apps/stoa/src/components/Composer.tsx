@@ -91,6 +91,7 @@ export interface ComposerProps {
   onPickDocs: () => void;
   onRemoveDoc: (id: string) => void;
   pendingImages: () => ImageAttachment[];
+  onTakePhoto?: () => void;
   onPickImages: () => void;
   onPasteImage: () => void;
   onRemoveImage: (id: string) => void;
@@ -115,11 +116,13 @@ export interface ComposerProps {
   promptHistory?: () => string[];
   isVoiceRecording?: () => boolean;
   isVoiceTranscribing?: () => boolean;
+  voiceTranscript?: () => string;
   voiceElapsedSec?: () => number;
   voiceLang?: () => SpeechLang;
   onCycleVoiceLang?: () => void;
   onCancelVoice?: () => void;
   onFinishVoice?: () => void;
+  onSendVoice?: () => void;
   onToggleVoice?: () => void;
   onOpenWorkspacePanel?: () => void;
   autoRoute?: () => boolean;
@@ -478,19 +481,19 @@ export function Composer(props: ComposerProps) {
 
   const sendCluster = () => (
     <View class="flex-row items-center gap-1.5">
-      {/* Desktop Voice Dictation icon button (matches + and Send icon language) */}
-      <If when={props.desktop && Boolean(props.onToggleVoice)}>
+      {/* Voice Dictation icon button (desktop Whisper + mobile native streaming speech) */}
+      <If when={Boolean(props.onToggleVoice)}>
         <If
           when={Boolean(props.isVoiceTranscribing?.())}
           else={
             <View
               role="button"
               accessibilityLabel={L("composerBar.mic")}
-              tooltip={<Tooltip>{L("composerBar.mic")}</Tooltip>}
-              class="w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-95 hover:bg-muted/70"
+              tooltip={props.desktop ? <Tooltip>{L("composerBar.mic")}</Tooltip> : undefined}
+              class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 hover:bg-muted/70`}
               onPress={() => props.onToggleVoice?.()}
             >
-              <Icon name="mic" size={15} tone="muted" />
+              <Icon name="mic" size={props.desktop ? 15 : 18} tone="muted" />
             </View>
           }
         >
@@ -735,15 +738,18 @@ export function Composer(props: ComposerProps) {
             </If>
           }
         >
-          {/* Refined Fluid 20-Bar Voice Recording Bar (ChatGPT / Superwhisper style) */}
+          {/* Refined Fluid Voice Recording Bar (desktop Whisper + mobile live streaming transcript) */}
           <VoiceRecordingBar
+            desktop={props.desktop}
             locale={props.locale}
             wavePhase={wavePhase}
             elapsedSec={() => props.voiceElapsedSec?.() ?? 0}
             voiceLangLabel={voiceLangLabel}
+            liveTranscript={props.voiceTranscript}
             onCycleVoiceLang={props.onCycleVoiceLang}
             onCancelVoice={props.onCancelVoice}
             onFinishVoice={props.onFinishVoice}
+            onSendVoice={props.onSendVoice}
           />
         </If>
       </View>

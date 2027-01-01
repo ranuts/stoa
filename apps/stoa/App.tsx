@@ -101,6 +101,7 @@ import {
   pasteClipboardImage,
   MAX_REMOTE_IMAGES,
   pickLocalImages,
+  takeCameraPhoto,
 } from "./src/images";
 import {
   detectPlatform,
@@ -206,6 +207,7 @@ function App() {
   const {
     voiceRecording,
     voiceTranscribing,
+    voiceTranscript,
     voiceElapsedSec,
     voiceLang,
     speakingMsgId,
@@ -214,7 +216,13 @@ function App() {
     handleFinishVoice,
     handleToggleVoiceDictation,
     handleToggleSpeak,
-  } = createVoiceController({ desktop, store, focusComposer, showNotice });
+  } = createVoiceController({
+    desktop,
+    store,
+    focusComposer,
+    showNotice,
+    onSendPrompt: (text) => void sendPrompt(text),
+  });
 
   const setRemotePermission = (next: "readonly" | "ask") => {
     const cfg = store.remoteDesktop();
@@ -1156,6 +1164,22 @@ function App() {
         store.attachedDocs.update((list) => list.filter((d) => d.id !== id))
       }
       pendingImages={store.pendingImages}
+      onTakePhoto={
+        desktop
+          ? undefined
+          : () => {
+              const threadId = store.activeSessionId();
+              void takeCameraPhoto().then((res) => {
+                if (res.status === "ok") {
+                  store.pendingImages.update((list) => [...list, res.image].slice(0, 4), threadId);
+                } else if (res.status === "denied") {
+                  showNotice(tr(store.locale(), "composer.cameraDenied"), true);
+                } else if (res.status === "unavailable") {
+                  showNotice(tr(store.locale(), "composer.cameraUnavailable"), true);
+                }
+              });
+            }
+      }
       onPickImages={() => {
         const threadId = store.activeSessionId();
         void pickLocalImages().then((picked) => {
@@ -1249,11 +1273,13 @@ function App() {
       promptHistory={promptHistory}
       isVoiceRecording={voiceRecording}
       isVoiceTranscribing={voiceTranscribing}
+      voiceTranscript={voiceTranscript}
       voiceElapsedSec={voiceElapsedSec}
       voiceLang={voiceLang}
       onCycleVoiceLang={cycleVoiceLang}
       onCancelVoice={() => void handleCancelVoice()}
-      onFinishVoice={() => void handleFinishVoice()}
+      onFinishVoice={() => void handleFinishVoice(false)}
+      onSendVoice={() => void handleFinishVoice(true)}
       onToggleVoice={() => void handleToggleVoiceDictation()}
       onOpenWorkspacePanel={() => {
         store.rightDockTab.set(activeDeliverables().length > 0 ? "changes" : "files");

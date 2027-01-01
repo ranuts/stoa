@@ -1,6 +1,7 @@
 import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
+import { Share } from "nsh-extra";
 import os from "os";
 import { FileDialog } from "nsh/desktop";
 import { isInsideHome } from "../cli-backend";
@@ -755,7 +756,16 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       : store.activeSession();
     try {
       const [loaded] = await withLoadedMessages([target]);
-      await Clipboard.writeText(exportSessionToMarkdown(loaded));
+      const md = exportSessionToMarkdown(loaded);
+      if (!desktop && (await Share.available().catch(() => false))) {
+        try {
+          await Share.show({ title: loaded.title || "Stoa", text: md });
+          return;
+        } catch {
+          // Dismissed share sheet or transient OS error — fall back to clipboard copy
+        }
+      }
+      await Clipboard.writeText(md);
       showNotice(tr(store.locale(), "notices.exportedMarkdown"));
     } catch {
       showNotice(tr(store.locale(), "notices.threadReadFailed"), true);

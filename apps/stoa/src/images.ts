@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import { Clipboard, Picker } from "nsh";
+import { Camera } from "nsh-extra";
 import type { ImageAttachment } from "./types";
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -57,6 +58,42 @@ export async function pickLocalImages(): Promise<ImageAttachment[]> {
     return out;
   } catch {
     return [];
+  }
+}
+
+export type CameraPhotoResult =
+  | { status: "ok"; image: ImageAttachment }
+  | { status: "cancelled" }
+  | { status: "denied" }
+  | { status: "unavailable" };
+
+export async function takeCameraPhoto(): Promise<CameraPhotoResult> {
+  try {
+    const avail = await Camera.available().catch(() => false);
+    if (!avail) return { status: "unavailable" };
+    const photo = await Camera.takePhoto({ maxDimension: 1280, quality: 0.85 });
+    if (!photo) return { status: "cancelled" };
+    const buf = await photo.file.arrayBuffer();
+    const mime = photo.file.type || "image/jpeg";
+    return {
+      status: "ok",
+      image: {
+        id: nextImgId(),
+        name: photo.file.name || "camera.jpg",
+        mimeType: mime,
+        dataUrl: makeDataUrl(new Uint8Array(buf), mime),
+      },
+    };
+  } catch (err) {
+    const code =
+      err && typeof err === "object" && "code" in err ? String(err.code) : "";
+    if (code === "EACCES" || code === "ERR_ACCESS_DENIED") {
+      return { status: "denied" };
+    }
+    if (code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+      return { status: "unavailable" };
+    }
+    return { status: "cancelled" };
   }
 }
 
