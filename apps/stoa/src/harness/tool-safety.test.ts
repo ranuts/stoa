@@ -212,7 +212,7 @@ describe("Tool execution safety", () => {
   });
 
   test("naming a credential file opens that file, not all saved logins", () => {
-    const home = os.homedir();
+    const home = os.homedir().replaceAll("\\", "/");
     const access = (command: string, workspace = "/w") => shellAccess(shell(command), workspace).sandboxExceptions;
     const opened: Array<[string, string[]]> = [
       ["cat .env && npm install", []],

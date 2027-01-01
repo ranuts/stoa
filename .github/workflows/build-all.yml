@@ -44,7 +44,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.nsh/builds
-          key: nsh-verify-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock', 'apps/stoa/nsh.json') }}
+          key: nsh-verify-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock') }}
           restore-keys: |
             nsh-verify-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: Verify tag matches manifest version
@@ -157,7 +157,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.nsh/builds
-          key: nsh-pkg-${{ matrix.target }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock', 'apps/stoa/nsh.json') }}
+          key: nsh-pkg-${{ matrix.target }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock') }}
           restore-keys: |
             nsh-pkg-${{ matrix.target }}-${{ env.NSH_VERSION }}-
 
@@ -218,7 +218,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.nsh/builds
-          key: nsh-android-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock', 'apps/stoa/nsh.json') }}
+          key: nsh-android-${{ env.NSH_VERSION }}-${{ hashFiles('apps/stoa/nsh.lock') }}
           restore-keys: |
             nsh-android-${{ env.NSH_VERSION }}-
       # Without the release keystore a tag's release goes out without an APK: one with a debug

@@ -232,8 +232,11 @@ test("storage preserves settings when threads are empty and detects same-length 
 
 test("macOS Seatbelt workspace-write profile re-denies writes to sensitive subpaths after workspace allow", async () => {
   const { buildSeatbeltProfile } = await import("./harness/tools/os-sandbox");
-  const home = os.homedir();
-  const profile = buildSeatbeltProfile("workspace-write", home);
+  const home = "/Users/tester";
+  const profile = buildSeatbeltProfile("workspace-write", home, [], {
+    homeDir: home,
+    dataDir: `${home}/data`,
+  });
   const allowIdx = profile.indexOf(`(allow file-write* (subpath "${home}"))`);
   const denySshIdx = profile.lastIndexOf(`(deny file-write* (subpath "${home}/.ssh"))`);
   expect(allowIdx).toBeGreaterThan(-1);

@@ -17,7 +17,7 @@ Set-Location (Join-Path $PSScriptRoot "..\apps\stoa")
 
 Write-Host "==> Checking and testing Stoa"
 Invoke-Nsh check
-Invoke-Nsh test
+Invoke-Nsh test --release
 
 if (Test-Path "assets/bin") {
   Remove-Item -Recurse -Force "assets/bin"

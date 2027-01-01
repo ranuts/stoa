@@ -232,8 +232,11 @@ async function lookUpUserName(): Promise<string> {
  * What `/usr/bin/env` sets for programs the user installed. Without `USER`, Claude Code cannot
  * find its login in the macOS keychain and reports that nobody is signed in.
  */
-export async function userProgramEnv(userName = lookUpUserName): Promise<string[]> {
-  if (detectPlatform() === "windows") return [];
+export async function userProgramEnv(
+  userName = lookUpUserName,
+  platform: StoaPlatform = detectPlatform(),
+): Promise<string[]> {
+  if (platform === "windows") return [];
   const [path, user] = await Promise.all([userProgramPath(), userName()]);
   return [`PATH=${path}`, ...(user ? [`USER=${user}`] : [])];
 }

@@ -169,13 +169,14 @@ test("Windows commands go to PowerShell, other systems to sh", async () => {
 
 
 test("programs the user installed are told who the user is, so a CLI can read its login", async () => {
-  expect(await userProgramEnv(async () => "jane")).toEqual([`PATH=${await userProgramPath()}`, "USER=jane"]);
+  expect(await userProgramEnv(async () => "jane", "macos")).toEqual([`PATH=${await userProgramPath()}`, "USER=jane"]);
   // Without a name the program still starts
-  expect(await userProgramEnv(async () => "")).toEqual([`PATH=${await userProgramPath()}`]);
+  expect(await userProgramEnv(async () => "", "macos")).toEqual([`PATH=${await userProgramPath()}`]);
+  expect(await userProgramEnv(async () => "jane", "windows")).toEqual([]);
 });
 
 test("an MCP server is told who the user is, unless the user set that for it", async () => {
-  const programEnv = () => userProgramEnv(async () => "jane");
+  const programEnv = () => userProgramEnv(async () => "jane", "macos");
   const PATH = await userProgramPath();
   expect(await mcpEnvironment({ API_KEY: "a=b" }, programEnv)).toEqual({ PATH, USER: "jane", API_KEY: "a=b" });
   expect(await mcpEnvironment({ USER: "service", PATH: "/usr/bin" }, programEnv)).toEqual({
