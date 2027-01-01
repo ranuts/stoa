@@ -109,6 +109,7 @@ const nshJson = JSON.parse(fs.readFileSync(nshJsonPath, "utf8")) as {
 };
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+const NSH_MANIFEST_DOMAIN = Buffer.from("nsh-updater-manifest\0");
 
 function verifyManifestSignature(manifest: Uint8Array, sigBytes: Uint8Array, publicKeyB64: string): boolean {
   try {
@@ -119,13 +120,13 @@ function verifyManifestSignature(manifest: Uint8Array, sigBytes: Uint8Array, pub
       format: "der",
       type: "spki",
     });
-    // NSH signs latest.json with raw 64-byte Ed25519 (or base64-encoded 64 bytes in latest.json.sig)
+    // NSH signs `nsh-updater-manifest\0 || latest.json` with Ed25519 (base64-encoded 64 bytes in latest.json.sig)
     const rawSig =
       sigBytes.length === 64
         ? Buffer.from(sigBytes)
         : Buffer.from(new TextDecoder().decode(sigBytes).trim(), "base64");
     if (rawSig.length !== 64) return false;
-    return crypto.verify(null, Buffer.from(manifest), keyObj, rawSig);
+    return crypto.verify(null, Buffer.concat([NSH_MANIFEST_DOMAIN, Buffer.from(manifest)]), keyObj, rawSig);
   } catch {
     return false;
   }
