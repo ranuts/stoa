@@ -77,6 +77,9 @@ export function registerPhoneSync(
     let shortestWay = Infinity;
     let answeredApprovalId = "";
     let answeredQuestionId = "";
+    let latestApprovalId: string | null = null;
+    let latestQuestionId: string | null = null;
+    let disposed = false;
     const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err), true);
     const withShortenedNote = (text: string) =>
       [text, tr(store.locale(), "remote.shortened")].filter(Boolean).join("\n\n");
@@ -94,6 +97,8 @@ export function registerPhoneSync(
       // A reply that a kept state still shows as running may have ended long ago
       runningBefore = isKept ? before : null;
       const finishedIds = before.filter((id) => !runningIds.includes(id));
+      latestApprovalId = st.pendingApproval?.id ?? null;
+      latestQuestionId = st.pendingQuestion?.id ?? null;
       const curQuestion = store.questions()[0];
       const question = st.pendingQuestion?.id === answeredQuestionId ? null : st.pendingQuestion;
       const isNewQuestion = Boolean(question) && curQuestion?.id !== question?.id;
@@ -222,8 +227,13 @@ export function registerPhoneSync(
               store.approvals.set([]);
               answeredApprovalId = incoming.id;
               void sendRemoteApproval(cfg, incoming.id, outcome.decision, outcome.feedback).catch((err) => {
-                answeredApprovalId = "";
-                if (store.approvals().length === 0 && store.remoteDesktop()?.url === cfg.url) {
+                if (answeredApprovalId === incoming.id) answeredApprovalId = "";
+                if (
+                  !disposed &&
+                  latestApprovalId === incoming.id &&
+                  store.approvals().length === 0 &&
+                  store.remoteDesktop()?.url === cfg.url
+                ) {
                   store.approvals.set([card]);
                 }
                 reportError(err);
@@ -242,8 +252,13 @@ export function registerPhoneSync(
               store.questions.set([]);
               answeredQuestionId = question.id;
               void sendRemoteAnswer(cfg, question.id, answer, isMessage ? card.sessionId : undefined).catch((err) => {
-                answeredQuestionId = "";
-                if (store.questions().length === 0 && store.remoteDesktop()?.url === cfg.url) {
+                if (answeredQuestionId === question.id) answeredQuestionId = "";
+                if (
+                  !disposed &&
+                  latestQuestionId === question.id &&
+                  store.questions().length === 0 &&
+                  store.remoteDesktop()?.url === cfg.url
+                ) {
                   store.questions.set([card]);
                 }
                 reportError(err);
@@ -338,6 +353,7 @@ export function registerPhoneSync(
       });
       checkRemoteLink = connection.check;
       cleanup(() => {
+        disposed = true;
         checkRemoteLink = null;
         connection.close();
       });
@@ -409,6 +425,7 @@ export function registerPhoneSync(
       void poll();
     };
     cleanup(() => {
+      disposed = true;
       checkRemoteLink = null;
       cancelled = true;
       if (timer) clearTimeout(timer);

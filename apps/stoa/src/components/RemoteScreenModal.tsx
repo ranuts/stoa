@@ -43,23 +43,25 @@ export interface RemoteScreenModalProps {
 
 function buildQuickKeys(primaryMod: "cmd" | "ctrl"): ReadonlyArray<{
   label: string;
+  a11yLabel: string;
   key: string;
   modifiers?: string[];
 }> {
   const modLabel = primaryMod === "ctrl" ? "Ctrl+" : "⌘";
+  const modName = primaryMod === "ctrl" ? "Control" : "Command";
   return [
-    { label: "⏎", key: "Enter" },
-    { label: "Esc", key: "Escape" },
-    { label: "Tab", key: "Tab" },
-    { label: "⌫", key: "Backspace" },
-    ...(primaryMod === "cmd" ? [{ label: "⌃C", key: "c", modifiers: ["ctrl"] }] : []),
-    { label: `${modLabel}C`, key: "c", modifiers: [primaryMod] },
-    { label: `${modLabel}V`, key: "v", modifiers: [primaryMod] },
-    { label: `${modLabel}Z`, key: "z", modifiers: [primaryMod] },
-    { label: "↑", key: "ArrowUp" },
-    { label: "↓", key: "ArrowDown" },
-    { label: "←", key: "ArrowLeft" },
-    { label: "→", key: "ArrowRight" },
+    { label: "⏎", a11yLabel: "Enter", key: "Enter" },
+    { label: "Esc", a11yLabel: "Escape", key: "Escape" },
+    { label: "Tab", a11yLabel: "Tab", key: "Tab" },
+    { label: "⌫", a11yLabel: "Backspace", key: "Backspace" },
+    ...(primaryMod === "cmd" ? [{ label: "⌃C", a11yLabel: "Control C", key: "c", modifiers: ["ctrl"] }] : []),
+    { label: `${modLabel}C`, a11yLabel: `${modName} C`, key: "c", modifiers: [primaryMod] },
+    { label: `${modLabel}V`, a11yLabel: `${modName} V`, key: "v", modifiers: [primaryMod] },
+    { label: `${modLabel}Z`, a11yLabel: `${modName} Z`, key: "z", modifiers: [primaryMod] },
+    { label: "↑", a11yLabel: "Arrow Up", key: "ArrowUp" },
+    { label: "↓", a11yLabel: "Arrow Down", key: "ArrowDown" },
+    { label: "←", a11yLabel: "Arrow Left", key: "ArrowLeft" },
+    { label: "→", a11yLabel: "Arrow Right", key: "ArrowRight" },
   ];
 }
 
@@ -746,6 +748,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 {(item) => (
                   <View
                     role="button"
+                    accessibilityLabel={item().a11yLabel}
                     class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                     onPress={() => {
                       triggerInput({
@@ -766,16 +769,27 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               accessibilityLabel={L("remote.passwordModeToggle")}
+              accessibilityState={{ selected: passwordMode() }}
               class={`w-11 h-11 rounded-lg border items-center justify-center active:scale-95 transition-all shrink-0 ${
                 passwordMode()
                   ? "bg-amber-500/20 border-amber-500/60"
                   : "bg-zinc-800 border-zinc-700/80"
               }`}
-              onPress={() => passwordMode.update((v) => !v)}
+              onPress={() => {
+                if (passwordMode()) {
+                  textDraft.set("");
+                  passwordMode.set(false);
+                } else {
+                  passwordMode.set(true);
+                }
+              }}
             >
               <Icon name="lock" size={15} tone={passwordMode() ? "foreground" : "muted"} />
             </View>
             <Input
+              accessibilityLabel={
+                passwordMode() ? L("remote.passwordPlaceholder") : L("remote.typePlaceholder")
+              }
               class="flex-1 h-11 px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-muted-foreground"
               placeholder={
                 passwordMode() ? L("remote.passwordPlaceholder") : L("remote.typePlaceholder")

@@ -179,6 +179,7 @@ export function ModalHost(props: ModalHostProps) {
                 baseUrl: url,
                 apiKey: key || undefined,
                 modelId: m,
+                protocol: prov.capabilities.protocol,
               });
             }
           }

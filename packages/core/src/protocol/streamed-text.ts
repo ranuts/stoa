@@ -27,6 +27,14 @@ export const heldOf = (text: StreamedText | null | undefined): HeldText | null =
 /** The text without the part that the other side has. */
 export function textSince(text: StreamedText, held: HeldText | null): StreamedText {
   if (!held || held.run !== text.run) return text;
+  if (
+    !Number.isInteger(held.content) ||
+    held.content < 0 ||
+    !Number.isInteger(held.reasoning) ||
+    held.reasoning < 0
+  ) {
+    return text;
+  }
   if (held.content > text.content.length || held.reasoning > text.reasoning.length) return text;
   return {
     ...text,
@@ -40,6 +48,14 @@ export function textSince(text: StreamedText, held: HeldText | null): StreamedTe
 export function joinText(held: StreamedText | null, sent: StreamedText): StreamedText | null {
   const { after, ...text } = sent;
   if (!after) return text;
+  if (
+    !Number.isInteger(after.content) ||
+    after.content < 0 ||
+    !Number.isInteger(after.reasoning) ||
+    after.reasoning < 0
+  ) {
+    return null;
+  }
   if (!held || held.run !== text.run) return null;
   if (held.content.length < after.content || held.reasoning.length < after.reasoning) return null;
   return {

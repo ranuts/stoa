@@ -327,7 +327,8 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       >
           <View class="px-1 pt-0.5 pb-1.5 flex-col gap-1.5">
             <Input
-              autoFocus
+              autoFocus={props.desktop}
+              accessibilityLabel={L("composer.filterModelsPlaceholder")}
               class={`w-full ${props.desktop ? "h-8" : "h-11"} px-2.5 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
               placeholder={L("composer.filterModelsPlaceholder")}
               value={modelFilter()}

@@ -661,7 +661,7 @@ export class StoaRoom {
     }
   }
 
-  private handleSocketDisconnect(ws: WebSocket): void {
+  private async handleSocketDisconnect(ws: WebSocket): Promise<void> {
     const tags = this.ctx.getTags(ws);
     if (
       tags.includes("desktop") &&
@@ -675,16 +675,17 @@ export class StoaRoom {
         // Lets the desktop stop its screen capture when the last viewer is gone
         this.sendToDesktop({ type: "no_viewers" });
       }
+      await this.ensureRevokedLoaded();
       this.pushPeersToDesktop(ws);
     }
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
-    this.handleSocketDisconnect(ws);
+    await this.handleSocketDisconnect(ws);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
-    this.handleSocketDisconnect(ws);
+    await this.handleSocketDisconnect(ws);
     try {
       ws.close(1011, "error");
     } catch {

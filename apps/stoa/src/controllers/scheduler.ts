@@ -20,11 +20,24 @@ import type { Session } from "../types";
 const CHECK_EVERY_MS = 60_000;
 /** How long an unattended scheduled task may hold an approval/question before yielding to another due task. */
 export const SCHEDULED_PROMPT_TIMEOUT_MS = 5 * 60_000;
+/** Hard cap for a single unattended scheduled task holding an approval/question/web-setup with nothing else queued. */
+export const SCHEDULED_SINGLE_PROMPT_TIMEOUT_MS = 15 * 60_000;
 
 type SendPrompt = (prompt: string, sessionId: string) => unknown;
 
 /** Since when each request of a scheduled run has been open. */
 const openSince = new WeakMap<AppStore, Map<string, number>>();
+
+/** True when `sessionId` currently holds an automated scheduled run (not an interactive user chat in that thread). */
+function isUnattendedScheduledRun(store: AppStore, sessionId: string): boolean {
+  const task = store.scheduledTasks().find((t) => t.threadId === sessionId);
+  if (!task) return false;
+  if (task.openRun === launchOf(store)) return true;
+  const thread = store.sessions().find((s) => s.id === sessionId);
+  if (!thread || thread.messagesLoaded === false) return true;
+  const asked = thread.messages.findLast((m) => m.role === "user");
+  return asked === undefined || asked.id === task.runMessageId || asked.content === task.prompt;
+}
 
 /**
  * A run that waits for an answer keeps its folder and its place, so another task can wait for it for
@@ -32,22 +45,36 @@ const openSince = new WeakMap<AppStore, Map<string, number>>();
  */
 function releaseStalledRuns(store: AppStore, now: number): void {
   const taskThreads = new Set(store.scheduledTasks().map((task) => task.threadId));
-  const approvals = store.approvals().filter((ask) => taskThreads.has(ask.sessionId));
-  const questions = store.questions().filter((ask) => taskThreads.has(ask.sessionId));
+  const approvals = store.approvals().filter((ask) => isUnattendedScheduledRun(store, ask.sessionId));
+  const questions = store.questions().filter((ask) => isUnattendedScheduledRun(store, ask.sessionId));
+  const webSetups = store.webSetups().filter((ask) => isUnattendedScheduledRun(store, ask.sessionId));
+  const webKey = (ask: { sessionId: string; query: string }) => `web:${ask.sessionId}:${ask.query}`;
   const before = openSince.get(store);
-  const since = new Map([...approvals, ...questions].map(({ id }) => [id, before?.get(id) ?? now]));
+  const since = new Map<string, number>([
+    ...approvals.map(({ id }): [string, number] => [id, before?.get(id) ?? now]),
+    ...questions.map(({ id }): [string, number] => [id, before?.get(id) ?? now]),
+    ...webSetups.map((ask): [string, number] => [webKey(ask), before?.get(webKey(ask)) ?? now]),
+  ]);
   openSince.set(store, since);
-  const isStalled = (ask: { id: string; sessionId: string }) =>
-    now - (since.get(ask.id) ?? now) >= SCHEDULED_PROMPT_TIMEOUT_MS &&
-    store.queued().some((q) => q.sessionId !== ask.sessionId && taskThreads.has(q.sessionId));
-  for (const ask of approvals.filter(isStalled)) {
+  const isStalled = (key: string, sessionId: string) => {
+    const elapsed = now - (since.get(key) ?? now);
+    if (elapsed >= SCHEDULED_SINGLE_PROMPT_TIMEOUT_MS) return true;
+    return (
+      elapsed >= SCHEDULED_PROMPT_TIMEOUT_MS &&
+      store.queued().some((q) => q.sessionId !== sessionId && taskThreads.has(q.sessionId))
+    );
+  };
+  for (const ask of approvals.filter((a) => isStalled(a.id, a.sessionId))) {
     ask.resolve({
       decision: "deny",
-      feedback: "Timed out waiting for approval while another scheduled task was due.",
+      feedback: "Timed out waiting for approval during unattended scheduled task.",
     });
   }
-  for (const ask of questions.filter(isStalled)) {
-    ask.resolve("No answer received before the next scheduled task.");
+  for (const ask of questions.filter((q) => isStalled(q.id, q.sessionId))) {
+    ask.resolve("No answer received during unattended scheduled task.");
+  }
+  for (const ask of webSetups.filter((w) => isStalled(webKey(w), w.sessionId))) {
+    ask.resolve("local-only");
   }
 }
 

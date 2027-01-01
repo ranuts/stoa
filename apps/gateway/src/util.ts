@@ -32,7 +32,7 @@ export function sendJson(
   res.end(JSON.stringify(body));
 }
 
-export function readBody(req: IncomingMessage): Promise<Buffer> {
+export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -40,7 +40,7 @@ export function readBody(req: IncomingMessage): Promise<Buffer> {
     req.on("data", (c: Buffer) => {
       if (settled) return;
       total += c.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBytes) {
         settled = true;
         req.pause();
         reject(new HttpError(413, "Request body too large"));
@@ -72,8 +72,11 @@ export function readBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 /** The body as a JSON object, or null when it is anything else. */
-export async function readJsonObject<T extends object>(req: IncomingMessage): Promise<Partial<T> | null> {
-  const raw = (await readBody(req)).toString("utf8");
+export async function readJsonObject<T extends object>(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES,
+): Promise<Partial<T> | null> {
+  const raw = (await readBody(req, maxBytes)).toString("utf8");
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? (parsed as Partial<T>) : null;

@@ -392,4 +392,32 @@ describe("LocalRfbClient protocol integration", () => {
       { proto: "tcp4", localAddr: "127.0.0.1.5900", pid: 55555 },
     ]);
   });
+
+  test("rejects oversized RFB refusal reason length instead of unbounded read", async () => {
+    const server = net.createServer((sock) => {
+      sock.write("RFB 003.008\n");
+      sock.once("data", () => {
+        const buf = Buffer.alloc(5);
+        buf[0] = 0; // numTypes = 0 (refused)
+        buf.writeUInt32BE(10 * 1024 * 1024, 1); // 10 MiB reason length
+        sock.write(buf);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as net.AddressInfo).port;
+    const client = new LocalRfbClient(port);
+    try {
+      let caught: unknown;
+      try {
+        await client.captureFrame({ username: "u", password: "p" });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(RfbError);
+      expect((caught as RfbError).code).toBe("protocol");
+    } finally {
+      client.disconnect();
+      server.close();
+    }
+  });
 });

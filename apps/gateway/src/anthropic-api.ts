@@ -352,9 +352,12 @@ function toAnthropicMessage(id: string, model: string, data: OpenAiReply, ledger
   for (const tc of choice?.message?.tool_calls ?? []) {
     const callId = ledger.issueId(tc.id);
     turn.calls.push({ id: callId, upstreamId: tc.id, extra: tc.extra_content });
-    let input: unknown = {};
+    let input: Record<string, unknown> = {};
     try {
-      input = JSON.parse(tc.function?.arguments || "{}");
+      const parsed: unknown = JSON.parse(tc.function?.arguments || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        input = parsed as Record<string, unknown>;
+      }
     } catch {
       // The model wrote broken JSON; the client sees a call without arguments
     }

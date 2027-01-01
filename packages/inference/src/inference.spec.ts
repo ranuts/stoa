@@ -15,6 +15,7 @@ import {
   recommendRoute,
   resolveEffectiveBackend,
   resolveProviderCapabilities,
+  streamChat,
   versionedApiBase,
 } from "./index";
 
@@ -254,5 +255,48 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     const tokens = estimateTokens(big);
     expect(tokens).toBeGreaterThan(1_000_000);
     expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  test("streamChat surfaces SSE stall timeout instead of silently completing as partial success", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'),
+          );
+          // Never closes or sends more chunks -> must hit streamIdleTimeoutMs
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const ctrl = new AbortController();
+      let errMsg = "";
+      try {
+        await streamChat({
+          route: "cloud",
+          baseUrl: "https://example.invalid/v1",
+          apiKey: "test-key",
+          modelId: "test-model",
+          systemPrompt: "",
+          history: [{ id: "u1", role: "user", content: "hello" }],
+          enableThinking: false,
+          cachePrompt: false,
+          maxTokens: 64,
+          signal: ctrl.signal,
+          streamIdleTimeoutMs: 40,
+          onDelta: () => {},
+        });
+      } catch (err) {
+        errMsg = err instanceof Error ? err.message : String(err);
+      }
+      expect(errMsg).toContain("Stream stalled");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

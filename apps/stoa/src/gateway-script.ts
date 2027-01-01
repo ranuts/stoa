@@ -135,6 +135,9 @@ var heldOf = (text) => text?.run ? { run: text.run, content: text.content.length
 function textSince(text, held) {
   if (!held || held.run !== text.run)
     return text;
+  if (!Number.isInteger(held.content) || held.content < 0 || !Number.isInteger(held.reasoning) || held.reasoning < 0) {
+    return text;
+  }
   if (held.content > text.content.length || held.reasoning > text.reasoning.length)
     return text;
   return {
@@ -1385,7 +1388,11 @@ class LocalRfbClient {
       const numTypes = countBuf[0];
       if (numTypes === 0) {
         const lenBuf = await reader.readExact(4, 3000);
-        const reason = (await reader.readExact(lenBuf.readUInt32BE(0), 3000)).toString("utf8");
+        const reasonLen = lenBuf.readUInt32BE(0);
+        if (reasonLen > 65536) {
+          throw new RfbError("protocol", \`RFB refusal reason too long (\${reasonLen} bytes)\`);
+        }
+        const reason = reasonLen > 0 ? (await reader.readExact(reasonLen, 3000)).toString("utf8") : "";
         throw new RfbError("auth_failed", reason || "Screen Sharing refused the connection");
       }
       const typesBuf = await reader.readExact(numTypes, 3000);
@@ -1454,6 +1461,9 @@ class LocalRfbClient {
       this.width = initHdr.readUInt16BE(0);
       this.height = initHdr.readUInt16BE(2);
       const nameLen = initHdr.readUInt32BE(20);
+      if (nameLen > 65536) {
+        throw new RfbError("protocol", \`RFB desktop name too long (\${nameLen} bytes)\`);
+      }
       if (nameLen > 0)
         await reader.readExact(nameLen, 3000);
       if (this.width <= 0 || this.height <= 0 || this.width > 16384 || this.height > 16384) {
@@ -1491,6 +1501,9 @@ class LocalRfbClient {
   inflateZlib(compressed, expectedBytes) {
     if (expectedBytes <= 0)
       return Promise.resolve(Buffer.alloc(0));
+    if (expectedBytes > this.bgra.length) {
+      return Promise.reject(new RfbError("protocol", \`RFB zlib rectangle exceeds framebuffer (\${expectedBytes} bytes)\`));
+    }
     const inf = this.inflater;
     if (!inf)
       return Promise.reject(new RfbError("protocol", "RFB zlib stream missing"));
@@ -1502,11 +1515,16 @@ class LocalRfbClient {
         reject(new RfbError("timeout", "RFB zlib inflate timed out"));
       }, 5000);
       const onData = (chunk) => {
-        parts.push(chunk);
         got += chunk.length;
-        if (got >= expectedBytes) {
+        if (got > expectedBytes) {
           cleanup();
-          resolve(Buffer.concat(parts, got).subarray(0, expectedBytes));
+          reject(new RfbError("protocol", \`RFB zlib inflate overflow (\${got} > \${expectedBytes})\`));
+          return;
+        }
+        parts.push(chunk);
+        if (got === expectedBytes) {
+          cleanup();
+          resolve(Buffer.concat(parts, got));
         }
       };
       const onError = (err) => {
@@ -1640,12 +1658,21 @@ class LocalRfbClient {
             await reader.readExact(count * 6, 3000);
           } else if (msgType === 2) {} else if (msgType === 3) {
             const hdr = await reader.readExact(7, 3000);
-            const len = hdr.readUInt32BE(3);
-            if (len > 0)
-              await reader.readExact(len, 3000);
+            let remaining = hdr.readUInt32BE(3);
+            if (remaining > 4 * 1024 * 1024) {
+              throw new RfbError("protocol", \`RFB ServerCutText too large (\${remaining} bytes)\`);
+            }
+            while (remaining > 0) {
+              const step = Math.min(remaining, 65536);
+              await reader.readExact(step, 3000);
+              remaining -= step;
+            }
           } else {
             throw new RfbError("protocol", \`Unknown RFB server message type: \${msgType}\`);
           }
+        }
+        if (!this.hasFullFrame) {
+          throw new RfbError("timeout", "RFB server did not deliver an initial framebuffer");
         }
         return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
       } catch (err) {
@@ -1675,7 +1702,11 @@ class LocalRfbClient {
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
-        const steps = Math.min(10, Math.max(1, Math.round(Math.abs(dy))));
+        if (dy === 0)
+          return;
+        const steps = Math.min(10, Math.round(Math.abs(dy)));
+        if (steps <= 0)
+          return;
         const mask = dy > 0 ? 1 << 3 : 1 << 4;
         for (let i = 0;i < steps; i++) {
           this.writePointer(mask, px, py);
@@ -1757,7 +1788,7 @@ function sendJson(res, status, body, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json", ...headers });
   res.end(JSON.stringify(body));
 }
-function readBody(req) {
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -1766,7 +1797,7 @@ function readBody(req) {
       if (settled)
         return;
       total += c.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBytes) {
         settled = true;
         req.pause();
         reject(new HttpError(413, "Request body too large"));
@@ -1800,8 +1831,8 @@ function readBody(req) {
     });
   });
 }
-async function readJsonObject(req) {
-  const raw = (await readBody(req)).toString("utf8");
+async function readJsonObject(req, maxBytes = MAX_BODY_BYTES) {
+  const raw = (await readBody(req, maxBytes)).toString("utf8");
   try {
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? parsed : null;
@@ -2117,6 +2148,9 @@ async function capture(previousHash) {
             ts: Date.now()
           };
         }
+        if (frame.bgra.length < frame.width * frame.height * 4) {
+          throw new RfbError("timeout", "Incomplete RFB framebuffer");
+        }
         await writeBmpZeroCopy(bmpFile, frame.width, frame.height, frame.bgra);
         await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "58", bmpFile, "--out", tmpFile], { timeout: 4000 });
         const buf = await fs.readFile(tmpFile);
@@ -2363,9 +2397,12 @@ async function executeScreenInputSerial(cmd) {
         }
         if (action === "scroll") {
           const rawDy = Number(cmd.dy ?? 0);
-          if (!Number.isFinite(rawDy))
-            return { ok: false, error: "Invalid scroll delta" };
-          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy, isAllowed);
+          const rawX = Number(cmd.x ?? 0.5);
+          const rawY = Number(cmd.y ?? 0.5);
+          if (!Number.isFinite(rawDy) || !Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+            return { ok: false, error: "Invalid scroll parameters" };
+          }
+          await rfbClient.sendPointer(creds, "scroll", rawX, rawY, rawDy, isAllowed);
           return { ok: true };
         }
         if (action === "type") {
@@ -2540,6 +2577,7 @@ function reportRelay(state, reason = "") {
 async function explainRelayFailure() {
   try {
     const res = await fetch(\`\${RELAY_ORIGIN}/room/\${ROOM_ID}/stoa/v1/status?role=desktop\`, {
+      redirect: "manual",
       headers: {
         Authorization: \`Bearer \${COMPANION_TOKEN}\`,
         ...RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {},
@@ -2901,16 +2939,16 @@ function relayRevoke(clientId) {
 // packages/core/src/secret-mask.ts
 var SECRET_PATTERNS = [
   { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
-  { name: "OPENAI_KEY", re: /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\\b/g },
+  { name: "OPENAI_KEY", re: /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
   { name: "STRIPE_KEY", re: /\\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g },
-  { name: "SLACK_TOKEN", re: /\\bxox[baprs]-[0-9A-Za-z-]{10,}\\b/g },
+  { name: "SLACK_TOKEN", re: /\\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z-])/g },
   { name: "GITHUB_TOKEN", re: /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g },
   { name: "GITHUB_PAT", re: /\\bgithub_pat_[A-Za-z0-9_]{20,}\\b/g },
-  { name: "GOOGLE_API_KEY", re: /\\bAIza[0-9A-Za-z_-]{25,}\\b/g },
+  { name: "GOOGLE_API_KEY", re: /\\bAIza[0-9A-Za-z_-]{25,}(?![0-9A-Za-z_-])/g },
   { name: "AWS_ACCESS_KEY", re: /\\bAKIA[0-9A-Z]{16}\\b/g },
   { name: "BEARER_TOKEN", re: /((?:Authorization:\\s*)?Bearer\\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
-  { name: "URI_CREDENTIAL", re: /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi },
-  { name: "JWT", re: /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g },
+  { name: "URI_CREDENTIAL", re: /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|rediss?|amqps?|https?|s?ftp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi },
+  { name: "JWT", re: /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g },
   { name: "GITLAB_TOKEN", re: /\\bglpat-[A-Za-z0-9_-]{20,}/g },
   { name: "WEBHOOK_SECRET", re: /\\bwhsec_[A-Za-z0-9+/=]{16,}/g },
   { name: "ENV_SECRET", re: /\\b((?:[A-Z0-9_]*(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PRIVATE_KEY|ACCESS_KEY|PASSWORD|PASSWD)|(?:[A-Z0-9_]*_)?PASS|[A-Z0-9_]*_PWD)=(?!=))("[^"\\n]{4,}"|'[^'\\n]{4,}'|[^\\s"'\`,;)}]{4,})/g },
@@ -2966,9 +3004,10 @@ function maskSecretsForCloud(text) {
   }
   return { text: out, maskedCount };
 }
+var PURE_IMAGE_DATA_URI_RE = /^data:image\\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i;
 function maskSecretsInPayload(val) {
   if (typeof val === "string") {
-    if (val.startsWith("data:image/"))
+    if (PURE_IMAGE_DATA_URI_RE.test(val))
       return val;
     return maskSecretsForCloud(val).text;
   }
@@ -3407,23 +3446,37 @@ function parseAnthropicMaxTokensCeiling(errorBody) {
   return Number.isFinite(limit) && limit >= 256 ? limit : null;
 }
 var MAX_ERROR_BODY_BYTES = 64 * 1024;
-async function readErrorBody(response) {
+async function readErrorBody(response, timeoutMs = 5000) {
   if (!response.body)
     return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder;
   let text = "";
+  let timer = null;
+  const timedOut = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reader.cancel().catch(() => {
+        return;
+      });
+      reject(new Error("error body timeout"));
+    }, timeoutMs);
+  });
+  timedOut.catch(() => {});
   try {
     while (text.length < MAX_ERROR_BODY_BYTES) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), timedOut]);
       if (done)
         break;
       text += decoder.decode(value, { stream: true });
     }
-  } catch {}
-  reader.cancel().catch(() => {
-    return;
-  });
+  } catch {} finally {
+    if (timer)
+      clearTimeout(timer);
+    reader.cancel().catch(() => {
+      return;
+    });
+    reader.releaseLock();
+  }
   return text.slice(0, MAX_ERROR_BODY_BYTES);
 }
 var PLAIN_CODES = new Set(["error", "invalid_request_error"]);
@@ -3436,7 +3489,10 @@ async function sendAccepted(source, payload, send, mayDrop = () => true) {
     const response = await send(JSON.stringify(withoutDeclined(currentPayload, declined)));
     if (response.ok) {
       if (declined.size > 0) {
-        declinedParams.set(source, declined);
+        const merged = new Set(declinedParams.get(source));
+        for (const d of declined)
+          merged.add(d);
+        declinedParams.set(source, merged);
         persistDeclinedParams();
       }
       return { response, errorBody: "" };
@@ -3948,7 +4004,10 @@ function toAnthropicMessage(id, model, data, ledger) {
     turn.calls.push({ id: callId, upstreamId: tc.id, extra: tc.extra_content });
     let input = {};
     try {
-      input = JSON.parse(tc.function?.arguments || "{}");
+      const parsed = JSON.parse(tc.function?.arguments || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        input = parsed;
+      }
     } catch {}
     content.push({ type: "tool_use", id: callId, name: tc.function?.name || "", input });
   }
@@ -4562,14 +4621,39 @@ async function handlePairPin(req, res, ip) {
     sendJson(res, 403, { error: { message: "PIN pairing is not enabled" } });
     return;
   }
-  const body = await readJsonObject(req);
+  const now = Date.now();
+  sweepStaleRateLimits(attemptsByIp, now);
+  sweepStaleRateLimits(openByIp, now);
+  if (wrongPins >= MAX_WRONG_PINS) {
+    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    return;
+  }
+  if (attempts >= MAX_ATTEMPTS) {
+    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    return;
+  }
+  const recentOpensPre = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
+  const recentAttemptsPre = (attemptsByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
+  if (recentOpensPre.length >= MAX_OPENS_PER_MIN && recentAttemptsPre.length >= 6) {
+    send(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
+    return;
+  }
+  let body;
+  try {
+    body = await readJsonObject(req, 4096);
+  } catch (err) {
+    if (err instanceof HttpError && err.statusCode === 413) {
+      sendJson(res, 413, { error: { message: "Request body too large" } }, { "Cache-Control": "no-store", Connection: "close" });
+      return;
+    }
+    send(400, { error: { message: "Invalid JSON body" } });
+    return;
+  }
   if (!body) {
     send(400, { error: { message: "Invalid JSON body" } });
     return;
   }
-  const now = Date.now();
-  sweepStaleRateLimits(attemptsByIp, now);
-  sweepStaleRateLimits(openByIp, now);
+  const afterReadNow = Date.now();
   if (typeof body.pub === "string") {
     if (wrongPins >= MAX_WRONG_PINS) {
       send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
@@ -4579,12 +4663,12 @@ async function handlePairPin(req, res, ip) {
       send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
       return;
     }
-    const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
+    const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60000);
     if (recentOpens.length >= MAX_OPENS_PER_MIN) {
       send(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
       return;
     }
-    openByIp.set(ip, [...recentOpens, now]);
+    openByIp.set(ip, [...recentOpens, afterReadNow]);
     if (body.pub.length === 0 || body.pub.length > MAX_PUB_B64_LEN) {
       send(400, { error: { message: "Invalid public key" } });
       return;
@@ -4604,11 +4688,11 @@ async function handlePairPin(req, res, ip) {
   }
   const id = String(body.id || "");
   const session = sessions.get(id);
-  if (!session || session.ip !== ip || now - session.at > SESSION_MS) {
+  if (!session || session.ip !== ip || afterReadNow - session.at > SESSION_MS) {
     send(401, { error: { message: "Invalid 6-digit pairing code" } });
     return;
   }
-  const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
+  const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60000);
   if (wrongPins >= MAX_WRONG_PINS) {
     send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
@@ -4622,7 +4706,7 @@ async function handlePairPin(req, res, ip) {
     return;
   }
   attempts += 1;
-  attemptsByIp.set(ip, [...recent, now]);
+  attemptsByIp.set(ip, [...recent, afterReadNow]);
   const sealed = await redeemSession(id, String(body.proof || ""), {
     token: COMPANION_TOKEN,
     e2eeKey: E2EE_KEY,

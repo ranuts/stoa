@@ -266,7 +266,7 @@ function speakWithOsNativeFallback(
         // ignore if stdin closed early
       }
     } else {
-      child = spawn("spd-say", ["-l", detected, clean], { lines: true });
+      child = spawn("spd-say", ["-l", detected, "--", clean], { lines: true });
     }
     activeSpeaker = child;
     child.on("exit", () => {
@@ -357,12 +357,24 @@ async function synthesizeNeuralChunk(
   chunkText: string,
   dir: string,
   tag: string,
+  gen: number,
 ): Promise<string | null> {
+  if (gen !== speakGeneration) return null;
   const textPath = `${dir}/tts-${tag}.txt`;
   const mp3Path = `${dir}/tts-${tag}.mp3`;
   await fs.writeFile(textPath, escapeXml(chunkText));
   const args = JSON.stringify([meta.voice, meta.xmlLang, textPath, mp3Path]);
   const child = await spawnJsRuntime(`const ARGS=${args};\n${NEURAL_TTS_SCRIPT}`).catch(() => null);
+  if (child && gen !== speakGeneration) {
+    try {
+      child.kill();
+    } catch {
+      // ignore already exited
+    }
+    await fs.unlink(textPath).catch(() => undefined);
+    await fs.unlink(mp3Path).catch(() => undefined);
+    return null;
+  }
   if (child) activeSynthesizers.add(child);
   // The script ends itself after 12 seconds
   const code = await new Promise<number | null>((resolve) => {
@@ -376,7 +388,7 @@ async function synthesizeNeuralChunk(
     }
   });
   await fs.unlink(textPath).catch(() => undefined);
-  if (code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
+  if (gen !== speakGeneration || code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
     await fs.unlink(mp3Path).catch(() => undefined);
     return null;
   }
@@ -444,54 +456,64 @@ export function speakText(
       const rand = new Uint8Array(8);
       crypto.getRandomValues(rand);
       const stamp = Array.from(rand, (b) => b.toString(16).padStart(2, "0")).join("");
+      const isEphemeralDir = !process.dataDir;
       const dir = process.dataDir ? `${process.dataDir}/voice` : `/tmp/stoa-voice-${stamp}`;
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
       const meta = NEURAL_VOICES[detected];
 
-      // Kick off Chunk 0 immediately; prefetch Chunk i+1 while Chunk i plays
-      let nextPromise: Promise<string | null> | null = synthesizeNeuralChunk(
-        meta,
-        chunks[0],
-        dir,
-        `${stamp}-0`,
-      );
+      try {
+        // Kick off Chunk 0 immediately; prefetch Chunk i+1 while Chunk i plays
+        let nextPromise: Promise<string | null> | null = synthesizeNeuralChunk(
+          meta,
+          chunks[0],
+          dir,
+          `${stamp}-0`,
+          gen,
+        );
 
-      for (let i = 0; i < chunks.length; i++) {
-        if (gen !== speakGeneration) {
-          const orphan = await nextPromise;
-          if (orphan) void fs.unlink(orphan).catch(() => undefined);
-          return;
-        }
-        const currentMp3 = await nextPromise;
-        if (gen !== speakGeneration) {
-          if (currentMp3) void fs.unlink(currentMp3).catch(() => undefined);
-          return;
-        }
-        if (!currentMp3) {
-          if (i === 0) {
-            speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
-            return;
-          }
-          break;
-        }
-        nextPromise =
-          i + 1 < chunks.length
-            ? synthesizeNeuralChunk(meta, chunks[i + 1], dir, `${stamp}-${i + 1}`)
-            : null;
-
-        const continued = await playMp3Once(currentMp3, gen);
-        if (!continued) {
-          if (nextPromise) {
+        for (let i = 0; i < chunks.length; i++) {
+          if (gen !== speakGeneration) {
             const orphan = await nextPromise;
             if (orphan) void fs.unlink(orphan).catch(() => undefined);
+            return;
           }
-          return;
-        }
-      }
+          const currentMp3 = await nextPromise;
+          if (gen !== speakGeneration) {
+            if (currentMp3) void fs.unlink(currentMp3).catch(() => undefined);
+            return;
+          }
+          if (!currentMp3) {
+            if (i === 0) {
+              speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+              return;
+            }
+            break;
+          }
+          nextPromise =
+            i + 1 < chunks.length
+              ? synthesizeNeuralChunk(meta, chunks[i + 1], dir, `${stamp}-${i + 1}`, gen)
+              : null;
 
-      if (gen === speakGeneration) {
-        speakingActive = false;
-        opts?.onEnd?.();
+          const continued = await playMp3Once(currentMp3, gen);
+          if (!continued) {
+            if (nextPromise) {
+              const orphan = await nextPromise;
+              if (orphan) void fs.unlink(orphan).catch(() => undefined);
+            }
+            return;
+          }
+        }
+
+        if (gen === speakGeneration) {
+          speakingActive = false;
+          opts?.onEnd?.();
+        }
+      } finally {
+        if (isEphemeralDir) {
+          const leftover = await fs.readdir(dir).catch((): string[] => []);
+          await Promise.all(leftover.map((f) => fs.unlink(`${dir}/${f}`).catch(() => undefined)));
+          await fs.rmdir(dir).catch(() => undefined);
+        }
       }
     } catch {
       speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);

@@ -45,6 +45,7 @@ function reportRelay(state: "connecting" | "connected" | "failed", reason = ""):
 async function explainRelayFailure(): Promise<string> {
   try {
     const res = await fetch(`${RELAY_ORIGIN}/room/${ROOM_ID}/stoa/v1/status?role=desktop`, {
+      redirect: "manual",
       headers: {
         Authorization: `Bearer ${COMPANION_TOKEN}`,
         ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),

@@ -61,6 +61,8 @@ export interface McpHttpClient {
   token: McpTokenSource;
   /** Named by the server in its answer to `initialize`. */
   sessionId: string | null;
+  /** Coalesces concurrent 404 session re-initializations on the same client. */
+  reinitPromise?: Promise<{ serverInfo?: { name?: string } }> | null;
 }
 
 export function createMcpHttpClient(
@@ -187,34 +189,76 @@ function extractSseJsonRpc(
   return { matched, fallback };
 }
 
+const MAX_MCP_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+async function readLimitedText(res: Response, maxBytes = MAX_MCP_RESPONSE_BYTES): Promise<string> {
+  if (!res.body) {
+    const raw = await res.text();
+    if (raw.length > maxBytes) throw new Error("MCP response too large");
+    return raw;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let out = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error("MCP response too large");
+        }
+        out += decoder.decode(value, { stream: true });
+      }
+      if (done) {
+        out += decoder.decode();
+        return out;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readSseRpcPayload(res: Response, reqId: number): Promise<string> {
   if (!res.body) {
     const raw = await res.text();
+    if (raw.length > MAX_MCP_RESPONSE_BYTES) throw new Error("MCP SSE response too large");
     const { matched, fallback } = extractSseJsonRpc(raw, reqId);
     return matched ?? fallback ?? raw;
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
+  let totalBytes = 0;
   let lastFallback: string | null = null;
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (value) buf += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
-      let sepIdx = buf.indexOf("\n\n");
-      while (sepIdx >= 0) {
-        const frame = buf.slice(0, sepIdx);
-        buf = buf.slice(sepIdx + 2);
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_MCP_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error("MCP SSE response too large");
+        }
+        buf += decoder.decode(value, { stream: true });
+      }
+      let sepMatch = /\r?\n\r?\n/.exec(buf);
+      while (sepMatch) {
+        const frame = buf.slice(0, sepMatch.index);
+        buf = buf.slice(sepMatch.index + sepMatch[0].length);
         const { matched, fallback } = extractSseJsonRpc(frame, reqId);
         if (matched) {
           await reader.cancel().catch(() => undefined);
           return matched;
         }
         if (fallback) lastFallback = fallback;
-        sepIdx = buf.indexOf("\n\n");
+        sepMatch = /\r?\n\r?\n/.exec(buf);
       }
       if (done) {
-        buf += decoder.decode().replaceAll("\r\n", "\n");
+        buf += decoder.decode();
         const { matched, fallback } = extractSseJsonRpc(buf, reqId);
         return matched ?? fallback ?? lastFallback ?? buf;
       }
@@ -222,6 +266,25 @@ async function readSseRpcPayload(res: Response, reqId: number): Promise<string> 
   } finally {
     reader.releaseLock();
   }
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 /** Without `caller`, which ends the request when it aborts, the server has 20 seconds to answer. */
@@ -247,8 +310,14 @@ async function mcpRpc<T>(
     let res = await sendMcp(client, body, signal);
     if (res.status === 404 && client.sessionId && method !== "initialize") {
       await res.body?.cancel().catch(() => undefined);
-      // The server forgot this session
-      await beforeSending(() => startMcpSession(client));
+      // The server forgot this session; coalesce concurrent 404 re-initializations
+      if (!client.reinitPromise) {
+        const p = startMcpSession(client).finally(() => {
+          if (client.reinitPromise === p) client.reinitPromise = null;
+        });
+        client.reinitPromise = p;
+      }
+      await beforeSending(() => raceWithAbort(client.reinitPromise!, signal));
       res = await sendMcp(client, body, signal);
     }
     if (!res.ok) {
@@ -259,7 +328,7 @@ async function mcpRpc<T>(
     ct = res.headers.get("content-type") ?? "";
     rawJsonText = ct.includes("text/event-stream")
       ? await readSseRpcPayload(res, reqId)
-      : await res.text();
+      : await readLimitedText(res);
   } finally {
     clearTimeout(timer);
     caller?.removeEventListener("abort", onCancel);
@@ -285,16 +354,24 @@ async function mcpRpc<T>(
   return json.result;
 }
 
-async function startMcpSession(client: McpHttpClient): Promise<{ serverInfo?: { name?: string } }> {
+async function startMcpSession(
+  client: McpHttpClient,
+  signal?: AbortSignal,
+): Promise<{ serverInfo?: { name?: string } }> {
   client.sessionId = null;
-  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(client, "initialize", {
-    protocolVersion: "2024-11-05",
-    capabilities: {},
-    clientInfo: MCP_CLIENT_INFO,
-  });
+  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(
+    client,
+    "initialize",
+    {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: MCP_CLIENT_INFO,
+    },
+    signal,
+  );
   const initialized = JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
   // Only strict servers need this, and those refuse the next request without it
-  await sendMcp(client, initialized, AbortSignal.timeout(5_000)).catch(() => undefined);
+  await sendMcp(client, initialized, signal ?? AbortSignal.timeout(5_000)).catch(() => undefined);
   return init;
 }
 

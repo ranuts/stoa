@@ -392,6 +392,9 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
             ts: Date.now(),
           };
         }
+        if (frame.bgra.length < frame.width * frame.height * 4) {
+          throw new RfbError("timeout", "Incomplete RFB framebuffer");
+        }
         await writeBmpZeroCopy(bmpFile, frame.width, frame.height, frame.bgra);
         await execFileAsync(
           "/usr/bin/sips",
@@ -630,8 +633,12 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
         }
         if (action === "scroll") {
           const rawDy = Number(cmd.dy ?? 0);
-          if (!Number.isFinite(rawDy)) return { ok: false, error: "Invalid scroll delta" };
-          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy, isAllowed);
+          const rawX = Number(cmd.x ?? 0.5);
+          const rawY = Number(cmd.y ?? 0.5);
+          if (!Number.isFinite(rawDy) || !Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+            return { ok: false, error: "Invalid scroll parameters" };
+          }
+          await rfbClient.sendPointer(creds, "scroll", rawX, rawY, rawDy, isAllowed);
           return { ok: true };
         }
         if (action === "type") {

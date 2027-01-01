@@ -233,6 +233,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   let modelStartCancelled = false;
   /** The model that could not start because the engine is not installed. */
   let waitingForEngine: ModelSpec | null = null;
+  let startingInBackground = false;
   let modelDownloadInFlight = false;
 
   /** Starts a model. Resolves with what went wrong, or null once it answers. */
@@ -243,14 +244,19 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       return Promise.resolve(msg);
     }
     if (modelStart) {
+      if (!opts?.background && startingModelId === model.id) {
+        startingInBackground = false;
+      }
       const busy = tr(store.locale(), "notices.modelStarting");
       if (!opts?.background) showNotice(busy);
       // Another model is on its way, and its success says nothing about this one
       return startingModelId === model.id ? modelStart : modelStart.then(() => busy);
     }
     startingModelId = model.id;
-    modelStart = startModel(model, Boolean(opts?.background)).finally(() => {
+    startingInBackground = Boolean(opts?.background);
+    modelStart = startModel(model).finally(() => {
       modelStart = null;
+      startingInBackground = false;
     });
     return modelStart;
   }
@@ -283,20 +289,26 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }), true);
   }
 
-  async function startModel(model: ModelSpec, background = false): Promise<string | null> {
-    if (background && !(await engineInstalled())) {
-      return null;
+  async function startModel(model: ModelSpec): Promise<string | null> {
+    modelStartCancelled = false;
+    if (startingInBackground && !(await engineInstalled())) {
+      if (modelStartCancelled) return tr(store.locale(), "notices.modelStartStopped");
+      if (startingInBackground) return null;
     }
-    if (background) {
+    if (modelStartCancelled) return tr(store.locale(), "notices.modelStartStopped");
+    if (startingInBackground) {
       showNotice(tr(store.locale(), "notices.autoWarming", { model: model.name }));
     }
-    modelStartCancelled = false;
     waitingForEngine = null;
     store.busyModelId.set(model.id);
     const prevId = store.runningModelId();
     if (prevId && prevId !== model.id) {
       store.engineLog.set(`Saving KV slot for ${prevId}…`);
       await saveKvSlot(store.baseUrl(), `stoa-${prevId}.bin`).catch(() => undefined);
+    }
+    if (modelStartCancelled) {
+      store.busyModelId.set(null);
+      return tr(store.locale(), "notices.modelStartStopped");
     }
     store.engineLog.set(`Starting ${model.name}…`);
     try {
@@ -313,6 +325,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
           if (store.runningModelId() === model.id) store.runningModelId.set(null);
         },
       });
+      if (modelStartCancelled) {
+        stopManagedEngine();
+        return tr(store.locale(), "notices.modelStartStopped");
+      }
       store.runningModelId.set(model.id);
       store.lastModelId.set(model.id);
       onActivity();
@@ -328,9 +344,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         store.engineBackend() === "mlx" || model.preferredBackend === "fermion";
       if (!usesExternalBackend && (err instanceof EngineMissingError || !(await engineInstalled()))) {
         waitingForEngine = model;
-        if (!background) openNeededPrograms();
+        if (!startingInBackground) openNeededPrograms();
         const missing = tr(store.locale(), "notices.missingLlamaServer");
-        if (!background) showNotice(missing, true);
+        if (!startingInBackground) showNotice(missing, true);
         return missing;
       }
       const failed = tr(store.locale(), "notices.modelStartFailed", {
@@ -560,6 +576,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       showNotice(tr(store.locale(), doneNotice));
       await startGatewayWithCurrentConfig(existingAuthToken, true);
     } catch (err) {
+      gatewayRestarter.ended(existingAuthToken);
       showNotice(err instanceof Error ? err.message : String(err), true);
     }
   }

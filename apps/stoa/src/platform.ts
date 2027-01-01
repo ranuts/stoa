@@ -303,9 +303,21 @@ export async function spawnJsRuntime(script: string, find = findJsRuntime): Prom
   let source = script;
   if (useFile) {
     const dir = `${getRuntimeBinDir()}/scripts`;
-    await fs.mkdir(dir, { recursive: true });
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     source = `${dir}/${(await sha256Hex(script)).slice(0, 16)}.mjs`;
-    await fs.writeFile(source, script);
+    if (!(await fs.exists(source).catch(() => false))) {
+      const rand = new Uint8Array(6);
+      crypto.getRandomValues(rand);
+      const suffix = Array.from(rand, (b) => b.toString(16).padStart(2, "0")).join("");
+      const tmp = `${source}.${suffix}.tmp`;
+      await fs.writeFile(tmp, script);
+      try {
+        await fs.rename(tmp, source);
+      } catch (err) {
+        await fs.unlink(tmp).catch(() => undefined);
+        if (!(await fs.exists(source).catch(() => false))) throw err;
+      }
+    }
   }
   const { cmd, args } = jsRuntimeCommand(bin, source, platform, useFile);
   return spawn(cmd, args, { lines: true, stdin: "pipe" });

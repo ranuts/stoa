@@ -4,7 +4,7 @@ import { streamChat } from "../inference/client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
-import type { TurnMetrics } from "../types";
+import type { ProviderProtocol, TurnMetrics } from "../types";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { Z_LAYER } from "./ui/layers";
@@ -16,6 +16,7 @@ export interface CompareModelOption {
   baseUrl: string;
   apiKey?: string;
   modelId?: string;
+  protocol?: ProviderProtocol;
 }
 
 export interface CompareModalProps {
@@ -92,6 +93,7 @@ export function CompareModal(props: CompareModalProps) {
           baseUrl: opt.baseUrl,
           apiKey: opt.apiKey,
           modelId: opt.modelId,
+          protocol: opt.protocol,
           systemPrompt: props.systemPrompt(),
           history: [{ id: "cmp-u", role: "user", content: prompt }],
           enableThinking: false,
@@ -206,7 +208,7 @@ export function CompareModal(props: CompareModalProps) {
           <If when={Boolean(state().content) && !state().running}>
             <View
               role="button"
-              class="px-2.5 py-1 rounded-md bg-primary"
+              class={`px-2.5 rounded-md bg-primary justify-center ${desktop ? "py-1" : "min-h-11"}`}
               onPress={() => {
                 const prompt = (promptDraft() || props.initialPrompt()).trim();
                 props.onAdopt(prompt, state().content, currentOpt()?.label ?? title);
@@ -279,7 +281,7 @@ export function CompareModal(props: CompareModalProps) {
           <View class="flex-row gap-2">
             <Input
               accessibilityLabel={L("compare.placeholder")}
-              class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground placeholder:text-muted-foreground"
+              class={`flex-1 min-w-0 px-3 rounded-lg bg-card border border-border text-sm text-foreground placeholder:text-muted-foreground ${desktop ? "py-1.5" : "min-h-11"}`}
               placeholder={L("compare.placeholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}

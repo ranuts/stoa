@@ -64,6 +64,7 @@ const RESTART_CONFIRM_MS = 10_000;
 let restartAskedAt = 0;
 let beforeRestartHook: (() => Promise<void>) | null = null;
 let restartFailedHook: (() => void) | null = null;
+let restarting = false;
 
 /** Registers a cleanup/flush hook invoked before `restartToPackage()` terminates the process. */
 export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null, onFailed: (() => void) | null = null): () => void {
@@ -71,6 +72,7 @@ export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null, onF
   restartFailedHook = onFailed;
   return () => {
     if (beforeRestartHook === hook) beforeRestartHook = null;
+    if (restartFailedHook === onFailed) restartFailedHook = null;
   };
 }
 
@@ -84,12 +86,14 @@ export async function applyDownloadedOta(
     onNotice(tr(locale, "ota.reopenToApply"));
     return;
   }
+  if (restarting) return;
   if (isReplying?.() && Date.now() - restartAskedAt > RESTART_CONFIRM_MS) {
     restartAskedAt = Date.now();
     onNotice(tr(locale, "ota.restartCutsReply"));
     return;
   }
   restartAskedAt = 0;
+  restarting = true;
   try {
     if (beforeRestartHook) {
       await Promise.race([
@@ -102,6 +106,8 @@ export async function applyDownloadedOta(
     restartFailedHook?.();
     const msg = err instanceof Error ? err.message : String(err);
     onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }), true);
+  } finally {
+    restarting = false;
   }
 }
 

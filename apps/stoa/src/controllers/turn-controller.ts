@@ -746,7 +746,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
     };
     try {
       if (!(await ensureMessagesLoaded(sessionId))) {
-        returnToComposer(sessionId, text, images);
+        if (!cancelRunRequest(store, sessionId)) returnToComposer(sessionId, text, images);
+        run.entry = null;
         return;
       }
       const folder = await takeFolder(run, workspaceDir);
@@ -787,7 +788,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const cur = ownThread(sessionId);
       if (!cur || folder === null) {
         // The deletion can still be undone
-        returnToComposer(sessionId, text, images);
+        if (!cancelRunRequest(store, sessionId)) returnToComposer(sessionId, text, images);
+        run.entry = null;
         showNotice(tr(store.locale(), "notices.threadGone"), true);
         return;
       }
@@ -845,6 +847,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const at = queuedEntries.findIndex((e) => e.id === id);
     if (at < 0) return undefined;
     const [entry] = queuedEntries.splice(at, 1);
+    cancelRunRequest(store, entry.sessionId);
     syncQueued();
     return entry;
   }
@@ -1012,7 +1015,19 @@ export function createTurnController(hooks: TurnControllerHooks) {
         await copies.settle(cur.id);
         return;
       }
-      updateOwn(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
+      let missingTarget = false;
+      updateOwn(cur.id, (s) => {
+        const curIdx = s.messages.findIndex((m) => m.id === oldAssistant.id);
+        if (curIdx < 0) {
+          missingTarget = true;
+          return s;
+        }
+        return { ...s, messages: s.messages.slice(0, curIdx) };
+      });
+      if (missingTarget) {
+        await copies.settle(cur.id);
+        return;
+      }
       await runAssistantTurn(
         run,
         wholeRequest(prevUser.content, oldAssistant.supplements),
@@ -1022,6 +1037,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         priorVersions,
         oldAssistant.supplements,
       );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       endRun(run);
     }
@@ -1118,12 +1135,21 @@ export function createTurnController(hooks: TurnControllerHooks) {
       }
       if (queuedEntries.length === 0) return;
       isAwaitingComputer = true;
+      let unpairedDuringWait = false;
       try {
         const deadline = Date.now() + CONNECT_WAIT_MS;
         while (isPaired() && !store.remoteConnected() && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
+        if (!isPaired()) {
+          unpairedDuringWait = true;
+          return;
+        }
         while (queuedEntries.length > 0) {
+          if (!isPaired()) {
+            unpairedDuringWait = true;
+            return;
+          }
           const { id, text, sessionId, images } = queuedEntries[0];
           const cfg = store.remoteDesktop();
           const target = store.sessions().find((s) => s.id === sessionId);
@@ -1144,6 +1170,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         }
       } finally {
         isAwaitingComputer = false;
+        if (unpairedDuringWait) drainQueue();
       }
     },
     /** Everything sent that is not in a thread yet, in the order it will run. */

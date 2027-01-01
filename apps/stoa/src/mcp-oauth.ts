@@ -96,21 +96,30 @@ async function fetchSafeOAuth(
   maxRedirects = 3,
 ): Promise<Response> {
   let currentUrl = rawUrl;
+  let reqInit: RequestInit = { ...init };
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (!isSafeOAuthEndpoint(currentUrl, allowLoopback)) {
       throw new Error(`Blocked unsafe OAuth endpoint: ${currentUrl}`);
     }
     const res = await fetch(currentUrl, {
-      ...init,
+      ...reqInit,
       redirect: "manual",
-      signal: init.signal ?? AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
+      signal: reqInit.signal ?? AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
     });
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
       const loc = res.headers.get("location");
       if (!loc || hop === maxRedirects) {
         throw new Error(`OAuth discovery redirect blocked (HTTP ${res.status})`);
       }
       currentUrl = new URL(loc, currentUrl).toString();
+      if (res.status === 301 || res.status === 302 || res.status === 303) {
+        const nextMethod = (reqInit.method ?? "GET").toUpperCase();
+        if (nextMethod !== "GET" && nextMethod !== "HEAD") {
+          const { body: _droppedBody, ...rest } = reqInit;
+          reqInit = { ...rest, method: "GET" };
+        }
+      }
       continue;
     }
     return res;
@@ -238,8 +247,20 @@ const verifier = crypto.randomBytes(32).toString("base64url");
 const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
 const state = crypto.randomBytes(16).toString("hex");
 
+let boundPort = 0;
 const server = http.createServer((req, res) => {
-  const u = new URL(req.url || "/", "http://127.0.0.1");
+  const host = String(req.headers.host || "").toLowerCase();
+  if (!boundPort || (host !== "127.0.0.1:" + boundPort && host !== "localhost:" + boundPort)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden host");
+    return;
+  }
+  if ((req.method || "").toUpperCase() !== "GET") {
+    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "GET" });
+    res.end("Method not allowed");
+    return;
+  }
+  const u = new URL(req.url || "/", "http://127.0.0.1:" + boundPort);
   if (u.pathname !== "/callback") {
     res.writeHead(404);
     res.end("Not found");
@@ -268,6 +289,7 @@ const server = http.createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => {
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
+  boundPort = port;
   console.log(JSON.stringify({ event: "ready", port, verifier, challenge, state }));
 });
 

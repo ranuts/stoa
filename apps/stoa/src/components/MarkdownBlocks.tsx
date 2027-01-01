@@ -65,17 +65,6 @@ function computeWidthsFromRuns(headerRuns: InlineRun[][], rowRuns: InlineRun[][]
   return widths;
 }
 
-/**
- * Computes deterministic column widths so tables inside horizontal `<Scroll>` align cleanly
- * across iOS, Android, and desktop without Yoga `flex-1` stretching columns to viewport width.
- */
-export function computeTableColumnWidths(headers: string[], rows: string[][]): number[] {
-  return computeWidthsFromRuns(
-    headers.map((h) => parseInlineRuns(h)),
-    rows.map((r) => r.map((c) => parseInlineRuns(c))),
-  );
-}
-
 function listMarker(list: Extract<ContentBlock, { type: "list" }>, index: number): string {
   const check = list.checks?.[index];
   if (typeof check === "boolean") return check ? "☑" : "☐";

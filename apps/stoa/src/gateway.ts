@@ -32,6 +32,7 @@ export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_RELAY_ORIGIN = "";
 
 let gatewayChild: ChildProcess | null = null;
+let gatewayGen = 0;
 let activeGatewayToken: string | null = null;
 let activeCompanionToken: string | null = null;
 let activeE2eeKey: string | null = null;
@@ -119,6 +120,7 @@ export async function retireRelayRoom(
     if (!saved) return "none";
     const res = await fetch(`${origin}/room/${saved.relayRoomId}/stoa/v1/room/close`, {
       method: "POST",
+      redirect: "manual",
       headers: {
         Authorization: `Bearer ${saved.companionToken}`,
         "X-Stoa-Desktop": saved.desktopSecret,
@@ -190,6 +192,7 @@ export function isGatewayRunning(): boolean {
 }
 
 export function stopLocalGateway(): void {
+  gatewayGen++;
   if (gatewayChild) {
     try {
       gatewayChild.kill();
@@ -247,6 +250,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     throw new Error("Local AI Gateway is only available on desktop.");
   }
   stopLocalGateway();
+  const myGen = ++gatewayGen;
 
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
   const authToken = opts.authToken?.trim() || generateGatewayToken();
@@ -262,6 +266,16 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const desktopSecret = opts.desktopSecret ?? "";
   // The room is named after the secret, so one is worth nothing without the other
   const relayRoomId = relayOrigin && desktopSecret ? (opts.relayRoomId ?? "") : "";
+
+  const child = await spawnJsRuntime(EMBEDDED_GATEWAY_SCRIPT);
+  if (myGen !== gatewayGen) {
+    try {
+      child.kill();
+    } catch {
+      // ignore
+    }
+    throw new Error("Stoa Gateway start superseded");
+  }
   activeGatewayToken = authToken;
   activeCompanionToken = phoneAccess ? companionToken : null;
   activeE2eeKey = e2eeKey;
@@ -269,8 +283,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
-
-  const child = await spawnJsRuntime(EMBEDDED_GATEWAY_SCRIPT);
   gatewayChild = child;
 
   const config: GatewayConfig = {
@@ -351,6 +363,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "set_turn_options";
         sessionId?: string;
         messageId?: string;
+        actionsOnly?: boolean;
         text?: string;
         images?: ImageAttachment[];
         folder?: string;
@@ -379,15 +392,15 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         gatewayError = ev.__stoa_error;
         return;
       }
+      if (gatewayChild !== child) return;
       if (ev.__stoa_lan !== undefined) {
-        if (gatewayChild !== child) return;
         // The name first: only the address makes the QR code follow
         activeGatewayHostName = ev.__stoa_host || null;
         activeGatewayLanIp.set(ev.__stoa_lan || null);
         return;
       }
       if (ev.__stoa_pin) {
-        if (gatewayChild === child) activePairPin.set(ev.__stoa_pin);
+        activePairPin.set(ev.__stoa_pin);
         return;
       }
       if (ev.__stoa_paired) {
@@ -395,7 +408,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         return;
       }
       if (ev.__stoa_relay) {
-        if (gatewayChild !== child) return;
         gatewayRelayStatus.set(
           ev.__stoa_relay === "failed"
             ? { state: "failed", reason: isRelayFailure(ev.reason) ? ev.reason : "unreachable" }
@@ -450,11 +462,21 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       } else if (ev.__stoa_remote === "remove_queued" && ev.id) {
         opts.onRemoteCommand?.({ type: "remove_queued", id: ev.id });
       } else if (ev.__stoa_remote === "answer" && ev.questionId && ev.text) {
-        opts.onRemoteCommand?.({ type: "answer", questionId: ev.questionId, text: ev.text });
+        opts.onRemoteCommand?.({
+          type: "answer",
+          questionId: ev.questionId,
+          text: ev.text,
+          ...(ev.sessionId ? { sessionId: ev.sessionId } : {}),
+        });
       } else if (ev.__stoa_remote === "load_session" && ev.sessionId) {
         opts.onRemoteCommand?.({ type: "load_session", sessionId: ev.sessionId });
       } else if (ev.__stoa_remote === "load_work" && ev.sessionId && ev.messageId) {
-        opts.onRemoteCommand?.({ type: "load_work", sessionId: ev.sessionId, messageId: ev.messageId });
+        opts.onRemoteCommand?.({
+          type: "load_work",
+          sessionId: ev.sessionId,
+          messageId: ev.messageId,
+          ...(typeof ev.actionsOnly === "boolean" ? { actionsOnly: ev.actionsOnly } : {}),
+        });
       } else if (ev.__stoa_remote === "list_terminal_sessions") {
         opts.onRemoteCommand?.({ type: "list_terminal_sessions" });
       } else if (ev.__stoa_remote === "open_terminal_session" && ev.sessionId) {

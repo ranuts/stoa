@@ -232,7 +232,7 @@ export class AcpClient {
     if (this.idleCloseTimer) clearTimeout(this.idleCloseTimer);
     if (this.closed) return;
     this.idleCloseTimer = setTimeout(() => {
-      if (this.pending.size === 0 && !this.activeCallbacks) {
+      if (this.pending.size === 0 && !this.activeCallbacks && !this.isClaimed) {
         this.close();
       } else {
         this.armIdleClose();
@@ -722,47 +722,62 @@ export class AcpClient {
 
   private async runPromptTurnSerial(input: AcpPromptTurnInput): Promise<StreamChatResult> {
     const startedAt = Date.now();
-    await raceWithSignal(this.initialize(), input.signal);
-    const cwd = input.launch.cwd || os.homedir() || "/";
-    const { session, resumed } = await raceWithSignal(
-      this.ensureSession(cwd, input.resumeSessionId),
-      input.signal,
-    );
-
-    if (input.signal?.aborted) {
-      throw new Error("Request aborted");
-    }
-
-    if (input.modelId && input.modelId.trim()) {
-      const wanted = input.modelId.trim();
-      const used = await raceWithSignal(this.applyModel(session, wanted), input.signal);
-      input.callbacks.onModel?.(wanted, used);
-    }
-
-    let appliedMode = input.mode();
-    await raceWithSignal(this.applyMode(cwd, session, appliedMode), input.signal);
-
-    const configOptions = session.configOptions ?? this.lastKnownConfigOptions;
-    if (input.reasoningEffort === "none" && !this.ownThoughtLevel && findThoughtLevelOption(configOptions)) {
-      await raceWithSignal(this.readOwnMode(cwd), input.signal);
-    }
-    const thoughtOpt = matchAcpThoughtLevelOption(
-      input.reasoningEffort,
-      configOptions,
-      this.ownThoughtLevel,
-    );
-    const currentLevel = findThoughtLevelOption(session.configOptions)?.currentValue;
-    if (thoughtOpt && thoughtOpt.value !== currentLevel) {
-      await raceWithSignal(
-        this.setConfigOption(session, thoughtOpt.configId, thoughtOpt.value).catch(() => undefined),
+    let session: AcpSessionNewResult;
+    let appliedMode: string | undefined;
+    let promptBlocks: AcpContentBlock[];
+    try {
+      await raceWithSignal(this.initialize(), input.signal);
+      const cwd = input.launch.cwd || os.homedir() || "/";
+      const ensured = await raceWithSignal(
+        this.ensureSession(cwd, input.resumeSessionId),
         input.signal,
       );
+      session = ensured.session;
+      const resumed = ensured.resumed;
+
+      if (input.signal?.aborted) {
+        throw new Error("Request aborted");
+      }
+
+      if (input.modelId && input.modelId.trim()) {
+        const wanted = input.modelId.trim();
+        const used = await raceWithSignal(this.applyModel(session, wanted), input.signal);
+        input.callbacks.onModel?.(wanted, used);
+      }
+
+      appliedMode = input.mode();
+      await raceWithSignal(this.applyMode(cwd, session, appliedMode), input.signal);
+
+      const configOptions = session.configOptions ?? this.lastKnownConfigOptions;
+      if (input.reasoningEffort === "none" && !this.ownThoughtLevel && findThoughtLevelOption(configOptions)) {
+        await raceWithSignal(this.readOwnMode(cwd), input.signal);
+      }
+      const thoughtOpt = matchAcpThoughtLevelOption(
+        input.reasoningEffort,
+        configOptions,
+        this.ownThoughtLevel,
+      );
+      const currentLevel = findThoughtLevelOption(session.configOptions)?.currentValue;
+      if (thoughtOpt && thoughtOpt.value !== currentLevel) {
+        await raceWithSignal(
+          this.setConfigOption(session, thoughtOpt.configId, thoughtOpt.value).catch(() => undefined),
+          input.signal,
+        );
+      }
+
+      promptBlocks = await input.buildPromptBlocks(resumed, this.capabilities);
+      if (input.signal?.aborted) {
+        throw new Error("Request aborted");
+      }
+    } catch (err) {
+      if (input.signal?.aborted) {
+        // Tear down so aborted pre-prompt RPCs cannot leave a poisoned client in the pool
+        this.close();
+      }
+      throw err;
     }
 
-    const promptBlocks = await input.buildPromptBlocks(resumed, this.capabilities);
-    if (input.signal?.aborted) {
-      throw new Error("Request aborted");
-    }
+    const cwd = input.launch.cwd || os.homedir() || "/";
 
     input.callbacks.onSessionId?.(session.sessionId);
     input.callbacks.onModes?.(session.modes?.availableModes ?? this.lastKnownModes ?? [], this.ownMode?.id);
@@ -810,7 +825,7 @@ export class AcpClient {
           settled = true;
           if (idleWatchdog) clearTimeout(idleWatchdog);
           if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
-          reject(err);
+          reject(refusedMode ?? err);
         };
         forceReject = finishErr;
         const resetWatchdog = () => {
@@ -837,6 +852,12 @@ export class AcpClient {
               if (settled) return;
               refusedMode = err instanceof CliModeError ? err : new CliModeError(String(err));
               this.notify("session/cancel", { sessionId: session.sessionId });
+              if (!cancelGraceTimer) {
+                cancelGraceTimer = setTimeout(() => {
+                  this.close();
+                  finishErr(refusedMode ?? new Error("Mode change refused"));
+                }, CANCEL_GRACE_MS);
+              }
             });
         };
         this.activeTurnTouch = () => {
@@ -920,6 +941,8 @@ function poolKeyOf(spec: AcpServerLaunchSpec): string {
   return `${spec.key}::${spec.binaryPath}::${spec.cwd ?? ""}`;
 }
 
+const MAX_POOL_PER_KEY = 8;
+
 /**
  * The client for one turn. A client answers one question at a time, so conversations that are answered
  * together each get their own, if possible the one that already knows the conversation.
@@ -934,10 +957,14 @@ export async function claimAcpClient(
     const isSameFolder = key === base || key.startsWith(`${base}::`);
     if (isSameFolder && client.isAlive && client.knownSessions.has(sessionId) && client.claim()) return client;
   }
-  for (let n = 1; ; n++) {
+  for (let n = 1; n <= MAX_POOL_PER_KEY; n++) {
     const client = await getOrCreateAcpClient(spec, n, start);
+    if (!client.isAlive) {
+      throw new Error("ACP process exited before accepting a turn");
+    }
     if (client.claim()) return client;
   }
+  throw new Error("Too many concurrent ACP turns for this workspace");
 }
 
 export async function getOrCreateAcpClient(
@@ -1032,8 +1059,9 @@ export async function probeAcpServer(
   models: AcpModelInfo[];
   capabilities?: AcpAgentCapabilities;
 }> {
-  const client = new AcpClient(spec, await userProgramEnv());
+  let client: AcpClient | null = null;
   try {
+    client = new AcpClient(spec, await userProgramEnv());
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(
       client.ensureSession(spec.cwd || os.homedir() || "/"),
@@ -1049,6 +1077,6 @@ export async function probeAcpServer(
   } catch {
     return { ok: false, version: "", models: [] };
   } finally {
-    client.close();
+    client?.close();
   }
 }

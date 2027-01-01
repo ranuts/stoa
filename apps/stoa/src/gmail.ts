@@ -39,7 +39,11 @@ export async function saveGoogleGmailSession(session: GmailSession): Promise<voi
   await saveCloudApiKeySecure(toAsciiSafeJson(session), KEYCHAIN_ACCOUNT);
 }
 
+let gmailSessionGen = 0;
+
 export async function disconnectGoogleGmail(): Promise<void> {
+  gmailSessionGen++;
+  inFlightGmailRefresh = null;
   await saveCloudApiKeySecure("", KEYCHAIN_ACCOUNT);
 }
 
@@ -52,6 +56,9 @@ export async function connectGoogleGmailOneClick(
 ): Promise<GmailSession> {
   let cleanOrigin = authOrigin.trim();
   while (cleanOrigin.endsWith("/")) cleanOrigin = cleanOrigin.slice(0, -1);
+  if (!isSafeOAuthEndpoint(`${cleanOrigin}/desktop/start`, false)) {
+    throw new Error("Google Gmail auth endpoint must use HTTPS.");
+  }
 
   const { ready, callback } = await runOAuthLoopbackFlow({
     providerName: "Google Gmail",
@@ -70,6 +77,7 @@ export async function connectGoogleGmailOneClick(
     expiresAt: Date.now() + Math.max(60, Number.isFinite(expiresIn) ? expiresIn : 3600) * 1000,
     email: callback.params.email || "Google Gmail",
   };
+  gmailSessionGen++;
   await saveGoogleGmailSession(session);
   return session;
 }
@@ -78,19 +86,23 @@ let inFlightGmailRefresh: Promise<string | null> | null = null;
 
 async function getValidGmailAccessToken(
   authOrigin = DEFAULT_STOA_AUTH_ORIGIN,
-  forceRefresh = false,
+  refusedToken?: string,
 ): Promise<string | null> {
+  const myGen = gmailSessionGen;
   const session = await loadGoogleGmailSession();
-  if (!session) return null;
-  if (!forceRefresh && session.expiresAt > Date.now() + 60_000) {
+  if (!session || myGen !== gmailSessionGen) return null;
+  const tokenWasRefused = Boolean(refusedToken && session.accessToken === refusedToken);
+  if (!tokenWasRefused && session.expiresAt > Date.now() + 60_000) {
     return session.accessToken;
   }
-  const isExpired = forceRefresh || session.expiresAt <= Date.now();
+  const isExpired = tokenWasRefused || session.expiresAt <= Date.now();
   if (!session.refreshToken) {
     return isExpired ? null : session.accessToken;
   }
   if (inFlightGmailRefresh) {
-    return await inFlightGmailRefresh;
+    const joined = await inFlightGmailRefresh;
+    if (myGen !== gmailSessionGen) return null;
+    return joined;
   }
   let refreshPromise: Promise<string | null> | null = null;
   refreshPromise = (async (): Promise<string | null> => {
@@ -108,12 +120,16 @@ async function getValidGmailAccessToken(
         signal: AbortSignal.timeout(10_000),
         body: JSON.stringify({ provider: "gmail", refresh_token: session.refreshToken }),
       });
-      if (!res.ok) return isExpired ? null : session.accessToken;
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return isExpired ? null : session.accessToken;
+      }
       const data = (await res.json()) as {
         access_token?: string;
         refresh_token?: string;
         expires_in?: number;
       };
+      if (myGen !== gmailSessionGen) return null;
       if (!data.access_token) return isExpired ? null : session.accessToken;
       const updated: GmailSession = {
         ...session,
@@ -253,10 +269,12 @@ export async function callGmailTool(name: string, rawArgs: string): Promise<stri
       },
       signal: init.signal ?? AbortSignal.timeout(10_000),
     });
-    let res = await fetch(url, reqInit(token!));
+    const usedToken = token!;
+    let res = await fetch(url, reqInit(usedToken));
     if (res.status === 401) {
-      const refreshed = await getValidGmailAccessToken(DEFAULT_STOA_AUTH_ORIGIN, true);
-      if (refreshed && refreshed !== token) {
+      const refreshed = await getValidGmailAccessToken(DEFAULT_STOA_AUTH_ORIGIN, usedToken);
+      if (refreshed && refreshed !== usedToken) {
+        await res.body?.cancel().catch(() => undefined);
         token = refreshed;
         res = await fetch(url, reqInit(token));
       }

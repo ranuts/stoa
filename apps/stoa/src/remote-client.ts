@@ -371,12 +371,20 @@ export function connectRemoteDesktopWs(
   const held: HeldRemoteState = {};
   /** The run of the desktop that was told that this app can put parts of a reply and of threads together. */
   let toldRun = "";
+  let tellingRun = "";
   const tellPartsWork = async () => {
     const run = desktopRuns.get(cfg.e2eeKey ?? "") ?? "";
-    if (!run || run === toldRun) return;
-    toldRun = run;
-    // An older desktop refuses, and goes on sending everything
-    await sendRemoteCommand(cfg, { type: "reads_parts", sessions: true, ...(await viewer()) }).catch(() => undefined);
+    if (!run || run === toldRun || run === tellingRun) return;
+    tellingRun = run;
+    try {
+      await sendRemoteCommand(cfg, { type: "reads_parts", sessions: true, ...(await viewer()) });
+      toldRun = run;
+    } catch (err) {
+      // An older desktop explicitly refuses (HTTP 400) and goes on sending everything; retry transient failures
+      if (err instanceof RemoteHttpError && err.status === 400) toldRun = run;
+    } finally {
+      if (tellingRun === run) tellingRun = "";
+    }
   };
   let askAgainTimer: ReturnType<typeof setTimeout> | undefined;
   const askForAll = async () => {
@@ -398,7 +406,11 @@ export function connectRemoteDesktopWs(
       activeMobileWs = null;
       activeMobileWsUrl = null;
     }
-    old.ws.close();
+    try {
+      old.ws.close();
+    } catch {
+      // ignore already closed socket
+    }
   };
   const endAll = () => {
     clearTimeout(retryTimer);
@@ -478,10 +490,16 @@ export function connectRemoteDesktopWs(
 
   const expectAnswer = (from: RelayLink, limitMs: number, onSilence: () => void) => {
     clearTimeout(from.answerTimer);
-    from.answerTimer = setTimeout(onSilence, limitMs);
+    from.answerTimer = setTimeout(() => {
+      from.answerTimer = undefined;
+      onSilence();
+    }, limitMs);
   };
   const openSpare = () => {
-    if (link && !spare) spare = openLink();
+    if (!link || spare) return;
+    const next = openLink();
+    if (next) spare = next;
+    else lose(link.isOpen);
   };
   const ping = (to: RelayLink) => {
     to.pingedAt = Date.now();
@@ -887,6 +905,7 @@ async function requestRemote(
   const deadline = AbortSignal.timeout(timeoutMs);
   const request: RequestInit = {
     ...init,
+    redirect: "manual",
     signal: deadline,
     headers: {
       Authorization: `Bearer ${cfg.token}`,

@@ -4,7 +4,7 @@ import { base64ToBytes } from "@stoa/core/protocol";
 import { config, tellHost } from "./host.ts";
 import { hostName } from "./net.ts";
 import { ALLOW_LAN, COMPANION_TOKEN, E2EE_KEY } from "./settings.ts";
-import { readJsonObject, safeEqualStr, sendJson } from "./util.ts";
+import { HttpError, readJsonObject, safeEqualStr, sendJson } from "./util.ts";
 
 // Desktop side of src/pin-pairing.ts, which explains the scheme and its limits.
 let pairPin = config.pairPin;
@@ -112,14 +112,44 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
     sendJson(res, 403, { error: { message: "PIN pairing is not enabled" } });
     return;
   }
-  const body = await readJsonObject<{ pub: string; id: string; proof: string }>(req);
+  const now = Date.now();
+  sweepStaleRateLimits(attemptsByIp, now);
+  sweepStaleRateLimits(openByIp, now);
+  if (wrongPins >= MAX_WRONG_PINS) {
+    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    return;
+  }
+  if (attempts >= MAX_ATTEMPTS) {
+    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    return;
+  }
+  const recentOpensPre = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+  const recentAttemptsPre = (attemptsByIp.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+  if (recentOpensPre.length >= MAX_OPENS_PER_MIN && recentAttemptsPre.length >= 6) {
+    send(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
+    return;
+  }
+  let body: Partial<{ pub: string; id: string; proof: string }> | null;
+  try {
+    body = await readJsonObject<{ pub: string; id: string; proof: string }>(req, 4096);
+  } catch (err) {
+    if (err instanceof HttpError && err.statusCode === 413) {
+      sendJson(
+        res,
+        413,
+        { error: { message: "Request body too large" } },
+        { "Cache-Control": "no-store", Connection: "close" },
+      );
+      return;
+    }
+    send(400, { error: { message: "Invalid JSON body" } });
+    return;
+  }
   if (!body) {
     send(400, { error: { message: "Invalid JSON body" } });
     return;
   }
-  const now = Date.now();
-  sweepStaleRateLimits(attemptsByIp, now);
-  sweepStaleRateLimits(openByIp, now);
+  const afterReadNow = Date.now();
   if (typeof body.pub === "string") {
     if (wrongPins >= MAX_WRONG_PINS) {
       send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
@@ -129,12 +159,12 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
       send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
       return;
     }
-    const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+    const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60_000);
     if (recentOpens.length >= MAX_OPENS_PER_MIN) {
       send(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
       return;
     }
-    openByIp.set(ip, [...recentOpens, now]);
+    openByIp.set(ip, [...recentOpens, afterReadNow]);
     if (body.pub.length === 0 || body.pub.length > MAX_PUB_B64_LEN) {
       send(400, { error: { message: "Invalid public key" } });
       return;
@@ -152,12 +182,12 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
   }
   const id = String(body.id || "");
   const session = sessions.get(id);
-  if (!session || session.ip !== ip || now - session.at > SESSION_MS) {
+  if (!session || session.ip !== ip || afterReadNow - session.at > SESSION_MS) {
     // No guess was checked, so it does not use up the code
     send(401, { error: { message: "Invalid 6-digit pairing code" } });
     return;
   }
-  const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+  const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60_000);
   if (wrongPins >= MAX_WRONG_PINS) {
     send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
@@ -172,7 +202,7 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
   }
   // Counted before the slow check: guesses sent at the same time must not all pass the test above
   attempts += 1;
-  attemptsByIp.set(ip, [...recent, now]);
+  attemptsByIp.set(ip, [...recent, afterReadNow]);
   const sealed = await redeemSession(id, String(body.proof || ""), {
     token: COMPANION_TOKEN,
     e2eeKey: E2EE_KEY,

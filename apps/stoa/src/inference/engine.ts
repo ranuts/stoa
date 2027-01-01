@@ -80,6 +80,7 @@ export async function getEngineRssMb(): Promise<number | null> {
     if (plat === "windows") {
       const out = await new Promise<string>((resolve) => {
         let buf = "";
+        let done = false;
         const ps = spawn(
           "powershell.exe",
           // A downloaded engine runs below a PowerShell launcher, whose own memory says nothing
@@ -90,10 +91,20 @@ export async function getEngineRssMb(): Promise<number | null> {
           ],
           { lines: true },
         );
+        const finish = (val: string) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(val);
+        };
+        const timer = setTimeout(() => {
+          try { ps.kill(); } catch { /* ignore */ }
+          finish("");
+        }, 5000);
         ps.on("stdout", (line) => {
           buf += line;
         });
-        ps.on("exit", () => resolve(buf));
+        ps.on("exit", () => finish(buf));
       });
       const bytes = parseInt(out.trim(), 10);
       if (!Number.isFinite(bytes) || bytes <= 0) return null;
@@ -101,11 +112,22 @@ export async function getEngineRssMb(): Promise<number | null> {
     }
     const out = await new Promise<string>((resolve) => {
       let buf = "";
+      let done = false;
       const ps = spawn("/bin/ps", ["-o", "rss=", "-p", String(pid)], { lines: true });
+      const finish = (val: string) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(val);
+      };
+      const timer = setTimeout(() => {
+        try { ps.kill(); } catch { /* ignore */ }
+        finish("");
+      }, 5000);
       ps.on("stdout", (line) => {
         buf += line;
       });
-      ps.on("exit", () => resolve(buf));
+      ps.on("exit", () => finish(buf));
     });
     const kb = parseInt(out.trim(), 10);
     if (!Number.isFinite(kb) || kb <= 0) return null;
@@ -235,6 +257,7 @@ export function buildResumableDownloadArgs(
 function downloadFile(
   args: string[],
   onLine: (line: string, percent?: number) => void,
+  isCancelled: () => boolean,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const child = spawn("curl", args, { lines: true });
@@ -249,7 +272,9 @@ function downloadFile(
     });
     child.on("exit", (res) => {
       if (activeDownloadChild === child) activeDownloadChild = null;
-      if (res.code === 0) {
+      if (isCancelled()) {
+        reject(new Error("Download cancelled"));
+      } else if (res.code === 0) {
         resolve();
       } else {
         reject(new Error(res.code === null ? "Download cancelled" : problem || `curl exited with code ${res.code}`));
@@ -351,10 +376,14 @@ export async function downloadModelResumable(
         fetchTo: async (url, partPath) => {
           stopIfCancelled();
           const { args } = buildResumableDownloadArgs(model, partPath, repoPath, url);
-          await downloadFile(args, (line, filePercent) => {
-            if (filePercent === undefined) onProgress(line);
-            else report(line, filePercent);
-          });
+          await downloadFile(
+            args,
+            (line, filePercent) => {
+              if (filePercent === undefined) onProgress(line);
+              else report(line, filePercent);
+            },
+            isCancelled,
+          );
         },
         rename: async (from, to) => {
           stopIfCancelled();
@@ -671,6 +700,7 @@ function killEngineProcess(child: ChildProcess): void {
 }
 
 export function stopManagedEngine(): void {
+  launchGen++;
   if (activeChild) {
     try {
       killEngineProcess(activeChild);
@@ -826,7 +856,13 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   }
   const myGen = ++launchGen;
   await stopManagedEngineAndWait();
+  if (myGen !== launchGen) {
+    throw new Error("Engine launch superseded by a newer request");
+  }
   await assertPortFree(opts.port, () => checkServerHealth(`http://127.0.0.1:${opts.port}`));
+  if (myGen !== launchGen) {
+    throw new Error("Engine launch superseded by a newer request");
+  }
 
   let child: ChildProcess;
 
@@ -916,8 +952,8 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     exited = true;
     if (activeChild === child) {
       activeChild = null;
+      opts.onExit(res.code ?? null);
     }
-    opts.onExit(res.code ?? null);
   });
 
   const baseUrl = `http://127.0.0.1:${opts.port}`;

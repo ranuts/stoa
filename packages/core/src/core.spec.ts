@@ -292,5 +292,36 @@ describe("@stoa/core pure package", () => {
     expect(textSince(text("Hello"), { run: "r0", content: 2, reasoning: 0 })).toEqual(text("Hello"));
     expect(textSince(text("Hello"), { run: "r1", content: 9, reasoning: 0 })).toEqual(text("Hello"));
     expect([continuesText(text("a"), text("ab")), continuesText(text("ab"), text("b"))]).toEqual([true, false]);
+    // Negative, NaN, or fractional offsets must fall back safely instead of slicing from end
+    for (const bad of [-1, -5, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(textSince(text("Hello"), { run: "r1", content: bad, reasoning: 0 })).toEqual(text("Hello"));
+      expect(joinText(text("Hello"), { msgId: "m", content: "!", reasoning: "", run: "r1", after: { content: bad, reasoning: 0 } })).toBe(null);
+    }
+  });
+
+  test("secret-mask rejects spoofed data:image/ prefix, handles trailing hyphen/underscore tokens, and masks redis/https URI creds", () => {
+    const pureImg = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const pureRes = maskSecretsInPayload({ image_url: { url: pureImg } });
+    expect(pureRes.image_url.url).toBe(pureImg);
+
+    const spoofed = "data:image/png;base64,AAAA sk-1234567890abcdef1234567890abcdef";
+    const spoofRes = maskSecretsInPayload({ content: spoofed });
+    expect(spoofRes.content).toContain("[REDACTED_OPENAI_KEY]");
+    expect(spoofRes.content).not.toContain("sk-1234567890abcdef");
+
+    // Token ending in '-' followed by space (previously missed by trailing \b)
+    const hyphenKey = maskSecretsForCloud("key sk-1234567890abcdef1234567- done");
+    expect(hyphenKey.maskedCount).toBe(1);
+    expect(hyphenKey.text).toContain("[REDACTED_OPENAI_KEY]");
+
+    const redis = maskSecretsForCloud("cache=rediss://default:s3cr3tp@redis.internal:6379/0");
+    expect(redis.maskedCount).toBe(1);
+    expect(redis.text).toContain("[REDACTED_URI_CREDENTIAL]");
+    expect(redis.text).not.toContain("s3cr3tp");
+
+    const httpsCred = maskSecretsForCloud("git clone https://alice:ghp_secret123@example.com/repo.git");
+    expect(httpsCred.maskedCount).toBe(1);
+    expect(httpsCred.text).toContain("[REDACTED_URI_CREDENTIAL]");
+    expect(httpsCred.text).not.toContain("ghp_secret123");
   });
 });

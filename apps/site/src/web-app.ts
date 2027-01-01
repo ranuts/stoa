@@ -380,10 +380,11 @@ const MAX_TEXT_CHARS = 40_000;
 const MAX_FILES_AT_ONCE = 6;
 
 async function handleFiles(fileList: FileList | File[]): Promise<void> {
-  const all = Array.from(fileList);
-  const files = all.slice(0, MAX_FILES_AT_ONCE);
-  const skipped = all.slice(MAX_FILES_AT_ONCE).map((f) => f.name);
   const targetThreadId = activeThreadId;
+  const remaining = Math.max(0, MAX_FILES_AT_ONCE - getAttachments(targetThreadId).length);
+  const all = Array.from(fileList);
+  const files = all.slice(0, remaining);
+  const skipped = all.slice(remaining).map((f) => f.name);
   const added: WebAttachment[] = [];
   const cut: string[] = [];
   for (const file of files) {
@@ -670,7 +671,8 @@ function getCmdEntries(): CmdEntry[] {
 }
 
 function executeCmdEntry(entry: CmdEntry): void {
-  cmdOpen = false;
+  const preserveFocusForSettings = entry.kind === "action" && entry.id === "open-settings-cloud";
+  if (!preserveFocusForSettings) cmdOpen = false;
   cmdQuery = "";
   cmdActiveIdx = 0;
   if (entry.kind === "link" && entry.href) {
@@ -729,7 +731,7 @@ function renderModelPopoverHtml(): string {
   let hasAnyKey = false;
   for (const p of WEB_PROVIDERS) {
     const key = (settings.keys[p.id] ?? "").trim();
-    const isCustomReady = Boolean(settings.customBaseUrl.trim() && settings.customModel.trim());
+    const isCustomReady = Boolean(isValidHttpUrl(settings.customBaseUrl.trim()) && settings.customModel.trim());
     if (p.id === "custom" ? !isCustomReady : !key) continue;
     hasAnyKey = true;
     const currentModel = settings.model.trim();
@@ -783,7 +785,7 @@ function renderComposerHtml(): string {
             (a) =>
               `<span class="composer-chip">${
                 a.kind === "image" && a.dataUrl ? `<img src="${escapeHtml(a.dataUrl)}" alt="" />` : ""
-              }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${a.id}" aria-label="${escapeHtml(dict.remove)}">×</button></span>`,
+              }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${escapeHtml(a.id)}" aria-label="${escapeHtml(dict.remove)}">×</button></span>`,
           )
           .join("")}</div>`
       : "";
@@ -1057,9 +1059,8 @@ function renderFeedHtml(thread: WebThread): string {
                 )
                 .join("")}</div>`
             : "";
-          return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
-            m.content,
-          )}</div></div>`;
+          const bubbleHtml = m.content ? `<div class="msg-user-bubble">${escapeHtml(m.content)}</div>` : "";
+          return `<div class="msg-row user">${attHtml}${bubbleHtml}</div>`;
         }
         const isLive = live?.msg.id === m.id || isBeingWritten(m);
         return `<div class="msg-row assistant">
@@ -1173,9 +1174,11 @@ function render(): void {
     </div>
   </div>`;
 
+  const sidebarHidden = window.innerWidth <= 820 ? !mobileSidebarOpen : sidebarCollapsed;
+
   app.innerHTML = `
     <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
-    <aside class="wb-sidebar" aria-label="${escapeHtml(dict.sidebar)}">
+    <aside class="wb-sidebar" aria-label="${escapeHtml(dict.sidebar)}"${sidebarHidden ? ' aria-hidden="true" inert' : ""}>
       <div class="sb-head">
         <a class="sb-brand" href="/">
           <img src="/favicon.svg" alt="Stoa" width="21" height="21" />
@@ -1221,14 +1224,14 @@ function render(): void {
           )} (${MOD_KEY}N)" aria-label="${escapeHtml(dict.newChat)}">${ICONS.newChat}</button>
           ${
             !isWelcome
-              ? `<button type="button" class="tb-title-btn" data-rename-thread="${thread.id}" title="${escapeHtml(
+              ? `<button type="button" class="tb-title-btn" data-rename-thread="${escapeHtml(thread.id)}" title="${escapeHtml(
                   dict.renamePrompt,
                 )}">${escapeHtml(thread.title)}</button>`
               : ""
           }
         </div>
         <div class="tb-right">
-          <a class="c-download-link" href="/download" aria-label="${escapeHtml(dict.getApp)}" title="${escapeHtml(dict.getApp)}">
+          <a class="c-download-link${DOWNLOADS_PUBLIC ? "" : " c-download-link-textonly"}" href="/download" aria-label="${escapeHtml(dict.getApp)}" title="${escapeHtml(dict.getApp)}">
             ${DOWNLOADS_PUBLIC ? ICONS.download : ""}
             <span>${escapeHtml(dict.getApp)}</span>
           </a>
@@ -1564,6 +1567,7 @@ function runAction(act: string): void {
       break;
     case "open-settings-cloud":
       if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
+      cmdOpen = false;
       modelMenuOpen = false;
       settingsTab = "cloud";
       settingsOpen = true;
@@ -1628,6 +1632,7 @@ function runAction(act: string): void {
       } else {
         const typed = (document.getElementById("set-model") as HTMLInputElement | null)?.value.trim();
         settings.model = typed || getProviderPreset(settings.providerId).defaultModel;
+        settings.providerModels = { ...settings.providerModels, [settings.providerId]: settings.model };
       }
       if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
@@ -1643,6 +1648,8 @@ function runAction(act: string): void {
       settings.temperature = Number.isFinite(parsedTemp)
         ? Math.min(2, Math.max(0, parsedTemp))
         : null;
+      const thinkingEl = document.getElementById("set-thinking") as HTMLInputElement | null;
+      if (thinkingEl) settings.enableThinking = thinkingEl.checked;
       if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
       render();
@@ -1732,11 +1739,12 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
-    if (cmdOpen || settingsOpen || modelMenuOpen) {
+    if (cmdOpen || settingsOpen || modelMenuOpen || mobileSidebarOpen) {
       const hadModal = cmdOpen || settingsOpen;
       cmdOpen = false;
       discardUnsavedSettingsIfOpen();
       modelMenuOpen = false;
+      mobileSidebarOpen = false;
       render();
       if (hadModal) restoreModalFocus();
     } else if (live) {

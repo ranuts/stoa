@@ -445,7 +445,11 @@ export class LocalRfbClient {
       const numTypes = countBuf[0];
       if (numTypes === 0) {
         const lenBuf = await reader.readExact(4, 3000);
-        const reason = (await reader.readExact(lenBuf.readUInt32BE(0), 3000)).toString("utf8");
+        const reasonLen = lenBuf.readUInt32BE(0);
+        if (reasonLen > 65_536) {
+          throw new RfbError("protocol", `RFB refusal reason too long (${reasonLen} bytes)`);
+        }
+        const reason = reasonLen > 0 ? (await reader.readExact(reasonLen, 3000)).toString("utf8") : "";
         throw new RfbError("auth_failed", reason || "Screen Sharing refused the connection");
       }
       const typesBuf = await reader.readExact(numTypes, 3000);
@@ -525,6 +529,9 @@ export class LocalRfbClient {
       this.width = initHdr.readUInt16BE(0);
       this.height = initHdr.readUInt16BE(2);
       const nameLen = initHdr.readUInt32BE(20);
+      if (nameLen > 65_536) {
+        throw new RfbError("protocol", `RFB desktop name too long (${nameLen} bytes)`);
+      }
       if (nameLen > 0) await reader.readExact(nameLen, 3000);
       if (this.width <= 0 || this.height <= 0 || this.width > 16384 || this.height > 16384) {
         throw new RfbError("protocol", `Invalid RFB framebuffer size: ${this.width}x${this.height}`);
@@ -565,6 +572,9 @@ export class LocalRfbClient {
 
   private inflateZlib(compressed: Buffer, expectedBytes: number): Promise<Buffer> {
     if (expectedBytes <= 0) return Promise.resolve(Buffer.alloc(0));
+    if (expectedBytes > this.bgra.length) {
+      return Promise.reject(new RfbError("protocol", `RFB zlib rectangle exceeds framebuffer (${expectedBytes} bytes)`));
+    }
     const inf = this.inflater;
     if (!inf) return Promise.reject(new RfbError("protocol", "RFB zlib stream missing"));
     return new Promise<Buffer>((resolve, reject) => {
@@ -575,11 +585,16 @@ export class LocalRfbClient {
         reject(new RfbError("timeout", "RFB zlib inflate timed out"));
       }, 5000);
       const onData = (chunk: Buffer) => {
-        parts.push(chunk);
         got += chunk.length;
-        if (got >= expectedBytes) {
+        if (got > expectedBytes) {
           cleanup();
-          resolve(Buffer.concat(parts, got).subarray(0, expectedBytes));
+          reject(new RfbError("protocol", `RFB zlib inflate overflow (${got} > ${expectedBytes})`));
+          return;
+        }
+        parts.push(chunk);
+        if (got === expectedBytes) {
+          cleanup();
+          resolve(Buffer.concat(parts, got));
         }
       };
       const onError = (err: Error) => {
@@ -722,11 +737,21 @@ export class LocalRfbClient {
           } else if (msgType === 3) {
             // ServerCutText
             const hdr = await reader.readExact(7, 3000);
-            const len = hdr.readUInt32BE(3);
-            if (len > 0) await reader.readExact(len, 3000);
+            let remaining = hdr.readUInt32BE(3);
+            if (remaining > 4 * 1024 * 1024) {
+              throw new RfbError("protocol", `RFB ServerCutText too large (${remaining} bytes)`);
+            }
+            while (remaining > 0) {
+              const step = Math.min(remaining, 65_536);
+              await reader.readExact(step, 3000);
+              remaining -= step;
+            }
           } else {
             throw new RfbError("protocol", `Unknown RFB server message type: ${msgType}`);
           }
+        }
+        if (!this.hasFullFrame) {
+          throw new RfbError("timeout", "RFB server did not deliver an initial framebuffer");
         }
         return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
       } catch (err) {
@@ -766,7 +791,9 @@ export class LocalRfbClient {
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
-        const steps = Math.min(10, Math.max(1, Math.round(Math.abs(dy))));
+        if (dy === 0) return;
+        const steps = Math.min(10, Math.round(Math.abs(dy)));
+        if (steps <= 0) return;
         const mask = dy > 0 ? 1 << 3 : 1 << 4;
         for (let i = 0; i < steps; i++) {
           this.writePointer(mask, px, py);

@@ -226,19 +226,24 @@ async function consumeSseStream(
     }
   };
 
-  const stallPromise =
-    Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0
-      ? new Promise<never>((_, reject) => {
-          stallReject = reject;
-        })
-      : null;
+  let exitError: Error | null = null;
+  const stallPromise = new Promise<never>((_, reject) => {
+    stallReject = reject;
+  });
+  // Prevent unhandled rejection if stall/abort fires while not inside Promise.race
+  stallPromise.catch(() => {});
+
+  const triggerExitError = (err: Error) => {
+    if (!exitError) exitError = err;
+    stallReject?.(exitError);
+    cancelReader();
+  };
 
   const armWatchdog = () => {
-    if (!stallReject) return;
+    if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) return;
     clearWatchdog();
     idleTimer = setTimeout(() => {
-      cancelReader();
-      stallReject?.(
+      triggerExitError(
         new Error(`Stream stalled: no data received for ${Math.round(idleTimeoutMs / 1000)}s`),
       );
     }, idleTimeoutMs);
@@ -246,8 +251,7 @@ async function consumeSseStream(
 
   const onAbort = () => {
     clearWatchdog();
-    cancelReader();
-    stallReject?.(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    triggerExitError(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
   };
 
   if (signal.aborted) {
@@ -259,11 +263,11 @@ async function consumeSseStream(
 
   try {
     while (true) {
+      if (exitError) throw exitError;
       armWatchdog();
-      const readRes = stallPromise
-        ? await Promise.race([reader.read(), stallPromise])
-        : await reader.read();
+      const readRes = await Promise.race([reader.read(), stallPromise]);
       clearWatchdog();
+      if (exitError) throw exitError;
       if (readRes.done) break;
       buffer += decoder.decode(readRes.value, { stream: true });
       const lines = buffer.split("\n");
@@ -275,6 +279,7 @@ async function consumeSseStream(
         }
       }
     }
+    if (exitError) throw exitError;
     buffer += decoder.decode();
     if (buffer.trim()) {
       for (const rawLine of buffer.split("\n")) {
@@ -536,13 +541,15 @@ function isNearby(url: string): boolean {
 /** Limits only the wait for the headers; the body goes on for as long as the caller's signal allows. */
 async function fetchWithin(url: string, init: RequestInit, limitMs: number): Promise<Response> {
   const ending = new AbortController();
+  const forwardAbort = () => ending.abort();
   // Stays after the headers, so that the caller can also end the body
-  init.signal?.addEventListener("abort", () => ending.abort(), { once: true });
+  init.signal?.addEventListener("abort", forwardAbort, { once: true });
   if (init.signal?.aborted) ending.abort();
   const timer = setTimeout(() => ending.abort(), limitMs);
   try {
     return await fetch(url, { ...init, signal: ending.signal });
   } catch (err) {
+    init.signal?.removeEventListener("abort", forwardAbort);
     if (!ending.signal.aborted || init.signal?.aborted) throw err;
     throw new Error(`Cloud API timed out: no answer for ${Math.round(limitMs / 1000)}s`);
   } finally {
@@ -1057,21 +1064,32 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024;
 const MAX_SHOWN_ERROR_CHARS = 160;
 
 /** The body of a failed response, or as much of it as anybody could need. */
-async function readErrorBody(response: Response): Promise<string> {
+async function readErrorBody(response: Response, timeoutMs = 5_000): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void reader.cancel().catch(() => undefined);
+      reject(new Error("error body timeout"));
+    }, timeoutMs);
+  });
+  timedOut.catch(() => {});
   try {
     while (text.length < MAX_ERROR_BODY_BYTES) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), timedOut]);
       if (done) break;
       text += decoder.decode(value, { stream: true });
     }
   } catch {
     // What arrived before the connection broke still says something
+  } finally {
+    if (timer) clearTimeout(timer);
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
-  void reader.cancel().catch(() => undefined);
   return text.slice(0, MAX_ERROR_BODY_BYTES);
 }
 
@@ -1158,7 +1176,9 @@ export async function sendAccepted(
     const response = await send(JSON.stringify(withoutDeclined(currentPayload, declined)));
     if (response.ok) {
       if (declined.size > 0) {
-        declinedParams.set(source, declined);
+        const merged = new Set(declinedParams.get(source));
+        for (const d of declined) merged.add(d);
+        declinedParams.set(source, merged);
         persistDeclinedParams();
       }
       return { response, errorBody: "" };
