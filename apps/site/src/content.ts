@@ -74,7 +74,7 @@ export interface Dict {
 }
 
 export const SITE_ORIGIN = "https://stoa.chaxus.com";
-export const REPO_URL = "https://github.com/chaxus/stoa";
+export const REPO_URL = "https://github.com/ranuts/stoa";
 export const RELEASES_BASE = `${REPO_URL}/releases`;
 /**
  * Whether everybody can open the repository and its releases. While they cannot, the site links to
@@ -93,7 +93,7 @@ export const I18N: Record<Lang, Dict> = {
     heroTitlePre: "本地原生，",
     heroTitleItalic: "静谧而强大的 AI 工作台。",
     heroSub:
-      "一套原生代码覆盖 macOS、Windows、Linux、Android 与 iOS。融合本地 GGUF / MLX 引擎、云端多模型容灾、官方 CLI 子进程与 5G 手机远程控制。",
+      "一套原生代码覆盖 macOS、Windows、Linux、Android 与 iOS。统一调度本地 GGUF / MLX 模型、Claude / Codex / Antigravity 官方 CLI、并行 Git 独立副本 Agent 与 5G 手机远程工作流。",
     slimNote: "轻量安装包（~14 MB）· 首次使用时按需自动安装 llama-server 与语音组件 · MIT 许可证",
     buildFromSource: "从源码构建",
     stageCaption: "Stoa — Local Workbench · 原生 AppKit / Metal GPU",
@@ -104,10 +104,10 @@ export const I18N: Record<Lang, Dict> = {
     notPublicShort: "暂未公开",
     groupDesktop: "桌面端 · Desktop",
     groupMobile: "移动端伴侣 · Mobile Companion",
-    descMac: "Apple Silicon 原生 AppKit 客户端，支持 Metal GPU 加速、Apple MLX 与 Seatbelt 写隔离沙箱。",
-    descWin: "Windows 10/11 原生客户端，支持 NVIDIA CUDA / Vulkan 本地推理与云端容灾路由。",
-    descLinux: "Linux x64 原生 GTK 桌面端，支持 llama.cpp GPU 加速、MCP 工具链与本地 AI 网关。",
-    descAndroid: "arm64-v8a 轻量 APK，扫码配对桌面端，支持 5G 远程对话、高危工具审批与查看电脑屏幕。",
+    descMac: "Apple Silicon 原生 AppKit 客户端，支持 Metal / MLX、Git 并行独立副本与 Seatbelt 沙箱。",
+    descWin: "Windows 10/11 原生客户端，支持 NVIDIA CUDA / Vulkan 本地推理、官方 CLI 与云端容灾。",
+    descLinux: "Linux x64 原生 GTK 桌面端，支持 llama.cpp GPU 加速、bubblewrap 沙箱与本地 AI 网关。",
+    descAndroid: "arm64-v8a 轻量 APK，预打包原生语音/拍照/分享；扫码配对后可审阅 Diff、审批命令并解锁控制 Mac。",
     descIos: "iPhone / iPad 原生应用，没有安装包，需要用 Xcode 从源码构建。",
     ctaFor: "下载 {os} 版",
     viewRelease: "查看 Releases",
@@ -118,9 +118,9 @@ export const I18N: Record<Lang, Dict> = {
     specCloudLabel: "云端与 CLI 路由",
     specCloudVal: "OpenAI / Anthropic / OpenRouter OAuth · Claude / Codex / Antigravity 官方 CLI",
     specSecLabel: "安全与隐私边界",
-    specSecVal: "macOS Seatbelt 沙箱 · HITL 高危审批 · 出站密钥自动脱敏 · 系统钥匙串",
+    specSecVal: "macOS Seatbelt / Linux bwrap 沙箱 · HITL 高危审批 · 出站密钥脱敏 · 系统钥匙串",
     specRemoteLabel: "移动端远程联动",
-    specRemoteVal: "局域网直连网关 (:11435) · 自建 Cloudflare DO 5G WebSocket 休眠中继",
+    specRemoteVal: "局域网直连网关 (:11435) · 自建 Cloudflare DO 5G 中继 · RFB 3.8 锁屏远程桌面",
     specStackLabel: "技术架构",
     specStackVal: "Longbridge NSH 原生宿主 · 100% Bun + TypeScript · 零 Electron 内存开销",
     specLicenseLabel: "开源协议",
@@ -144,7 +144,7 @@ export const I18N: Record<Lang, Dict> = {
     heroTitlePre: "Local AI, ",
     heroTitleItalic: "quietly native.",
     heroSub:
-      "One native codebase across macOS, Windows, Linux, Android, and iOS. Uniting local GGUF / MLX inference, multi-provider cloud failover, official CLIs, and 5G mobile remote control.",
+      "One native codebase across macOS, Windows, Linux, Android, and iOS. Uniting local GGUF / MLX models, Claude / Codex / Antigravity official CLIs, parallel Git work-copy agents, and 5G mobile workflows.",
     slimNote: "Slim installer (~14 MB) · downloads llama-server & voice runtimes on demand · MIT License",
     buildFromSource: "Build from source",
     stageCaption: "Stoa — Local Workbench · Native AppKit / Metal GPU",
@@ -155,10 +155,10 @@ export const I18N: Record<Lang, Dict> = {
     notPublicShort: "Not public yet",
     groupDesktop: "Desktop",
     groupMobile: "Mobile Companion",
-    descMac: "Native Apple Silicon AppKit app with Metal GPU acceleration, Apple MLX, and Seatbelt write sandbox.",
-    descWin: "Native Windows 10/11 x64 client with NVIDIA CUDA / Vulkan local inference and cloud failover.",
-    descLinux: "Native Linux x64 GTK desktop app with llama.cpp GPU acceleration, MCP tools, and local AI gateway.",
-    descAndroid: "Slim arm64-v8a APK. Scan QR to pair with Desktop for 5G chat, HITL approvals, and remote screen.",
+    descMac: "Native Apple Silicon AppKit app with Metal / MLX, parallel Git working copies, and Seatbelt sandbox.",
+    descWin: "Native Windows 10/11 x64 client with NVIDIA CUDA / Vulkan local inference, official CLIs, and cloud failover.",
+    descLinux: "Native Linux x64 GTK desktop app with llama.cpp GPU acceleration, bubblewrap sandbox, and local AI gateway.",
+    descAndroid: "Slim arm64-v8a APK with native voice/camera/share. Pair by QR to review diffs, approve commands, and view/unlock Mac.",
     descIos: "Native iPhone / iPad app. There is no package: build it from source with Xcode.",
     ctaFor: "Download for {os}",
     viewRelease: "View Releases",
@@ -169,9 +169,9 @@ export const I18N: Record<Lang, Dict> = {
     specCloudLabel: "Cloud & CLI Routing",
     specCloudVal: "OpenAI / Anthropic / OpenRouter OAuth · Claude / Codex / Antigravity official CLIs",
     specSecLabel: "Security Boundaries",
-    specSecVal: "macOS Seatbelt sandbox · HITL approvals · Outbound secret masking · OS Keychain",
+    specSecVal: "macOS Seatbelt / Linux bwrap · HITL approvals · Outbound secret masking · OS Keychain",
     specRemoteLabel: "Mobile Companion",
-    specRemoteVal: "Direct LAN Gateway (:11435) · Self-hosted Cloudflare DO 5G WebSocket relay",
+    specRemoteVal: "Direct LAN Gateway (:11435) · Self-hosted Cloudflare DO 5G relay · RFB 3.8 lock-screen desktop",
     specStackLabel: "Native Stack",
     specStackVal: "Longbridge NSH native host · 100% Bun + TypeScript · Zero Electron overhead",
     specLicenseLabel: "License",
@@ -193,8 +193,8 @@ export const I18N: Record<Lang, Dict> = {
 
 export const DESKTOP_PLATFORMS: readonly PlatformSpec[] = [
   { id: "macos", name: "macOS", arch: "Apple Silicon", format: "DMG", asset: "Stoa-macos.dmg", released: true, category: "desktop", descKey: "descMac" },
-  { id: "windows", name: "Windows", arch: "x64", format: "ZIP", asset: "Stoa-windows-x64.zip", released: false, category: "desktop", descKey: "descWin" },
-  { id: "linux", name: "Linux", arch: "x64 · GTK", format: "TAR.GZ", asset: "Stoa-linux-x64.tar.gz", released: false, category: "desktop", descKey: "descLinux" },
+  { id: "windows", name: "Windows", arch: "x64", format: "ZIP", asset: "Stoa-windows-x64.zip", released: true, category: "desktop", descKey: "descWin" },
+  { id: "linux", name: "Linux", arch: "x64 · GTK", format: "TAR.GZ", asset: "Stoa-linux-x64.tar.gz", released: true, category: "desktop", descKey: "descLinux" },
 ];
 
 export const MOBILE_PLATFORMS: readonly PlatformSpec[] = [

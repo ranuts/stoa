@@ -262,7 +262,7 @@ fs.writeFileSync(
 // 4. Emit Agent-friendly /llms.txt & /releases.json at root
 const llmsTxt = `# Stoa
 
-> Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, and iOS, plus a browser chat app. The native apps unify local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
+> Local-first native AI engineering workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, and iOS, plus a browser BYOK workbench. The native apps unify local llama.cpp / Apple MLX inference, signed-in official CLIs (Claude Code / Codex / Antigravity), multi-provider Cloud APIs, sandboxed parallel Git working copies, and E2EE 5G Mobile Companion + lock-screen remote desktop.
 
 - Web App (BYOK Cloud API, chat only; does not control Stoa Desktop): ${SITE_ORIGIN}/
 - Apps Page: ${SITE_ORIGIN}/download

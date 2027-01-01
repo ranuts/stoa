@@ -64,27 +64,29 @@ Run these on the computer that has the signing keys. They send the files to GitH
 showing them:
 
 ```bash
-gh secret set STOA_OTA_RELEASE_SECRET -R chaxus/stoa < ~/.stoa-keys/release.secret
-gh secret set STOA_OTA_RELEASE_CERT -R chaxus/stoa < ~/.stoa-keys/release.cert
-gh secret set STOA_OTA_MANIFEST_SECRET -R chaxus/stoa < ~/.stoa-keys/manifest.secret
+gh secret set STOA_OTA_RELEASE_SECRET -R ranuts/stoa < ~/.stoa-keys/release.secret
+gh secret set STOA_OTA_RELEASE_CERT -R ranuts/stoa < ~/.stoa-keys/release.cert
+gh secret set STOA_OTA_MANIFEST_SECRET -R ranuts/stoa < ~/.stoa-keys/manifest.secret
 ```
 
 Then the Cloudflare account and a token of its own (each command asks for the value):
 
 ```bash
-gh secret set CLOUDFLARE_ACCOUNT_ID -R chaxus/stoa
-gh secret set CLOUDFLARE_API_TOKEN -R chaxus/stoa
+gh secret set CLOUDFLARE_ACCOUNT_ID -R ranuts/stoa
+gh secret set CLOUDFLARE_API_TOKEN -R ranuts/stoa
 ```
 
 Create the token from Cloudflare's **Edit Cloudflare Workers** template, limited to this account
 and to the zone `chaxus.com`.
 
-For an APK in releases, send the Android release keystore too (the second command asks for the
-password):
+For an APK in releases, generate a long-lived Android release keystore once (if you do not already
+have one) and upload it with its password:
 
 ```bash
-base64 < path/to/release.keystore | gh secret set STOA_ANDROID_KEYSTORE_BASE64 -R chaxus/stoa
-gh secret set STOA_ANDROID_KEYSTORE_PASS -R chaxus/stoa
+keytool -genkeypair -v -keystore ~/.stoa-keys/android-release.keystore -storetype PKCS12 \
+  -alias stoa -keyalg RSA -keysize 2048 -validity 10000
+base64 < ~/.stoa-keys/android-release.keystore | tr -d '\n' | gh secret set STOA_ANDROID_KEYSTORE_BASE64 -R ranuts/stoa
+gh secret set STOA_ANDROID_KEYSTORE_PASS -R ranuts/stoa
 ```
 
 - **Back up the keys offline.** GitHub never shows a secret again, and installed apps accept no

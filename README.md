@@ -7,13 +7,20 @@
 <p align="center">
   <a href="https://stoa.chaxus.com">Web Workbench</a> ·
   <a href="https://stoa.chaxus.com/download">Download</a> ·
-  <a href="https://github.com/chaxus/stoa/releases/latest">Releases</a> ·
+  <a href="https://github.com/ranuts/stoa/releases/latest">Releases</a> ·
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Native cross-platform local LLM & Agent workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, iOS, Android**, plus a zero-install **Web Workbench** at **[stoa.chaxus.com](https://stoa.chaxus.com)**.
+**A local-first, native cross-platform AI engineering workbench** built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, Android, and iOS** (zero Electron), plus a zero-install **Web Workbench** at **[stoa.chaxus.com](https://stoa.chaxus.com)**.
 
-Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view your Mac screen, or control it if you allow that, over LAN Wi-Fi or a self-hosted Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
+### What Stoa Is
+
+Stoa is one calm, fast, privacy-first workspace for all your AI compute and coding agents — on your computer and from your phone:
+
+1. **One Control Plane for Local Models, Official CLIs & Cloud APIs**: Run local `llama.cpp` / Apple MLX models out of the box (down to 8 GB Macs, with `32K Q8` KV cache, `N-gram` speculative decoding, and SSD KV persistence), host your already-signed-in official CLIs (**Claude Code**, **Codex**, **Antigravity**) while respecting each CLI's own permission mode and live models, or route across multi-provider Cloud APIs with visual failover and an OpenAI/Anthropic local gateway (`:11435`).
+2. **Sandboxed Parallel Coding Workbench**: Run up to 3 conversations side by side; concurrent tasks in the same Git repo automatically isolate into separate working copies so you can inspect per-file diffs, leave inline review comments, undo, commit, or merge back safely under OS sandboxes (macOS **Seatbelt**, Linux **bubblewrap**) and fine-grained HITL approvals.
+3. **True Mobile Companion & Lock-Screen Remote Desktop**: Pair one phone with multiple computers over direct LAN Wi-Fi or a self-hosted zero-idle Cloudflare Durable Objects relay (end-to-end encrypted). Review diffs, comment on lines, undo/commit/merge, approve high-risk tool calls, capture photos or live speech-to-text, and even view/unlock a locked Mac screen via verified RFB 3.8.
+4. **Native Footprint + Zero-Install Web App**: Slim native installers (~14 MB, AppKit / Win32 / GTK4 / Android / UIKit + Rust runtime with pre-bundled `nsh-extra` capabilities and signed `.nshpkg` OTA updates) alongside a standalone browser workbench at **[stoa.chaxus.com](https://stoa.chaxus.com)** (`BYOK`).
 
 <p align="center">
   <picture>
@@ -39,14 +46,14 @@ Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit 
 **Option 1 — One-line install (recommended)**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ranuts/stoa/main/scripts/install.sh | bash
 ```
 
 The script checks the DMG against the SHA-256 published with the release, and keeps your current app until the new one is in place.
 
 **Option 2 — Direct DMG Download**
 
-1. Download **`Stoa-macos.dmg`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) and drag **`Stoa.app`** into **`Applications`**.
+1. Download **`Stoa-macos.dmg`** from [GitHub Releases](https://github.com/ranuts/stoa/releases/latest) and drag **`Stoa.app`** into **`Applications`**.
 2. Stoa is ad-hoc signed, not notarized by Apple, so macOS refuses to open it at first. To allow it, run once:
    ```bash
    xattr -cr /Applications/Stoa.app
@@ -55,14 +62,14 @@ The script checks the DMG against the SHA-256 published with the release, and ke
 
 ### Windows & Linux (x64)
 
-Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https://github.com/chaxus/stoa/releases/latest) lists one, build it from source on that system (see [Development](#development)):
+Starting with **v0.1.6**, [GitHub Releases](https://github.com/ranuts/stoa/releases/latest) publishes slim desktop packages for Windows and Linux alongside macOS (you can also build locally from source — see [Development](#development)):
 
-- **Windows**: `pwsh scripts/package-windows.ps1` writes `apps/stoa/.nsh/out/Stoa-windows-x64.zip`. Unzip it and run **`Stoa.exe`**.
-- **Linux**: `bash scripts/package.sh linux` writes `apps/stoa/.nsh/out/Stoa-linux-x64.tar.gz`. Extract it (`tar -xzf Stoa-linux-x64.tar.gz`) and run `./Stoa/Stoa`.
+- **Windows**: Download **`Stoa-windows-x64.zip`** (or run `pwsh scripts/package-windows.ps1`), unzip it, and launch **`Stoa.exe`**.
+- **Linux**: Download **`Stoa-linux-x64.tar.gz`** (or run `bash scripts/package.sh linux`), extract (`tar -xzf Stoa-linux-x64.tar.gz`), and run `./Stoa/Stoa`.
 
-### Android & iOS (Mobile Companion 2.0 + Remote Desktop)
+### Android & iOS (Mobile Companion + Native Voice/Camera/Share + Remote Desktop)
 
-- **Android**: Download **`Stoa-android.apk`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `cd apps/stoa && nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
+- **Android**: Download **`Stoa-android.apk`** from [GitHub Releases](https://github.com/ranuts/stoa/releases/latest) (or build locally with `cd apps/stoa && nsh package --target android --abi arm64-v8a`). Starting with **v0.1.6**, `nsh-extra` native modules (`speech`, `camera`, `photos`, `share`, `push`) are pre-bundled into the APK so future features ship via signed `.nshpkg` OTA hot-updates without reinstalling.
 - **iOS**: There is no download. Build it from source on macOS with Xcode via `cd apps/stoa && nsh run --target ios`.
 - **Pair with Desktop**:
   1. On Desktop Stoa, open **Settings → Phone & API** and turn on **Allow phone connection**. It is off by default, and the gateway then listens on this computer only. The gateway needs Bun or Node; if the computer has neither, Stoa can install it for you.
@@ -77,11 +84,11 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`apps/site/`)**
   - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`apps/site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and links to the desktop app.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
-- **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
-  - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), then a single chat page: threads, the paired computer, notifications and settings sit in the side menu, and tapping the title picks the model.
-  - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines from the **Computer** page with on-demand online status probing.
-  - **Zero-Idle-Cost Relay (`apps/relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
-  - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa. Once the desktop allows screen control (off by default), tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
+- **Mobile Companion, Code Review & Lock-Screen Remote Desktop**
+  - **Mobile-Native UX & `nsh-extra` Capabilities**: 2-path first-run onboarding (Pair Desktop vs Cloud API), real-time streaming speech-to-text with live preview and one-tap send, direct camera capture from the `+` menu, native OS Share Sheet for messages & thread export, and lock-screen push alerts.
+  - **Full Remote Coding Loop**: Inspect the result card of every reply on your phone, open per-file diffs, add inline review comments, undo individual files, commit or open a PR, merge/discard Git working copies, switch active folders, and continue sessions from your terminal.
+  - **Multi-Desktop Management & Zero-Idle-Cost Relay (`apps/relay/`)**: Pair one phone with multiple computers via hostname-tagged `stoa://pair` links over LAN Wi-Fi or your self-hosted Cloudflare Workers + Durable Objects **WebSocket Hibernation** relay (`RELAY_SECRET` required; end-to-end encrypted payloads; macOS `caffeinate` keeps the bridge alive while the display sleeps).
+  - **Interactive Remote Desktop & macOS Lock-Screen Unlock**: Open a live on-demand view of your Mac screen right inside Mobile Stoa — including locked screens via verified root macOS Screen Sharing (RFB 3.8 with Apple DH & static-frame zero-copy skipping). Once screen control is enabled on desktop (off by default), tap to click/double-click/right-click, scroll, and send CJK/English text, masked passwords, and shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
 - **Local AI Gateway (`:11435`), Official CLI Backends & Compliant Failover Pool**
   - Exposes both **OpenAI (`/v1/chat/completions`)** and **Anthropic (`/v1/messages`)** protocols with 1-click **Claude Code** launch command copy, `Bearer` / `x-api-key` auth, and strict origin/host guards.
   - Built-in **1-click Localhost Scanner** (`Ollama` / `LM Studio` / `LiteLLM` / `Magpie`), official **OpenRouter OAuth PKCE** 1-click sign-in, compliant **Official CLI subprocess backends** (`cli://claude`, `cli://codex`, `cli://agy`), and a visual **Failover Chain** with per-provider cooldown & daily usage tracking.
@@ -90,8 +97,9 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Full-Window Settings, Multi-MCP Directory & One-Click Connectors**
   - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Integrations`, `Phone & API`, `Privacy & access`, and `Engine & storage`).
   - Searchable **Connectors & Multi-MCP Directory** (`mcp.json` HTTP + Stdio) with 1-click **Google Chrome (`chrome-devtools-mcp`)**, **Google Gmail OAuth**, **GitHub**, **Context7 Docs**, and optional Cloud Search API (Tavily / Brave).
-- **Sandboxed L3–L4 Agent Harness & Workbench Craft**
-  - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), autonomous loop (up to 40 steps on cloud models, 8 on local ones) with `RepeatCallGuard`, `ask_user`, diff preview and three permission modes, workspace-write shell sandbox (**Seatbelt** on macOS, **bubblewrap** on Linux when `/usr/bin/bwrap` is installed and works; elsewhere nothing confines shell commands, so each one needs your approval, even in Auto mode), component-wise symlink & sensitive-path guard (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking.
+- **Parallel Sandboxed Agent Harness & Workbench Craft**
+  - Run up to **3 conversations concurrently** — a second conversation in the same Git project automatically receives an isolated **Git working copy** that you can review, commit, merge back, or discard without disturbing uncommitted work.
+  - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with inline line comments and 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), autonomous loop (up to 40 steps on cloud models, 8 on local ones) with `RepeatCallGuard`, `ask_user`, diff preview and three permission modes, workspace-write shell sandbox (**Seatbelt** on macOS with case-insensitive APFS rules and network-bind denial, **bubblewrap** on Linux with PID namespace isolation when `/usr/bin/bwrap` is installed; elsewhere every shell command requires approval, even in Auto mode), balanced-lexer nested `$(...)` / heredoc HITL checks, per-file sensitive-path approvals (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking (including cleartext `reasoning_details`).
   - **Where credentials are kept**: macOS Keychain, Linux Secret Service (`secret-tool`), or a file encrypted for your Windows account (DPAPI). The phone apps use the app's own storage, not the system keychain. The Web Workbench uses the browser's `localStorage`, or `sessionStorage` if you choose to forget keys when the tab closes.
   - Unified collapsible **Turn Process** timeline, zero-regex `ranlexer` AST Markdown/LaTeX/diff rendering, side-by-side **`/compare` Arena**, offline **`/voice` dictation**, **Scheduled Tasks**, persistent **Memory**, `⌘K` Command & Fuzzy Search Palette, and bilingual `EN / 简体中文` UI.
 
@@ -129,16 +137,11 @@ Stoa is organized as a **Bun Workspace monorepo** with clean boundaries between 
 
 ## Development
 
-100% **Bun + TypeScript** with [Longbridge NSH CLI](https://nsh.dev/docs/installation) **0.11.0 or newer** (`brew install longbridge/tap/nsh`, check with `nsh --version`) and optional `llama.cpp` (`brew install llama.cpp`):
+100% **Bun + TypeScript** with [Longbridge NSH CLI](https://nsh.dev/docs/installation) **0.11.1 or newer** (`brew install longbridge/tap/nsh`, check with `nsh --version`), a Rust stable toolchain (`>= 1.97`, used by `nsh-extra`), and optional `llama.cpp` (`brew install llama.cpp`):
 
 ```bash
 bun install
-bun scripts/verify-quality.ts
-bun run test:packages
-bun run test:relay
-bun run eval:harness
-bun run check
-bun run test
+bun run verify:all
 bun run dev
 ```
 

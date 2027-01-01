@@ -7,13 +7,20 @@
 <p align="center">
   <a href="https://stoa.chaxus.com">Web 工作台</a> ·
   <a href="https://stoa.chaxus.com/download">下载页</a> ·
-  <a href="https://github.com/chaxus/stoa/releases/latest">Releases</a> ·
+  <a href="https://github.com/ranuts/stoa/releases/latest">Releases</a> ·
   <a href="README.md">English</a> | 简体中文
 </p>
 
-基于 [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) 与 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) 构建的原生跨平台本地大模型与 Agent 工作台，一套代码原生覆盖 **macOS、Windows、Linux、iOS、Android** 五端，并提供即开即用的 **Web 工作台** **[stoa.chaxus.com](https://stoa.chaxus.com)**。
+**本地优先、全端原生、桌手协同的个人 AI 工程工作台** —— 基于 [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) 与 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) 构建，一套代码原生覆盖 **macOS、Windows、Linux、Android、iOS** 五端（零 Electron），并提供免安装的 **Web 工作台** **[stoa.chaxus.com](https://stoa.chaxus.com)**。
 
-Stoa 围绕四大核心体验打造：**极致轻量的原生客户端**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 14 MB 精简安装包 + 一键按需安装 `llama-server`，零 Electron 内存税）、**开箱拉满的本地推理性能**（`32K Q8` KV 量化、`N-gram` 投机解码、SSD KV 持久化、无感自动启停）、**手机端远程控制多台桌面端 & 实时远程桌面**（局域网直连或自托管 Cloudflare Workers 5G 休眠中继，手机随时发消息、审批高危工具调用、一键切换多台电脑，并查看 Mac 屏幕，允许后还可以控制），以及**零安装的浏览器工作台**（自带云端 API Key）。
+### 产品定位
+
+Stoa 不是单一的本地模型聊天壳，而是一个**把本地推理、官方编程 CLI、云端模型与手机远程操控统一在同一工作台**的轻量原生客户端：
+
+1. **统一调度你的全部 AI 算力与官方 CLI**：开箱即用的本地 `llama.cpp` / Apple MLX 推理（连 8 GB 内存电脑也能流畅运行，默认 `32K Q8` KV、`N-gram` 投机解码、SSD KV 持久化）；直接托管本机已登录的 **Claude Code**、**Codex**、**Antigravity (`agy`)** 官方 CLI（尊重各 CLI 自己的权限模式与实时模型列表）；同时提供多云端 API 可视化容灾池与本地 OpenAI/Anthropic 网关（`:11435`）。
+2. **沙箱化并行编程工作台**：支持最多 **3 个对话并行运行**；同一 Git 仓库中的并发任务自动隔离到独立工作副本（Work Copy），审阅每文件 Diff、逐行评论、单文件撤销、提交或合并回主目录一气呵成；配合 macOS **Seatbelt** / Linux **bubblewrap** 沙箱、细粒度凭证审批与出站密钥自动脱敏。
+3. **真正可干活的移动端伴侣与锁屏远程桌面**：1 部手机管理多台电脑，支持局域网直连或自托管 Cloudflare Workers 5G 休眠中继（全程端到端加密）。在手机上可直接看变更卡片、逐行审阅评论、撤销/提交/合并、审批高危工具调用、原生流式语音转写 / 相机拍照 / 系统分享，还能在 Mac 锁屏时通过 RFB 3.8 查看屏幕、输入密码解锁并操控。
+4. **轻量原生底座 + 即开即用 Web 版**：约 14 MB 精简安装包（AppKit / Win32 / GTK4 / Android / UIKit + Rust 宿主，预打包 `nsh-extra` 原生能力并支持签名 `.nshpkg` OTA 热更新），另有零安装浏览器工作台 **[stoa.chaxus.com](https://stoa.chaxus.com)**（自带云端 API Key）。
 
 <p align="center">
   <picture>
@@ -39,14 +46,14 @@ Stoa 围绕四大核心体验打造：**极致轻量的原生客户端**（AppKi
 **方式一：终端一行命令一键安装（推荐）**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ranuts/stoa/main/scripts/install.sh | bash
 ```
 
 脚本会用 Release 公布的 SHA-256 校验 DMG；新版本就位之前，不会删除你现在的应用。
 
 **方式二：直接下载 DMG 安装包**
 
-1. 前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-macos.dmg`**，将 **`Stoa.app`** 拖入 **`Applications（应用程序）`**；
+1. 前往 [GitHub Releases](https://github.com/ranuts/stoa/releases/latest) 下载 **`Stoa-macos.dmg`**，将 **`Stoa.app`** 拖入 **`Applications（应用程序）`**；
 2. Stoa 只有 ad-hoc 签名，没有经过 Apple 公证，macOS 首次会拒绝打开。执行一次以下命令即可放行：
    ```bash
    xattr -cr /Applications/Stoa.app
@@ -55,14 +62,14 @@ curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh
 
 ### Windows & Linux（x64）
 
-v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](https://github.com/chaxus/stoa/releases/latest) 提供之前，请在对应系统上从源码构建（见[开发与运行](#开发与运行)）：
+从 **v0.1.6** 起，[GitHub Releases](https://github.com/ranuts/stoa/releases/latest) 同步提供 Windows 与 Linux 精简安装包（也可以在对应系统上从源码构建，见[开发与运行](#开发与运行)）：
 
-- **Windows**：执行 `pwsh scripts/package-windows.ps1`，生成 `apps/stoa/.nsh/out/Stoa-windows-x64.zip`，解压后运行 **`Stoa.exe`**。
-- **Linux**：执行 `bash scripts/package.sh linux`，生成 `apps/stoa/.nsh/out/Stoa-linux-x64.tar.gz`，解压（`tar -xzf Stoa-linux-x64.tar.gz`）后运行 `./Stoa/Stoa`。
+- **Windows**：下载 **`Stoa-windows-x64.zip`**（或执行 `pwsh scripts/package-windows.ps1`），解压后运行 **`Stoa.exe`**。
+- **Linux**：下载 **`Stoa-linux-x64.tar.gz`**（或执行 `bash scripts/package.sh linux`），解压（`tar -xzf Stoa-linux-x64.tar.gz`）后运行 `./Stoa/Stoa`。
 
-### Android & iOS（移动端伴侣 2.0 + 远程桌面）
+### Android & iOS（移动端伴侣 + 原生语音/拍照/分享 + 远程桌面）
 
-- **Android**：前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `cd apps/stoa && nsh package --target android`）。首次安装后支持通过 `.nshpkg` 自动热更新。
+- **Android**：前往 [GitHub Releases](https://github.com/ranuts/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `cd apps/stoa && nsh package --target android --abi arm64-v8a`）。从 **v0.1.6** 起，APK 已预打包 `nsh-extra` 全部 5 项常用原生能力（`speech` / `camera` / `photos` / `share` / `push`），后续功能更新直接通过签名 `.nshpkg` OTA 热更新即可，无需重装 APK。
 - **iOS**：没有安装包，需要在 macOS 上用 Xcode 从源码构建：`cd apps/stoa && nsh run --target ios`。
 - **手机配对**：
   1. 在桌面端打开 **设置 → 手机与接口**，开启 **允许手机连接这台电脑**。此开关默认关闭，关闭时网关只监听本机。网关需要 Bun 或 Node；电脑上都没有时，可以在 Stoa 里直接安装。
@@ -77,11 +84,11 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 - **Web 工作台（`stoa.chaxus.com`）与 Monochrome Editorial 下载站（`apps/site/`）**
   - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`apps/site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth，以及桌面端应用的介绍链接。
   - **面向 Agent 与 SEO 友好的下载页（`/download`）**：基于 `ranui` + `@alixex/ranview` + `ranuts` 构建并部署于 Cloudflare Workers Static Assets，提供零 JS 可读 SSR、完整 `SoftwareApplication` / `FAQPage` JSON-LD、亮暗双态产品截图，以及 `/llms.txt` 与 `/releases.json`。
-- **移动端伴侣 2.0、多电脑一键切换 & 远程桌面操控**
-  - **移动端原生体验升级**：首次启动可选择配对桌面端或直连云端 API，之后只有一个对话页：对话列表、已配对的电脑、通知和设置都在侧边菜单里，点按标题可切换模型。
-  - **1 部手机管 N 台电脑**：桌面端配对链接自动携带机器名（`stoa://pair?name=...`），手机端可保存多台电脑（家里 Mac / 公司 MacBook / Linux 工作站）；在 **电脑** 页面可以查看在线状态并切换电脑。
-  - **零空闲成本的 5G 自托管中继（`apps/relay/`）**：基于 Cloudflare Workers + Durable Objects **WebSocket Hibernation**（空闲 0 轮询请求、0 计费），必须设置 `RELAY_SECRET`：未设置时中继拒绝所有请求，密钥不对则直接返回 `403`。中继只转发密文，只能看到元数据（谁在连接、何时连接、消息大小和类型）；macOS 桌面端开启网关时自动通过 `caffeinate` 防止空闲休眠（允许熄屏省电，零额外系统权限）。
-  - **内嵌远程桌面视图**：在手机端一键打开全屏 Mac 屏幕实时画面（仅打开时按需抓帧，关闭即停）。在桌面端允许屏幕控制后（默认关闭），支持**轻点左键、双击、长按右键**（带点击光圈反馈）、上下滚动，以及底部适配软键盘的中英文文本输入与常用快捷键胶囊（`⏎ / Esc / Tab / ⌫ / ⌘C / ⌘V / ⌘Z / 方向键`）。
+- **移动端伴侣、代码审阅闭环与锁屏远程桌面**
+  - **移动端原生体验与 `nsh-extra` 能力**：双路径首次引导（配对桌面端 / 直连云端 API）、原生流式语音转文字（实时字幕预览、会话中切换语种、一键插入或直接发送）、`+` 菜单一键调起相机拍照、消息长按与整段对话导出直连系统分享面板，以及锁屏推送提醒。
+  - **手机端完整代码工作流**：每轮回复直接呈现变更卡片，可在手机上展开每文件 Diff、逐行添加评审意见、单文件撤销、提交 Commit 或开 PR、合并/丢弃 Git 独立副本、切换工作目录，并支持在终端中继续对话。
+  - **1 部手机管 N 台电脑 & 零空闲成本 5G 中继（`apps/relay/`）**：配对链接自动携带机器名（`stoa://pair?name=...`），局域网直连或经由自托管 Cloudflare Workers + Durable Objects **WebSocket Hibernation** 中继（必须配置 `RELAY_SECRET`，全程端到端加密，macOS 自动通过 `caffeinate` 保持熄屏不断连）。
+  - **内嵌远程桌面与 macOS 锁屏解锁**：在手机端按需打开 Mac 屏幕实时画面；支持在 Mac 锁屏时经由校验后的本机 root Screen Sharing（RFB 3.8 + Apple DH + 静态帧零拷贝跳过）查看画面、密码模式解锁与远程操控（在桌面端允许后支持轻点、双击、长按右键、滚动、中英文输入及快捷键胶囊）。
 - **本地 AI 网关（`:11435`）、官方 CLI 后端 & 合规多渠道容灾池**
   - 同时暴露 **OpenAI (`/v1/chat/completions`)** 与 **Anthropic (`/v1/messages`)** 协议，支持一键复制 **Claude Code** 启动命令、Bearer / `x-api-key` 鉴权与严格 Origin/Host 校验。
   - 内置**本机服务一键扫描**（`Ollama` / `LM Studio` / `LiteLLM` / `Magpie`）、官方 **OpenRouter OAuth PKCE** 一键登录、合规 **官方 CLI 子进程后端**（`cli://claude`、`cli://codex`、`cli://agy`），以及可视化的多渠道 **Failover 优先级链**（自动冷却与用量统计）。
@@ -90,8 +97,9 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 - **全窗口偏好设置、多 MCP 目录与一键连接器**
   - 全窗口偏好设置视图（`⌘F` 全局检索，覆盖 `通用`、`助手与记忆`、`模型`、`连接与扩展`、`手机与接口`、`隐私与权限`、`引擎与存储`）。
   - 可搜索 **Connectors & Multi-MCP 目录**（`mcp.json` HTTP + Stdio），支持一键连接 **Google Chrome (`chrome-devtools-mcp`)**、**Google Gmail OAuth**、**GitHub**、**Context7 实时官方文档**，以及可选云端搜索 API（Tavily / Brave）。
-- **沙箱化 L3–L4 Agent 引擎与工程级安全**
-  - 绑定本地目录（`⌘O`）展开右侧统一停靠栏（`文件 | 产物 | 变更` + 一键撤销）、并行只读代码检索（`glob_files` / `search_workspace`）、自主工具循环（云端模型最多 40 步，本地模型 8 步；含 `RepeatCallGuard`、`ask_user`、Diff 预览与三档权限策略）、Shell 工作区写入沙箱（macOS 用 **Seatbelt**；Linux 在装有可用的 `/usr/bin/bwrap` 时用 **bubblewrap**；其他情况下没有沙箱限制 Shell 命令，因此每条都要你批准，自动模式也不例外）、逐级符号链接与敏感路径隔离（`.env` / `.ssh` / 凭证）以及云端出站密钥自动脱敏。
+- **并行沙箱化 Agent 引擎与工程级安全**
+  - 最多支持 **3 个对话并发执行**；同一 Git 项目中开启第二个对话时自动分配独立 **Git 工作副本（Work Copy）**，审阅、提交、合并或丢弃互不干扰。
+  - 绑定本地目录（`⌘O`）展开右侧统一停靠栏（`文件 | 产物 | 变更` + 行内评审评论与一键撤销）、并行只读代码检索（`glob_files` / `search_workspace`）、自主工具循环（云端模型最多 40 步，本地模型 8 步；含 `RepeatCallGuard`、`ask_user`、Diff 预览与三档权限策略）、Shell 工作区写入沙箱（macOS **Seatbelt** 含 APFS 大小写无关匹配与禁止端口绑定；Linux 装有 `/usr/bin/bwrap` 时启用 **bubblewrap** + PID 隔离；无沙箱环境每条命令均需审批）、嵌套 `$(...)` 与 heredoc 词法级高危校验、按文件粒度的敏感路径审批（`.env` / `.ssh` / 凭证）以及云端出站密钥脱敏（含明文 `reasoning_details`）。
   - **凭证存放位置**：macOS 钥匙串、Linux Secret Service（`secret-tool`），或用 Windows 账户加密的文件（DPAPI）。手机端存放在应用自己的存储中，不是系统钥匙串。Web 工作台存放在浏览器 `localStorage`，也可选择关闭标签页即清除的 `sessionStorage`。
   - 统一可折叠思考与工具执行时间线、零正则 `ranlexer` AST Markdown/公式/Diff 渲染、双模型并排 **`/compare` 竞技场**、离线 **`/voice` 语音听写**、**定时任务**、跨会话 **长期记忆**、`⌘K` 命令与模糊搜索面板，以及完整中英双语界面。
 
@@ -129,16 +137,11 @@ Stoa 采用标准 **Bun Workspace Monorepo** 结构，按「独立可部署应�
 
 ## 开发与运行
 
-全仓库基于 **Bun + TypeScript**，需安装 [NSH CLI](https://nsh.dev/docs/installation) **0.11.0 或更新版本**（`brew install longbridge/tap/nsh`，用 `nsh --version` 查看）与可选的 `llama.cpp`（`brew install llama.cpp`）：
+全仓库基于 **Bun + TypeScript**，需安装 [NSH CLI](https://nsh.dev/docs/installation) **0.11.1 或更新版本**（`brew install longbridge/tap/nsh`，用 `nsh --version` 查看）、Rust `stable` 工具链（`>= 1.97`，用于编译 `nsh-extra`）与可选的 `llama.cpp`（`brew install llama.cpp`）：
 
 ```bash
 bun install
-bun scripts/verify-quality.ts
-bun run test:packages
-bun run test:relay
-bun run eval:harness
-bun run check
-bun run test
+bun run verify:all
 bun run dev
 ```
 

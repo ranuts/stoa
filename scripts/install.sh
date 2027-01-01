@@ -2,13 +2,13 @@
 set -euo pipefail
 
 # One-line macOS installer for Stoa:
-#   curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ranuts/stoa/main/scripts/install.sh | bash
 
-REPO="chaxus/stoa"
+REPO="ranuts/stoa"
 APP_NAME="Stoa.app"
 DMG_NAME="Stoa-macos.dmg"
 INSTALL_DIR="/Applications"
-MIN_NSH_VERSION="0.11.0"
+MIN_NSH_VERSION="0.11.1"
 
 TMP_DIR=""
 MOUNT_DIR=""

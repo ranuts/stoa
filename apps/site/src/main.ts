@@ -128,7 +128,7 @@ function assetSizeLabel(assetName: string): string {
 
 async function hydrateLatestRelease(): Promise<void> {
   try {
-    const res = await fetchWithRetry("https://api.github.com/repos/chaxus/stoa/releases/latest", {
+    const res = await fetchWithRetry("https://api.github.com/repos/ranuts/stoa/releases/latest", {
       init: { headers: { Accept: "application/vnd.github+json" } },
       attempts: 2,
     });
