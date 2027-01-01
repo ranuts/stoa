@@ -178,6 +178,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <View
       class="w-80 shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative"
+      style={{ paddingLeft: safeArea().left }}
     >
       {/* Safe area + brand mark */}
       <View

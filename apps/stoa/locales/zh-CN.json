@@ -1124,7 +1124,7 @@
     "downloading": "正在下载更新 v{{version}}（{{build}}）…",
     "downloadingPct": "更新中 {{pct}}%",
     "readyDesktop": "更新已下载，重启后生效。可在设置左下角点「重启」。",
-    "readyMobile": "更新已下载，重新打开 Stoa 后生效。",
+    "readyMobile": "更新已下载，点击侧边栏或设置里的「重启以更新」即可生效。",
     "readyPill": "更新已下载，重新打开后生效",
     "restartPill": "重启以更新",
     "reopenToApply": "关闭并重新打开 Stoa，更新就会生效。",

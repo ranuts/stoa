@@ -323,5 +323,17 @@ describe("@stoa/core pure package", () => {
     expect(httpsCred.maskedCount).toBe(1);
     expect(httpsCred.text).toContain("[REDACTED_URI_CREDENTIAL]");
     expect(httpsCred.text).not.toContain("ghp_secret123");
+
+    const jsonSecrets = maskSecretsForCloud(
+      '{"api_key": "my-opaque-secret-1234", "password": "correcthorsebattery", "ok": true}',
+    );
+    expect(jsonSecrets.maskedCount).toBe(2);
+    expect(jsonSecrets.text).not.toContain("my-opaque-secret-1234");
+    expect(jsonSecrets.text).not.toContain("correcthorsebattery");
+    expect(JSON.parse(jsonSecrets.text)).toEqual({
+      api_key: "[REDACTED_ENV_SECRET]",
+      password: "[REDACTED_ENV_SECRET]",
+      ok: true,
+    });
   });
 });

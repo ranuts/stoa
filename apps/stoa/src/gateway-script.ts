@@ -2839,11 +2839,32 @@ function receive2(sock, raw) {
   }
 }
 var backoffMs = MIN_BACKOFF_MS;
+var roomClosed = false;
 var reconnectTimer;
 var handshakeTimer;
 var pingTimer;
 var pongTimer;
+function markRoomClosed() {
+  roomClosed = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  clearTimeout(handshakeTimer);
+  handshakeTimer = undefined;
+  clearInterval(pingTimer);
+  pingTimer = undefined;
+  clearTimeout(pongTimer);
+  pongTimer = undefined;
+  const active = ws;
+  ws = null;
+  if (active) {
+    try {
+      active.close(1000, "room_closed");
+    } catch {}
+  }
+}
 function connect() {
+  if (roomClosed)
+    return;
   const encoded = (s) => Buffer.from(s).toString("base64url");
   const sock = new WebSocket(\`\${RELAY_ORIGIN.replace(/^http/, "ws")}/room/\${ROOM_ID}/stoa/v1/ws?role=desktop\`, [
     "stoa.v2",
@@ -2864,6 +2885,12 @@ function connect() {
     onDisconnect(1006);
   }, HANDSHAKE_TIMEOUT_MS);
   sock.addEventListener("open", () => {
+    if (isGone || roomClosed || ws !== sock) {
+      try {
+        sock.close();
+      } catch {}
+      return;
+    }
     clearTimeout(handshakeTimer);
     handshakeTimer = undefined;
     backoffMs = MIN_BACKOFF_MS;
@@ -2871,6 +2898,7 @@ function connect() {
     reportRelay("connected");
     sendState(true);
     notifyRelay();
+    clearInterval(pingTimer);
     pingTimer = setInterval(() => {
       if (sock.readyState !== WebSocket.OPEN)
         return;
@@ -2880,6 +2908,8 @@ function connect() {
     }, PING_INTERVAL_MS);
   });
   sock.addEventListener("message", (ev) => {
+    if (isGone || ws !== sock)
+      return;
     clearTimeout(pongTimer);
     if (typeof ev.data !== "string" || ev.data === "pong")
       return;
@@ -2902,6 +2932,7 @@ function connect() {
       ws = null;
     relayPhoneJoins();
     if (code === 4001) {
+      markRoomClosed();
       reportRelay("failed", "room_closed");
       return;
     }
@@ -2909,14 +2940,14 @@ function connect() {
       reportRelay("connecting");
     else {
       setTimeout(() => {
-        if (openSocket())
+        if (roomClosed || openSocket())
           return;
         explainRelayFailure().then((reason) => {
-          if (openSocket())
+          if (roomClosed || openSocket())
             return;
-          reportRelay("failed", reason);
           if (reason === "room_closed")
-            clearTimeout(reconnectTimer);
+            markRoomClosed();
+          reportRelay("failed", reason);
         });
       }, 0);
     }
@@ -2935,12 +2966,17 @@ function connect() {
   sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }
 function connectLater(wasOpen = false) {
+  if (roomClosed)
+    return;
   const wait = wasOpen ? FIRST_DROP_RETRY_MS : backoffMs;
   if (!wasOpen)
     backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(tryConnect, wait);
 }
 function tryConnect() {
+  if (roomClosed)
+    return;
   try {
     connect();
   } catch {
@@ -2983,7 +3019,7 @@ var SECRET_PATTERNS = [
   { name: "GITLAB_TOKEN", re: /\\bglpat-[A-Za-z0-9_-]{20,}/g },
   { name: "WEBHOOK_SECRET", re: /\\bwhsec_[A-Za-z0-9+/=]{16,}/g },
   { name: "ENV_SECRET", re: /\\b((?:[A-Z0-9_]*(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PRIVATE_KEY|ACCESS_KEY|PASSWORD|PASSWD)|(?:[A-Z0-9_]*_)?PASS|[A-Z0-9_]*_PWD)=(?!=))("[^"\\n]{4,}"|'[^'\\n]{4,}'|[^\\s"'\`,;)}]{4,})/g },
-  { name: "ENV_SECRET", inCode: true, re: /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi }
+  { name: "ENV_SECRET", inCode: true, re: /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)["']?\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi }
 ];
 function isReference(name, raw, next, inCode = false) {
   const value = raw.replace(/^["']|["']$/g, "");
@@ -3018,13 +3054,17 @@ function maskSecretsForCloud(text) {
     out = out.replace(re, (...args) => {
       if (name === "ENV_SECRET") {
         const [all, prefix] = [String(args[0]), String(args[1])];
+        const rawVal = all.slice(prefix.length);
         const end = Number(args[args.length - 2]) + all.length;
         const next = String(args[args.length - 1]).charAt(end);
-        if (isReference(prefix, all.slice(prefix.length), next, inCode))
+        if (isReference(prefix, rawVal, next, inCode))
           return all;
+        maskedCount++;
+        const quote = inCode && rawVal.length >= 2 && (rawVal[0] === '"' || rawVal[0] === "'") && rawVal[rawVal.length - 1] === rawVal[0] ? rawVal[0] : "";
+        return \`\${prefix}\${quote}[REDACTED_\${name}]\${quote}\`;
       }
       maskedCount++;
-      if (name === "BEARER_TOKEN" || name === "ENV_SECRET") {
+      if (name === "BEARER_TOKEN") {
         return \`\${String(args[1] ?? "")}[REDACTED_\${name}]\`;
       }
       if (name === "URI_CREDENTIAL") {
@@ -3395,11 +3435,12 @@ function rewriteEndpointPath(baseUrl, transform, fallback = "http://127.0.0.1:80
     return transform(normalized);
   }
 }
+var API_VERSION_SEGMENT_RE = /\\/v\\d+(?:(?:alpha|beta|preview)\\d*)?(?:\\/|$)/i;
 function buildChatUrl(baseUrl) {
   return rewriteEndpointPath(baseUrl, (cleanPath) => {
     if (cleanPath.endsWith("/chat/completions"))
       return cleanPath;
-    const versioned = /\\/v\\d+(?:(?:alpha|beta|preview)\\d*)?$/i.test(cleanPath) ? cleanPath : \`\${cleanPath}/v1\`;
+    const versioned = API_VERSION_SEGMENT_RE.test(cleanPath) ? cleanPath : \`\${cleanPath}/v1\`;
     return \`\${versioned}/chat/completions\`;
   });
 }

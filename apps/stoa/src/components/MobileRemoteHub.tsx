@@ -206,7 +206,12 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   return (
     <View
       class="absolute inset-0 flex-col bg-background"
-      style={{ zIndex: Z_LAYER.PAGE, paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+      style={{
+        zIndex: Z_LAYER.PAGE,
+        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+        paddingLeft: safeArea().left,
+        paddingRight: safeArea().right,
+      }}
     >
       <View class="px-3 pb-1.5" style={{ paddingTop: Math.max(safeArea().top, 12) }}>
         <PageHeader

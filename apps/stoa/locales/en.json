@@ -1124,7 +1124,7 @@
     "downloading": "Downloading update v{{version}} ({{build}})…",
     "downloadingPct": "Updating {{pct}}%",
     "readyDesktop": "The update is downloaded and takes effect after a restart. Use Restart at the bottom left of Settings.",
-    "readyMobile": "The update is downloaded. Reopen Stoa to use it.",
+    "readyMobile": "Update downloaded. Tap Restart to update in the sidebar or Settings.",
     "readyPill": "Update downloaded, reopen Stoa to use it",
     "restartPill": "Restart to update",
     "reopenToApply": "Close and reopen Stoa to use the update.",

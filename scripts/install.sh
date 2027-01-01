@@ -47,8 +47,19 @@ cleanup() {
 }
 
 quit_app() {
+  if ! pgrep -x "Stoa" >/dev/null 2>&1; then
+    return 0
+  fi
   osascript -e 'tell application "Stoa" to quit' 2>/dev/null || true
-  sleep 1
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ! pgrep -x "Stoa" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.3
+  done
+  pkill -TERM -x "Stoa" 2>/dev/null || true
+  sleep 0.5
 }
 
 # install_app <new app> <install directory>
@@ -150,14 +161,15 @@ install_from_dmg() {
 }
 
 install_from_source() {
-  echo "==> No prebuilt GitHub Release DMG found yet. Falling back to local source build..."
-  require_nsh
-  if ! command -v llama-server >/dev/null 2>&1; then
-    echo "Installing llama.cpp via Homebrew..."
-    brew install llama.cpp
+  echo "==> No matching prebuilt GitHub Release DMG available. Falling back to local source build..."
+  command -v git >/dev/null 2>&1 || die "git is required to build from source."
+  command -v bun >/dev/null 2>&1 || die "Bun is required to build from source (https://bun.sh)."
+  if ! command -v nsh >/dev/null 2>&1; then
+    command -v brew >/dev/null 2>&1 || die "Homebrew (or nsh >= ${MIN_NSH_VERSION}) is required to build from source."
   fi
+  require_nsh
   git clone --depth 1 "https://github.com/${REPO}.git" "${TMP_DIR}/stoa"
-  (cd "${TMP_DIR}/stoa" && bun install --frozen-lockfile && bash scripts/package-macos.sh)
+  (cd "${TMP_DIR}/stoa" && bun install --frozen-lockfile && bash scripts/package-macos.sh --thin)
   echo "==> Installing ${APP_NAME} to ${INSTALL_DIR}..."
   install_app "${TMP_DIR}/stoa/apps/stoa/.nsh/out/${APP_NAME}" "${INSTALL_DIR}"
 }
@@ -168,6 +180,8 @@ main() {
     echo "For Windows/Linux, see: https://github.com/${REPO}#multi-platform-support--packaging"
     exit 1
   fi
+  local arch
+  arch="$(uname -m)"
 
   TMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
@@ -192,9 +206,12 @@ main() {
       ;;
   esac
 
-  if [[ -n "${tag}" ]]; then
+  if [[ "${arch}" == "arm64" && -n "${tag}" ]]; then
     install_from_dmg "${tag}" "${expected}"
   else
+    if [[ "${arch}" != "arm64" ]]; then
+      echo "==> Prebuilt macOS DMG targets Apple Silicon (arm64); detected ${arch}."
+    fi
     install_from_source
   fi
 

@@ -297,7 +297,11 @@ export function EngineDrawer(props: SettingsModalProps) {
           /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
             class="flex-1 flex-col bg-background"
-            style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+            style={{
+              paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+              paddingLeft: safeArea().left,
+              paddingRight: safeArea().right,
+            }}
           >
             <View
               class="bg-background px-3 pb-1.5"

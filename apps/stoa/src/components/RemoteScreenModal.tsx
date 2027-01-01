@@ -27,6 +27,7 @@ import {
   sendRemoteScreenControl,
   sendRemoteScreenInput,
   subscribeRemoteScreenFrames,
+  UnconfirmedError,
   type RemoteDesktopConfig,
   type RemoteScreenFrame,
   type RemoteScreenInputPayload,
@@ -91,11 +92,30 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     cfg: RemoteDesktopConfig,
     action: "start" | "stop" | "snapshot",
     onError?: (err: unknown) => void,
+    retryOnSwap = action !== "stop",
   ) => {
     screenControlQueue = screenControlQueue
       .catch(() => undefined)
       .then(() => sendRemoteScreenControl(cfg, action))
       .catch((err) => {
+        // When a foreground dead-socket swap fails an in-flight start/snapshot immediately, retry once on the new socket
+        if (
+          retryOnSwap &&
+          err instanceof UnconfirmedError &&
+          props.open() &&
+          lifecycle() === "active" &&
+          (!props.remoteConnected || props.remoteConnected())
+        ) {
+          return new Promise<void>((resolve) => setTimeout(resolve, 250))
+            .then(() => {
+              if (props.open() && lifecycle() === "active" && (!props.remoteConnected || props.remoteConnected())) {
+                return sendRemoteScreenControl(cfg, action).then(() => undefined);
+              }
+            })
+            .catch((retryErr) => {
+              onError?.(retryErr);
+            });
+        }
         onError?.(err);
       });
   };
@@ -524,6 +544,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       style={{
         paddingTop: Math.max(safeArea().top, 14),
         paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+        paddingLeft: safeArea().left,
+        paddingRight: safeArea().right,
       }}
     >
       <If when={props.open()}>

@@ -220,6 +220,7 @@
     }
     .c-nav a {
       color: var(--fg-muted);
+      white-space: nowrap;
       transition: color 160ms ease;
     }
     .c-nav a:hover { color: var(--fg); }
@@ -954,11 +955,14 @@
       .faq-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 680px) {
-      :root { --gutter: 18px; }
+      :root { --gutter: 16px; }
       .canvas { padding: 44px var(--gutter) 64px; }
+      .c-bar { gap: 10px; }
+      .c-nav-wrap { gap: 10px; }
+      .c-nav { gap: 12px; font-size: 13.5px; }
       .c-hide-sm { display: none !important; }
-      .c-tools { padding-left: 8px; }
-      .c-ico-btn, .c-lang-btn { min-width: 40px; min-height: 40px; }
+      .c-tools { padding-left: 8px; gap: 2px; }
+      .c-ico-btn, .c-lang-btn { min-width: 38px; min-height: 38px; }
       .dl-card-android { flex-direction: column; }
       .android-qr-panel { width: 100%; flex-direction: row; text-align: left; justify-content: flex-start; }
       .android-qr-frame { width: 88px; height: 88px; flex-shrink: 0; }

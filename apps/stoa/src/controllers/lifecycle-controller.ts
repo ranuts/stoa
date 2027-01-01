@@ -322,6 +322,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       askedOpenId = targetId;
       void requestRemoteSession(remoteCfg, targetId).catch(() => {
         requestedThreadId = "";
+        if (untracked(store.remoteConnected) && untracked(store.activeSessionId) === targetId) {
+          store.sessions.update((list) =>
+            list.map((s) =>
+              s.id === targetId && s.messagesLoaded === false ? { ...s, loadError: true } : s,
+            ),
+          );
+        }
       });
       return;
     }

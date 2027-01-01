@@ -48,9 +48,41 @@ const IS_APPLE_PLATFORM =
   /(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || navigator.userAgent);
 const MOD_KEY = IS_APPLE_PLATFORM ? "⌘" : "Ctrl+";
 
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key: string) => map.get(key) ?? null,
+    key: (index: number) => [...map.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      map.set(key, String(value));
+    },
+  };
+}
+
+function safeBrowserStorage(pick: () => Storage): Storage {
+  try {
+    const store = pick();
+    // Probe access in strict sandboxed/privacy contexts that throw SecurityError on read
+    void store.length;
+    return store;
+  } catch {
+    return createMemoryStorage();
+  }
+}
+
+const safeLocal = safeBrowserStorage(() => localStorage);
+const safeSession = safeBrowserStorage(() => sessionStorage);
+
 let lang: Lang = loadLang();
-let settings: WebSettings = loadWebSettings(localStorage, sessionStorage);
-let threads: WebThread[] = syncThreads(localStorage, []);
+let settings: WebSettings = loadWebSettings(safeLocal, safeSession);
+let threads: WebThread[] = syncThreads(safeLocal, []);
 let activeThreadId: string = loadActiveThreadId();
 const draftsByThread = new Map<string, string>();
 const attachmentsByThread = new Map<string, WebAttachment[]>();
@@ -114,14 +146,18 @@ function uid(): string {
 }
 
 function loadLang(): Lang {
-  const saved = localStorage.getItem(STORAGE_LANG_KEY);
-  if (saved === "zh" || saved === "en") return saved;
+  try {
+    const saved = safeLocal.getItem(STORAGE_LANG_KEY);
+    if (saved === "zh" || saved === "en") return saved;
+  } catch {
+    // ignore storage errors
+  }
   return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 function saveSettings(): boolean {
   try {
-    saveWebSettings(settings, localStorage, sessionStorage);
+    saveWebSettings(settings, safeLocal, safeSession);
     return true;
   } catch {
     showToast(COPY[lang].settingsUnsaved);
@@ -204,8 +240,12 @@ function createEmptyThread(): WebThread {
 }
 
 function loadActiveThreadId(): string {
-  const saved = localStorage.getItem(STORAGE_ACTIVE_KEY);
-  if (saved && threads.some((t) => t.id === saved)) return saved;
+  try {
+    const saved = safeLocal.getItem(STORAGE_ACTIVE_KEY);
+    if (saved && threads.some((t) => t.id === saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
   // The one open last time was an empty one, which is not saved.
   threads = [createEmptyThread(), ...threads];
   return threads[0].id;
@@ -260,7 +300,11 @@ function toggleTheme(): void {
 
 function toggleLang(): void {
   lang = lang === "zh" ? "en" : "zh";
-  localStorage.setItem(STORAGE_LANG_KEY, lang);
+  try {
+    safeLocal.setItem(STORAGE_LANG_KEY, lang);
+  } catch {
+    // ignore
+  }
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   render();
 }
@@ -1482,7 +1526,7 @@ async function boot(): Promise<void> {
   });
 
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    if (getTheme() === "system") renderKeepingInput();
+    if (!getTheme() || getTheme() === "system") renderKeepingInput();
   });
 }
 

@@ -65,9 +65,11 @@ export async function tryReadLocalGhToken(): Promise<string | null> {
 
 import { isBlockedSsrfHost } from "./web";
 
+const IPV4_LOOPBACK_RE = /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
 function isLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "127.0.0.1" || h === "localhost" || h === "::1" || h.startsWith("127.");
+  return h === "localhost" || h === "::1" || IPV4_LOOPBACK_RE.test(h);
 }
 
 export function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {

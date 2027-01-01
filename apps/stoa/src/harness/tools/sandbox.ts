@@ -609,7 +609,19 @@ export function isSpillFile(resolvedPath: string, dataDir = process.dataDir): bo
  * lower case alone does not see. Characters that some disks ignore are dropped too.
  */
 function foldPath(p: string): string {
-  return normalizePosixPath(p)
+  const norm = normalizePosixPath(p);
+  const isWin = detectPlatform() === "windows" || /^[A-Za-z]:\//.test(norm);
+  const cleaned = isWin
+    ? norm
+        .split("/")
+        .map((seg, i) => {
+          if ((i === 0 && /^[A-Za-z]:$/.test(seg)) || !seg || seg === "." || seg === "..") return seg;
+          // Win32 silently strips trailing ASCII dots/spaces and intermediate NTFS ADS (:stream)
+          return seg.replace(/:[^/]*$/, "").replace(/[ .]+$/, "");
+        })
+        .join("/")
+    : norm;
+  return cleaned
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
     .normalize("NFKC")
     .toUpperCase()

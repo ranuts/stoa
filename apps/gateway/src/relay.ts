@@ -360,12 +360,35 @@ function receive(sock: WebSocket, raw: string): void {
 }
 
 let backoffMs = MIN_BACKOFF_MS;
+let roomClosed = false;
 let reconnectTimer: NodeJS.Timeout | undefined;
 let handshakeTimer: NodeJS.Timeout | undefined;
 let pingTimer: NodeJS.Timeout | undefined;
 let pongTimer: NodeJS.Timeout | undefined;
 
+function markRoomClosed(): void {
+  roomClosed = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  clearTimeout(handshakeTimer);
+  handshakeTimer = undefined;
+  clearInterval(pingTimer);
+  pingTimer = undefined;
+  clearTimeout(pongTimer);
+  pongTimer = undefined;
+  const active = ws;
+  ws = null;
+  if (active) {
+    try {
+      active.close(1000, "room_closed");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function connect(): void {
+  if (roomClosed) return;
   // Credentials travel as subprotocols: URLs end up in access logs, headers do not.
   const encoded = (s: string) => Buffer.from(s).toString("base64url");
   const sock = new WebSocket(`${RELAY_ORIGIN.replace(/^http/, "ws")}/room/${ROOM_ID}/stoa/v1/ws?role=desktop`, [
@@ -389,6 +412,14 @@ function connect(): void {
     onDisconnect(1006);
   }, HANDSHAKE_TIMEOUT_MS);
   sock.addEventListener("open", () => {
+    if (isGone || roomClosed || ws !== sock) {
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     clearTimeout(handshakeTimer);
     handshakeTimer = undefined;
     backoffMs = MIN_BACKOFF_MS;
@@ -397,6 +428,7 @@ function connect(): void {
     sendState(true);
     notifyRelay();
     // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
+    clearInterval(pingTimer);
     pingTimer = setInterval(() => {
       if (sock.readyState !== WebSocket.OPEN) return;
       sock.send("ping");
@@ -405,6 +437,7 @@ function connect(): void {
     }, PING_INTERVAL_MS);
   });
   sock.addEventListener("message", (ev) => {
+    if (isGone || ws !== sock) return;
     clearTimeout(pongTimer);
     if (typeof ev.data !== "string" || ev.data === "pong") return;
     try {
@@ -426,6 +459,7 @@ function connect(): void {
     relayPhoneJoins();
     // The room is gone for good; only new pairing credentials help
     if (code === 4001) {
+      markRoomClosed();
       reportRelay("failed", "room_closed");
       return;
     }
@@ -433,11 +467,11 @@ function connect(): void {
     else {
       // Run on a fresh turn so Node 22 Undici's handshake failure stack has unwound.
       setTimeout(() => {
-        if (openSocket()) return;
+        if (roomClosed || openSocket()) return;
         void explainRelayFailure().then((reason) => {
-          if (openSocket()) return;
+          if (roomClosed || openSocket()) return;
+          if (reason === "room_closed") markRoomClosed();
           reportRelay("failed", reason);
-          if (reason === "room_closed") clearTimeout(reconnectTimer);
         });
       }, 0);
     }
@@ -460,12 +494,15 @@ function connect(): void {
 }
 
 function connectLater(wasOpen = false): void {
+  if (roomClosed) return;
   const wait = wasOpen ? FIRST_DROP_RETRY_MS : backoffMs;
   if (!wasOpen) backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(tryConnect, wait);
 }
 
 function tryConnect(): void {
+  if (roomClosed) return;
   try {
     connect();
   } catch {

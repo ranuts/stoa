@@ -299,4 +299,12 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  test("versionedApiBase and buildChatUrl preserve Gemini /v1beta/openai without appending /v1", () => {
+    const gemini = "https://generativelanguage.googleapis.com/v1beta/openai";
+    expect(versionedApiBase(gemini)).toBe(gemini);
+    expect(buildChatUrl(gemini)).toBe(`${gemini}/chat/completions`);
+    expect(versionedApiBase("https://api.openai.com")).toBe("https://api.openai.com/v1");
+    expect(buildChatUrl("https://api.openai.com")).toBe("https://api.openai.com/v1/chat/completions");
+  });
 });

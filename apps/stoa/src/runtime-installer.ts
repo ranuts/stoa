@@ -411,7 +411,12 @@ export function resolveDepInstallPlan(
     return {
       id,
       strategy: "pkg-manager",
-      pkgCmd: ["powershell.exe", "-NoProfile", "-Command", "winget install -e --id Gyan.FFmpeg"],
+      pkgCmd: [
+        "powershell.exe",
+        "-NoProfile",
+        "-Command",
+        "winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements --disable-interactivity",
+      ],
       binaryName: `ffmpeg${exe}`,
       sizeHint: "~45 MB",
     };
@@ -841,9 +846,14 @@ async function installSingleDependency(
     const target = `${destDir}/${plan.binaryName}`;
     if (isArchive) {
       onEvent?.({ id, phase: "extracting", detail: plan.binaryName });
-      for (const file of files) {
-        await extractArchive(file, destDir, env.platform, io);
-        await io.unlink(file).catch(() => undefined);
+      try {
+        for (const file of files) {
+          await extractArchive(file, destDir, env.platform, io);
+        }
+      } finally {
+        for (const file of files) {
+          await io.unlink(file).catch(() => undefined);
+        }
       }
       if ((await io.size(target)) === null) {
         throw new Error(`Extracted archive did not contain expected binary: ${plan.binaryName}`);

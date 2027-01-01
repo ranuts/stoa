@@ -135,7 +135,7 @@ function fileHash(filePath: string): string {
  * Copies the fonts a stylesheet names to /fonts and points it at them, so a page loads only the
  * ones its text uses. Returns the URL of the font for Latin text, which every page needs.
  */
-function publishFonts(cssPath: string): string {
+function publishFonts(cssPath: string, requireLatin = true): string {
   const fontDirs = ["@fontsource-variable/ysabeau", "@fontsource/newsreader"].map((pkg) =>
     path.join(siteDir, "node_modules", pkg, "files"),
   );
@@ -149,16 +149,17 @@ function publishFonts(cssPath: string): string {
     if (name === "ysabeau-latin-wght-normal") latin = url;
     return `url(${url})`;
   });
-  if (!latin || css.includes("data:font/") || css.includes("./files/")) {
+  if ((requireLatin && !latin) || css.includes("data:font/") || css.includes("./files/")) {
     throw new Error(`Fonts are not separate files in ${cssPath}`);
   }
   fs.writeFileSync(cssPath, css);
   return latin;
 }
 
-const latinFont = publishFonts(path.join(distDir, "web-app.css"));
-publishFonts(path.join(downloadDistDir, "main.css"));
+const latinFont = publishFonts(path.join(distDir, "web-app.css"), true);
+publishFonts(path.join(downloadDistDir, "main.css"), false);
 const fontPreload = `<link rel="preload" as="font" type="font/woff2" href="${latinFont}" crossorigin />`;
+const dlFontPreload = `<link rel="preload" as="font" type="font/woff2" href="/download/maple-mono.woff2" crossorigin />`;
 
 // Emit crisp vector QR SVG pointing straight to the latest Android APK
 const apkQr = generateQrMatrix(ANDROID_APK_URL);
@@ -253,7 +254,7 @@ const ssrFaqHtml = FAQ_ITEMS.map(
   (f, i) => `<details class="faq-item"${i < 2 ? " open" : ""}><summary>${esc(en[f.qKey])}</summary><p class="faq-body">${esc(en[f.aKey])}</p></details>`,
 ).join("\n");
 
-const ssrDownloadHtml = `<div class="page-shell"><main class="canvas">
+const ssrDownloadHtml = `<div class="page-shell"><header class="site-header"><div class="c-bar"><a class="c-brand" href="/"><img src="/favicon.svg" alt="Stoa" /><span>Stoa</span></a><div class="c-nav-wrap"><nav class="c-nav"><a href="#downloads">${esc(en.navDownloads)}</a><a href="/">Web App</a></nav></div></div></header><main class="canvas">
   <section class="hero">
     <a class="release-pill" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}"><span class="live-dot"></span><span class="release-pill-ver">${DEFAULT_TAG}</span> · ${esc(en.eyebrow)}</a>
     <h1 class="hero-h1">${esc(en.heroTitlePre)}<em>${esc(en.heroTitleItalic)}</em></h1>
@@ -285,7 +286,7 @@ fs.writeFileSync(
     .replace("<!--__THEME_INIT__-->", themeInitTag)
     .replace("<!--__JSONLD__-->", jsonLdBlock)
     .replace("<!--__SSR_APP__-->", ssrDownloadHtml)
-    .replace("<!--__FONT_PRELOAD__-->", fontPreload)
+    .replace("<!--__FONT_PRELOAD__-->", dlFontPreload)
     .replace('href="/download/main.css"', `href="/download/main.css?v=${dlCssVer}"`)
     .replace('src="/download/main.js"', `src="/download/main.js?v=${dlJsVer}"`)
     .replace('href="/favicon.svg"', `href="/favicon.svg?v=${favSvgVer}"`)

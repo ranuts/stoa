@@ -36,7 +36,11 @@ STAGE_DIR=".nsh/out/dmg-stage"
 
 if [[ ! -d "$APP_PATH" ]]; then
   echo "==> Building Stoa.app first..."
-  STOA_SIGN_ID="${SIGN_ID:--}" bash "$ROOT_DIR/scripts/package-macos.sh" --thin
+  if [[ -n "$SIGN_ID" ]]; then
+    STOA_SIGN_ID="$SIGN_ID" bash "$ROOT_DIR/scripts/package-macos.sh" --thin
+  else
+    bash "$ROOT_DIR/scripts/package-macos.sh" --thin
+  fi
 elif [[ -n "$SIGN_ID" ]]; then
   echo "==> Signing $APP_PATH with $SIGN_ID"
   codesign --deep --force --options runtime --sign "$SIGN_ID" "$APP_PATH"
@@ -45,12 +49,17 @@ fi
 echo "==> Creating DMG staging directory"
 rm -rf "$STAGE_DIR" "$DMG_PATH"
 mkdir -p "$STAGE_DIR"
-cp -R "$APP_PATH" "$STAGE_DIR/Stoa.app"
+ditto "$APP_PATH" "$STAGE_DIR/Stoa.app"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 echo "==> Building $DMG_PATH"
 hdiutil create -volname "Stoa" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
 rm -rf "$STAGE_DIR"
+
+if [[ -n "$SIGN_ID" ]]; then
+  echo "==> Signing $DMG_PATH with $SIGN_ID"
+  codesign --force --sign "$SIGN_ID" "$DMG_PATH"
+fi
 
 if [[ -n "$NOTARIZE_PROFILE" ]]; then
   echo "==> Submitting $DMG_PATH for Apple notarization (profile: $NOTARIZE_PROFILE)"

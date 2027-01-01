@@ -1,4 +1,3 @@
-import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
 import { getTheme, initTheme, setTheme } from "ranui/theme";
 import {
@@ -65,7 +64,9 @@ const THEME_ICONS_SVG =
 function detectOs(): PlatformSpec {
   const ua = navigator.userAgent || "";
   if (/android/i.test(ua)) return ALL_PLATFORMS[3];
-  if (/iphone|ipad|ipod/i.test(ua)) return ALL_PLATFORMS[4];
+  if (/iphone|ipad|ipod/i.test(ua) || (/macintosh|mac os x/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)) {
+    return ALL_PLATFORMS[4];
+  }
   if (/macintosh|mac os x/i.test(ua)) return ALL_PLATFORMS[0];
   if (/windows/i.test(ua)) return ALL_PLATFORMS[1];
   if (/linux/i.test(ua)) return ALL_PLATFORMS[2];
@@ -288,6 +289,7 @@ function renderAndroidCard() {
                 .children(
                   Span().unsafeHtml(DOWNLOAD_ICON_SVG),
                   Span().text(() => {
+                    if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
                     const sz = assetSizeLabel(p.asset);
                     const base = dict().downloadAction.replace("{fmt}", "APK");
                     return sz ? `${base} (${sz})` : base;
@@ -480,6 +482,7 @@ if (appRoot) {
                         Span().unsafeHtml(OS_SVG[detected.id]),
                         Span().text(() => {
                           if (!hasPackage(detected)) return `${detected.name} · ${dict().buildFromSource}`;
+                          if (assetsLoaded() && !liveAssets()[detected.asset]) return dict().viewRelease;
                           const sz = assetSizeLabel(detected.asset);
                           const base = dict().ctaFor.replace("{os}", detected.name);
                           return sz ? `${base} · ${sz}` : base;
@@ -494,6 +497,7 @@ if (appRoot) {
                           .children(
                             Span().unsafeHtml(OS_SVG.android),
                             Span().text(() => {
+                              if (assetsLoaded() && !liveAssets()[androidPlatform.asset]) return dict().viewRelease;
                               const sz = assetSizeLabel(androidPlatform.asset);
                               return sz ? `${dict().apkQuickCta} · ${sz}` : dict().apkQuickCta;
                             }),
@@ -505,7 +509,7 @@ if (appRoot) {
                       .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
                   ),
                 Show({
-                  when: () => detected.id === "macos" || detected.id === "linux",
+                  when: () => detected.id === "macos",
                   children: () =>
                     Div()
                       .class("cli-bar-wrap")
@@ -529,7 +533,7 @@ if (appRoot) {
                       ),
                 }),
                 Show({
-                  when: () => detected.id !== "macos" && detected.id !== "linux",
+                  when: () => detected.id !== "macos",
                   children: () =>
                     Div()
                       .class("hero-note")
@@ -605,6 +609,7 @@ if (appRoot) {
                       .children(
                         Div()
                           .class("plate-dots")
+                          .attr("aria-hidden", "true")
                           .children(Span(), Span(), Span()),
                         Span()
                           .class("plate-title")
@@ -614,11 +619,13 @@ if (appRoot) {
                           .children(
                             View("button")
                               .attr("type", "button")
+                              .attr("aria-pressed", () => String(previewDark()))
                               .class(() => (previewDark() ? "is-active" : ""))
                               .on("click", () => setPreviewOverride("dark"))
                               .text(() => dict().previewDark),
                             View("button")
                               .attr("type", "button")
+                              .attr("aria-pressed", () => String(!previewDark()))
                               .class(() => (!previewDark() ? "is-active" : ""))
                               .on("click", () => setPreviewOverride("light"))
                               .text(() => dict().previewLight),

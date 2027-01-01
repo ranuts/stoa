@@ -14,7 +14,7 @@ const SECRET_PATTERNS: Array<{ name: string; re: RegExp; inCode?: boolean }> = [
   { name: "WEBHOOK_SECRET", re: /\bwhsec_[A-Za-z0-9+/=]{16,}/g },
   // A line of an env file: the names are upper case and nothing stands around the `=`
   { name: "ENV_SECRET", re: /\b((?:[A-Z0-9_]*(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PRIVATE_KEY|ACCESS_KEY|PASSWORD|PASSWD)|(?:[A-Z0-9_]*_)?PASS|[A-Z0-9_]*_PWD)=(?!=))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"'`,;)}]{4,})/g },
-  { name: "ENV_SECRET", inCode: true, re: /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi },
+  { name: "ENV_SECRET", inCode: true, re: /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)["']?\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi },
 ];
 
 /**
@@ -57,12 +57,19 @@ export function maskSecretsForCloud(text: string): { text: string; maskedCount: 
     out = out.replace(re, (...args) => {
       if (name === "ENV_SECRET") {
         const [all, prefix] = [String(args[0]), String(args[1])];
+        const rawVal = all.slice(prefix.length);
         const end = Number(args[args.length - 2]) + all.length;
         const next = String(args[args.length - 1]).charAt(end);
-        if (isReference(prefix, all.slice(prefix.length), next, inCode)) return all;
+        if (isReference(prefix, rawVal, next, inCode)) return all;
+        maskedCount++;
+        const quote =
+          inCode && rawVal.length >= 2 && (rawVal[0] === '"' || rawVal[0] === "'") && rawVal[rawVal.length - 1] === rawVal[0]
+            ? rawVal[0]
+            : "";
+        return `${prefix}${quote}[REDACTED_${name}]${quote}`;
       }
       maskedCount++;
-      if (name === "BEARER_TOKEN" || name === "ENV_SECRET") {
+      if (name === "BEARER_TOKEN") {
         return `${String(args[1] ?? "")}[REDACTED_${name}]`;
       }
       if (name === "URI_CREDENTIAL") {

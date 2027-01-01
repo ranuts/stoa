@@ -1,5 +1,5 @@
 import type { WorkActions } from "@stoa/core/protocol";
-import { effect, type JSX, openUrl, signal, type Signal, Text, untracked, View } from "nsh";
+import { computed, effect, type JSX, openUrl, signal, type Signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import type { CommitRequest } from "../../commit-request";
 import { tr, type I18nKey, type Locale } from "../../i18n";
@@ -25,7 +25,7 @@ export function CommitPanel(props: {
   const close = () => (props.onClose ? props.onClose() : isOpen.set(false));
   /** Null until the user changes what is suggested. */
   const written = props.draft ?? signal<string | null>(null);
-  const message = () => written() ?? props.suggested();
+  const message = computed(() => written() ?? props.suggested());
   const offer = () => props.actions()?.offer ?? null;
   const done = () => props.actions()?.done ?? null;
 

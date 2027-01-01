@@ -215,7 +215,7 @@ if (jitHits.length > 0) {
 const unkeyedEachHits: string[] = [];
 for (const file of srcFiles.filter((f) => f.endsWith(".tsx"))) {
   const txt = fs.readFileSync(file, "utf8");
-  for (const m of txt.matchAll(/<Each\b([^>]*)>/g)) {
+  for (const m of txt.matchAll(/<Each\b((?:=>|[^>])*)>/g)) {
     if (!/\bkey\s*=/.test(m[1])) {
       unkeyedEachHits.push(path.relative(root, file));
       break;
@@ -289,7 +289,7 @@ const purePkgDirs = [
   path.join(root, "packages/inference/src"),
 ];
 const forbiddenPureImportRe =
-  /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|node:[^"']+|process|(?:\.\.\/)+(?:src|apps)\/)|\bcrypto\.createHash\b/;
+  /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|node:[^"']+|(?:fs(?:\/promises)?|path|os|crypto|child_process|http|https|net|tls|stream|url|util|buffer|worker_threads|zlib|process)|(?:\.\.\/)+(?:src|apps)\/)|\bcrypto\.createHash\b/;
 const pureViolations: string[] = [];
 for (const dir of purePkgDirs) {
   if (!fs.existsSync(dir)) continue;

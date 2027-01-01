@@ -99,19 +99,16 @@ jobs:
           '
           launch "gateway" bash -euo pipefail -c '
             cd apps/gateway
-            bun install --frozen-lockfile
             bun run typecheck
             bun test
           '
           launch "relay" bash -euo pipefail -c '
             cd apps/relay
-            bun install --frozen-lockfile
             bun run test
             bun run typecheck
           '
           launch "site" bash -euo pipefail -c '
             cd apps/site
-            bun install --frozen-lockfile
             bun run typecheck
             bun run test
             bun run build

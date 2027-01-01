@@ -376,7 +376,6 @@ export function registerPhoneSync(
     }
 
     let cancelled = false;
-    let paused = false;
     let stateVersion = "";
     let held: HeldRemoteState = {};
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -388,10 +387,8 @@ export function registerPhoneSync(
       timer = null;
       // Pause LAN polling while backgrounded on mobile; checkRemoteLink resumes on foreground
       if (untracked(() => lifecycle()) !== "active") {
-        paused = true;
         return;
       }
-      paused = false;
       const gen = ++pollGen;
       const ac = new AbortController();
       inFlightAbort = ac;
@@ -403,7 +400,7 @@ export function registerPhoneSync(
           store.remoteStateStale.set(false);
         }
         const res = await fetchRemoteDesktopStatus(cfg, stateVersion, held, ac.signal);
-        if (cancelled || gen !== pollGen) return;
+        if (cancelled || gen !== pollGen || ac.signal.aborted) return;
         inFlightAbort = null;
         consecutiveFailures = 0;
         if (res.state) stateVersion = res.version ?? "";
@@ -446,7 +443,6 @@ export function registerPhoneSync(
     };
     void poll();
     pauseRemoteLink = () => {
-      paused = true;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -457,7 +453,6 @@ export function registerPhoneSync(
       }
     };
     checkRemoteLink = () => {
-      paused = false;
       if (timer) {
         clearTimeout(timer);
         timer = null;

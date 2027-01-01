@@ -42,19 +42,21 @@ function rewriteEndpointPath(
 }
 
 /**
- * Appends `/v1` unless the base URL already ends in a version segment
- * (`/v1`, GLM's `/v4`, Gemini's `/v1beta`), preserving query strings (e.g. Azure `?api-version=...`).
+ * Appends `/v1` unless the base URL already includes a version segment
+ * (`/v1`, GLM's `/v4`, Gemini's `/v1beta/openai`), preserving query strings (e.g. Azure `?api-version=...`).
  */
+const API_VERSION_SEGMENT_RE = /\/v\d+(?:(?:alpha|beta|preview)\d*)?(?:\/|$)/i;
+
 export function versionedApiBase(baseUrl: string): string {
   return rewriteEndpointPath(baseUrl, (cleanPath) =>
-    /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(cleanPath) ? cleanPath : `${cleanPath}/v1`,
+    API_VERSION_SEGMENT_RE.test(cleanPath) ? cleanPath : `${cleanPath}/v1`,
   );
 }
 
 export function buildChatUrl(baseUrl: string): string {
   return rewriteEndpointPath(baseUrl, (cleanPath) => {
     if (cleanPath.endsWith("/chat/completions")) return cleanPath;
-    const versioned = /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(cleanPath)
+    const versioned = API_VERSION_SEGMENT_RE.test(cleanPath)
       ? cleanPath
       : `${cleanPath}/v1`;
     return `${versioned}/chat/completions`;

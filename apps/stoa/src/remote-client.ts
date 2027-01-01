@@ -418,6 +418,14 @@ export function connectRemoteDesktopWs(
       activeMobileWs = null;
       activeMobileWsUrl = null;
     }
+    // Fail any in-flight commands written to this superseded/dead socket so callers don't stall 10s
+    const lost = new UnconfirmedError(tr(locale, "remoteProblem.connectionLost"));
+    for (const [id, pending] of pendingCommands) {
+      if (pending.ws === old.ws) {
+        pendingCommands.delete(id);
+        pending.failed(lost);
+      }
+    }
     try {
       old.ws.close();
     } catch {
@@ -452,7 +460,7 @@ export function connectRemoteDesktopWs(
     void ensureMobileClientId()
       .catch(() => undefined)
       .then(() => {
-        if (closed || link) return;
+        if (closed || paused || link) return;
         link = openLink();
         if (!link) lose(false);
       });
@@ -489,8 +497,8 @@ export function connectRemoteDesktopWs(
 
   const giveUp = (reason: "revoked" | "unauthorized") => {
     closed = true;
-    endAll();
     failPendingCommands(new Error(tr(locale, "remoteProblem.pairingEnded")));
+    endAll();
     handlers.onRevoked?.(reason);
   };
 
@@ -618,7 +626,7 @@ export function connectRemoteDesktopWs(
         spare = null;
         end(own);
         const last = link;
-        expectAnswer(last, PONG_TIMEOUT_MS, () => lose(last.isOpen));
+        expectAnswer(last, RETURN_PONG_TIMEOUT_MS, () => lose(last.isOpen));
       } else {
         lose(own.isOpen);
       }
@@ -626,7 +634,6 @@ export function connectRemoteDesktopWs(
     ws.addEventListener("open", () => {
       if (!isLive()) return;
       own.isOpen = true;
-      expectAnswer(own, FIRST_ANSWER_TIMEOUT_MS, () => lose(own.isOpen));
       if (own === spare && link && !link.isOpen) {
         // Primary link was a frozen handshake from before backgrounding; promote spare immediately.
         keepOnly(own);
@@ -634,7 +641,13 @@ export function connectRemoteDesktopWs(
         keepActive(own);
         handlers.onConnectionChange?.(true);
       }
-      ping(own);
+      if (paused) {
+        clearTimeout(own.answerTimer);
+        own.answerTimer = undefined;
+      } else {
+        expectAnswer(own, FIRST_ANSWER_TIMEOUT_MS, () => lose(own.isOpen));
+        ping(own);
+      }
       own.pingTimer = setInterval(() => {
         if (paused) return;
         // One that still waits for an answer keeps its limit
@@ -659,11 +672,11 @@ export function connectRemoteDesktopWs(
         keepOnly(spare);
         if (!link.isOpen) handlers.onConnectionChange?.(false);
       } else if (own === spare && link) {
-        // Refused, while the first one may only be slow
+        // Refused, while the first one may only be slow; keep grace window short so radio wake recovers fast
         spare = null;
         end(own);
         const last = link;
-        expectAnswer(last, PONG_TIMEOUT_MS, () => lose(last.isOpen));
+        expectAnswer(last, RETURN_PONG_TIMEOUT_MS, () => lose(last.isOpen));
       } else lose(own.isOpen);
     };
     let errorFallback: ReturnType<typeof setTimeout> | undefined;
@@ -855,7 +868,7 @@ const COMMAND_ACK_TIMEOUT_MS = 10_000;
 /** Commands sent through the relay that wait for the desktop's answer, by envelope iv. */
 const pendingCommands = new Map<
   string,
-  { size: number; tooLarge: string; answered: (result: CommandAnswer) => void; failed: (reason: Error) => void }
+  { ws: WebSocket; size: number; tooLarge: string; answered: (result: CommandAnswer) => void; failed: (reason: Error) => void }
 >();
 
 /** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
@@ -892,23 +905,24 @@ async function deliverCommand(
   const body = JSON.stringify(envelope);
   if (!isRelayRoomUrl(cfg.url)) {
     const timeoutMs = body.length > 64 * 1024 ? 15_000 : 6000;
-    const res = await requestRemote(cfg, "/stoa/v1/command", { method: "POST", body }, timeoutMs);
-    if (res.status === 409) {
-      const ack = await decryptE2eeJson<CommandAck>(await res.json(), e2eeKey, "ack", {
-        allowStale: true,
-      });
-      if (ack?.id === envelope.iv) {
-        rememberRun(cfg, ack);
-        return ack;
+    return withRemoteResponse(cfg, "/stoa/v1/command", { method: "POST", body }, timeoutMs, async (res) => {
+      if (res.status === 409) {
+        const ack = await decryptE2eeJson<CommandAck>(await res.json(), e2eeKey, "ack", {
+          allowStale: true,
+        });
+        if (ack?.id === envelope.iv) {
+          rememberRun(cfg, ack);
+          return ack;
+        }
       }
-    }
-    if (!res.ok && res.status !== 400) throw await toRemoteHttpError(res);
-    try {
-      return (await res.json()) as CommandAnswer;
-    } catch (err) {
-      // The computer got the command, only its answer broke off
-      throw new UnconfirmedError(tr(locale, "remoteProblem.notConfirmed"), { cause: err });
-    }
+      if (!res.ok && res.status !== 400) throw await toRemoteHttpError(res);
+      try {
+        return (await res.json()) as CommandAnswer;
+      } catch (err) {
+        // The computer got the command, only its answer broke off
+        throw new UnconfirmedError(tr(locale, "remoteProblem.notConfirmed"), { cause: err });
+      }
+    });
   }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
     throw new Error(tr(locale, "remoteProblem.notConnected"));
@@ -926,6 +940,7 @@ async function deliverCommand(
       finish();
     };
     pendingCommands.set(envelope.iv, {
+      ws,
       size: body.length,
       tooLarge: tr(locale, payload.images ? "remoteProblem.imagesTooLarge" : "remoteProblem.tooLong"),
       answered: (res) => settle(() => resolve(res)),
@@ -958,17 +973,20 @@ async function fetchRemoteJson<T>(
   init?: RequestInit,
   timeoutMs = 5000,
 ): Promise<T> {
-  const res = await requestRemote(cfg, path, init, timeoutMs);
-  if (!res.ok) throw await toRemoteHttpError(res);
-  return (await res.json()) as T;
+  return withRemoteResponse(cfg, path, init, timeoutMs, async (res) => {
+    if (!res.ok) throw await toRemoteHttpError(res);
+    return (await res.json()) as T;
+  });
 }
 
-async function requestRemote(
+/** Keeps the request timeout & external abort signal active through both headers AND body read. */
+async function withRemoteResponse<T>(
   cfg: RemoteDesktopConfig,
   path: string,
   init: RequestInit | undefined,
   timeoutMs: number,
-): Promise<Response> {
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   const { base, key } = splitRemoteUrl(cfg.url);
   const ident = await getMobileClientIdentity();
   const controller = new AbortController();
@@ -1001,13 +1019,19 @@ async function requestRemote(
       ...(init?.headers ?? {}),
     },
   };
+  let res: Response;
   try {
-    return await fetch(`${base}${path}`, request);
+    res = await fetch(`${base}${path}`, request);
   } catch (err) {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
     const isCommand = init?.method === "POST";
     const text = tr(locale, isCommand && timedOut ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable");
     // The connection may also have broken after the command was through
     throw isCommand ? new UnconfirmedError(text, { cause: err }) : new Error(text, { cause: err });
+  }
+  try {
+    return await read(res);
   } finally {
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener("abort", onExternalAbort);

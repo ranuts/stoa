@@ -181,7 +181,7 @@ export async function checkAndDownloadOta(opts: {
         otaState.set("ready");
       });
       opts.onNotice(
-        tr(opts.locale, "ota.readyDesktop", {
+        tr(opts.locale, opts.desktop ? "ota.readyDesktop" : "ota.readyMobile", {
           version: pkgUpdate.version,
           build: pkgUpdate.build,
         }),

@@ -125,19 +125,20 @@ export function shellAccess(rawArgs: string, workspaceDir?: string): ShellAccess
 const LOCAL_ADDRESS_RE = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]\S*)?$/;
 const CURL_VALUE_OPTION_RE =
   /\s(?:-[A-Za-z]*[HoXdFTuAmwbce]|--(?:header|output|request|data(?:-\w+)*|json|form|upload-file|user|user-agent|max-time|write-out|cookie|cookie-jar|post-file|body-file|method))(?:\s+|=)\S+/g;
-const CURL_REDIRECTS_RE = /\s(?:-\w*[xK]|--(?:config|connect-to|resolve|proxy|preproxy|socks\w*))(?=[\s=]|$)/;
+const CURL_REDIRECTS_RE = /\s(?:-\w*[xK]|--(?:config|connect-to|resolve|proxy|preproxy|socks\w*|url|doh-url|next))(?=[\s=]|$)/;
 /** The only address in the command is this computer. A word of unknown meaning counts as another one. */
 function staysLocal(part: string): boolean {
   if (/\b(?:nc|ncat|netcat)(?:\s+-\S+)*\s+(?:localhost|127\.0\.0\.1)\s+\d+\s*$/.test(part)) return true;
   const args = /\b(?:curl|wget)(\s.*)$/.exec(part)?.[1];
   if (!args || CURL_REDIRECTS_RE.test(args)) return false;
   const words = args.replace(CURL_VALUE_OPTION_RE, " ").replace(/\d*[<>]+\s*\S+/g, " ").split(/\s+/);
+  if (words.some((w) => w.startsWith("-") && w.includes("://"))) return false;
   const addresses = words.filter((w) => w && !w.startsWith("-"));
   return addresses.length === 1 && LOCAL_ADDRESS_RE.test(addresses[0]);
 }
 
 const SENDS_FILES_RE = new RegExp(
-  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-\\w*T\\b|--upload-file\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post|body)-file\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
+  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-[A-Za-z]*T|--upload-file\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post|body)-file\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
 );
 
 /** Whether the command sends files to another machine, where nothing masks what is in them. */
@@ -438,7 +439,13 @@ function sensitiveFilesNamed(visible: string): string[] {
     for (const candidate of candidates) {
       const file = candidate.replaceAll(KEPT_SPACE, " ");
       if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
-      const checkPath = /^[A-Za-z]:[/\\]/.test(file) || file.startsWith("/") ? file : `/${file}`;
+      const expanded = file.replace(/^\$\{HOME\}(?=[/\\]|$)|^\$HOME(?=[/\\]|$)/, "~");
+      const checkPath =
+        expanded === "~" || expanded.startsWith("~/") || expanded.startsWith("~\\")
+          ? resolveToolPath(expanded)
+          : /^[A-Za-z]:[/\\]/.test(expanded) || expanded.startsWith("/")
+            ? expanded
+            : `/${expanded}`;
       if (isSensitivePath(checkPath) || globMatchesSensitiveName(file)) found.push(file);
     }
   }

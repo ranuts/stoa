@@ -739,16 +739,21 @@ function App() {
     cleanup(dispose);
   });
 
-  // OS Event Bridge (reopen, global shortcut, stoa://, Finder files, clean shutdown)
+  // Persist drafts/deletes cleanly before in-process OTA restarts on BOTH desktop and mobile (NSH 0.12.0)
   effect(() => {
-    if (!desktop) return;
     const unregisterOtaHook = registerBeforeOtaRestart(async () => {
       turns.setClosing(true);
-      shutdownAllAcpClients();
+      if (desktop) shutdownAllAcpClients();
       // The system may end the app any moment now, so what can be lost goes first
       await saveNow();
       await finishPendingDeletes();
     }, () => turns.setClosing(false));
+    cleanup(unregisterOtaHook);
+  });
+
+  // OS Event Bridge (reopen, global shortcut, stoa://, Finder files, clean shutdown)
+  effect(() => {
+    if (!desktop) return;
     const dispose = registerDesktopBridge({
       onUnreadFiles: noticeUnreadFiles,
       onReopen: () => {
@@ -789,7 +794,6 @@ function App() {
       },
     });
     cleanup(() => {
-      unregisterOtaHook();
       dispose();
     });
   });
@@ -993,7 +997,13 @@ function App() {
     const { id } = store.activeSession();
     if (!cfg) updateSession(id, (s) => ({ ...s, loadError: undefined }));
     else if (!store.remoteConnected()) remoteBridge.retryRemoteConnection();
-    else void requestRemoteSession(cfg, id).catch(reportRemoteError);
+    else {
+      updateSession(id, (s) => ({ ...s, loadError: undefined }));
+      void requestRemoteSession(cfg, id).catch((err) => {
+        updateSession(id, (s) => (s.messagesLoaded === false ? { ...s, loadError: true } : s));
+        reportRemoteError(err);
+      });
+    }
   };
 
   const renderComposer = (popoverPlacement: "up" | "down" = "up", task?: TaskComposerOptions) => (
