@@ -23,7 +23,7 @@ case "$TARGET" in
   linux)
     echo "==> Checking and testing Stoa"
     nsh check
-    nsh test
+    nsh test --release
     rm -rf assets/bin
     echo "==> Packaging Linux app with nsh package --target linux"
     nsh package --target linux
@@ -61,7 +61,7 @@ case "$TARGET" in
   android)
     echo "==> Checking and testing Stoa"
     nsh check
-    nsh test
+    nsh test --release
     rm -rf assets/bin
     echo "==> Packaging slim Android APK (arm64-v8a) with nsh package --target android --abi arm64-v8a"
     nsh package --target android --abi arm64-v8a "$@"
@@ -69,7 +69,7 @@ case "$TARGET" in
   ios)
     echo "==> Checking and testing Stoa"
     nsh check
-    nsh test
+    nsh test --release
     rm -rf assets/bin
     echo "==> Packaging iOS app with nsh package --target ios"
     nsh package --target ios "$@"

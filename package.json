@@ -47,7 +47,7 @@
     "typecheck:packages": "bunx tsc -p packages/core/tsconfig.json && bunx tsc -p packages/inference/tsconfig.json",
     "typecheck:apps": "(cd apps/gateway && bun run typecheck) && (cd apps/relay && bun run typecheck) && (cd apps/site && bun run typecheck)",
     "check": "cd apps/stoa && nsh check",
-    "test": "cd apps/stoa && nsh test",
+    "test": "cd apps/stoa && nsh test --release",
     "test:packages": "bun test packages/",
     "test:gateway": "cd apps/gateway && bun test",
     "test:site": "cd apps/site && bun run test",

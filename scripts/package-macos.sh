@@ -32,7 +32,7 @@ fi
 
 echo "==> Checking and testing Stoa"
 nsh check
-nsh test
+nsh test --release
 
 # Auto-select a stable signing identity if available (preserves macOS TCC permissions across rebuilds)
 if [[ -z "${STOA_SIGN_ID:-}" ]]; then
