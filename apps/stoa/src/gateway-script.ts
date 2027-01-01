@@ -1674,7 +1674,7 @@ class LocalRfbClient {
         if (!this.hasFullFrame) {
           throw new RfbError("timeout", "RFB server did not deliver an initial framebuffer");
         }
-        return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
+        return { width: this.width, height: this.height, bgra: this.bgra, rev: this.frameRev, changed: false };
       } catch (err) {
         this.disconnect();
         throw err;
@@ -2740,6 +2740,7 @@ function sendState(full) {
 var notifiedAskId = "";
 var toldAskIds = [];
 var runningBefore = [];
+var pendingNotifyCancel = false;
 function notifyRelay() {
   const snap = latestWireState();
   const askId = snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "";
@@ -2748,8 +2749,18 @@ function notifyRelay() {
   const isNewAsk = askId !== "" && !toldAskIds.includes(askId);
   const socket = openSocket();
   const event = isNewAsk ? "approval" : runningBefore.some((id) => !running.includes(id)) ? "reply" : "";
-  if (notifiedAskId && (isNewAsk || !askId))
-    socket?.send(JSON.stringify({ type: "notify_cancel" }));
+  if (pendingNotifyCancel && socket) {
+    socket.send(JSON.stringify({ type: "notify_cancel" }));
+    pendingNotifyCancel = false;
+  }
+  if (notifiedAskId && (isNewAsk || !askId)) {
+    if (socket) {
+      socket.send(JSON.stringify({ type: "notify_cancel" }));
+      pendingNotifyCancel = false;
+    } else {
+      pendingNotifyCancel = true;
+    }
+  }
   if (event) {
     if (!socket)
       return;
@@ -4451,7 +4462,7 @@ async function handleMcp(req, res) {
     reply({
       protocolVersion: "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "stoa-memory-mcp", version: "0.1.6" }
+      serverInfo: { name: "stoa-memory-mcp", version: "0.1.7" }
     });
   } else if (rpc.method === "ping") {
     reply({});

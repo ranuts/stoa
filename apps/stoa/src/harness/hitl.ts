@@ -1,7 +1,8 @@
 import * as fs from "fs/promises";
 import { untracked } from "nsh";
-import os from "os";
 import path from "path";
+import { safeHomedir } from "../platform";
+import { MAX_BACKUP_BYTES } from "./write-backups";
 import type { RiskReasonCode } from "./tools/registry";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
@@ -449,7 +450,7 @@ function hiddenFilesNamed(visible: string, workspaceDir?: string): string[] {
   const files = sensitiveFilesNamed(visible.replace(/\$HOME\b|\$\{HOME\}/g, "~")).flatMap((file) => {
     const pattern = file.search(/[*?[$]/);
     const literal = pattern < 0 ? file : file.slice(0, file.lastIndexOf("/", pattern) + 1);
-    const hidden = literal && hiddenCredentialPath(resolveToolPath(literal, workspaceDir ?? os.homedir()));
+    const hidden = literal && hiddenCredentialPath(resolveToolPath(literal, workspaceDir ?? safeHomedir()));
     return hidden ? [hidden] : [];
   });
   return [...new Set(files)];
@@ -880,6 +881,10 @@ export async function buildWriteFileDiffPreview(
       return `Blocked sensitive target: ${rawPath} (${lines} lines, ${newContent.length} bytes)`;
     }
     try {
+      const st = await fs.stat(realTarget);
+      if (st.size > MAX_BACKUP_BYTES) {
+        return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes; existing file too large for inline diff)\n\n${capApprovalText(newContent)}`;
+      }
       const oldContent = await fs.readFile(realTarget, "utf8");
       const diff = buildLineDiff(oldContent, newContent);
       return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${diff}`;
@@ -893,10 +898,13 @@ export async function buildWriteFileDiffPreview(
   }
 }
 
-/** How often an edit with `replace_all` applies; a sensitive file is not read for it. */
+/** How often an edit with `replace_all` applies; a sensitive or oversized file is not read for it. */
 async function replaceAllScope(realPath: string, oldStr: string): Promise<string> {
-  const text = isSensitivePath(realPath) ? null : await fs.readFile(realPath, "utf8").catch(() => null);
-  return text === null || !oldStr
+  if (isSensitivePath(realPath) || !oldStr) return " (every occurrence)";
+  const st = await fs.stat(realPath).catch(() => null);
+  if (!st || st.size > MAX_BACKUP_BYTES) return " (every occurrence)";
+  const text = await fs.readFile(realPath, "utf8").catch(() => null);
+  return text === null
     ? " (every occurrence)"
     : ` (every occurrence: ${text.split(oldStr).length - 1})`;
 }

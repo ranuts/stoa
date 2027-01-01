@@ -214,6 +214,27 @@ export function stopLocalGateway(): void {
   activeRelayRoomId = null;
 }
 
+async function stopLocalGatewayAndWait(timeoutMs = 2000): Promise<void> {
+  const prev = gatewayChild;
+  stopLocalGateway();
+  if (!prev) return;
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      prev.on("exit", finish);
+    } catch {
+      finish();
+    }
+  });
+}
+
 export interface GatewayOptions {
   port?: number;
   localUpstream: string;
@@ -249,7 +270,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   if (!isDesktopPlatform()) {
     throw new Error("Local AI Gateway is only available on desktop.");
   }
-  stopLocalGateway();
+  await stopLocalGatewayAndWait();
   const myGen = ++gatewayGen;
 
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;

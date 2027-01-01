@@ -22,7 +22,7 @@ import {
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import { resolveEffectiveBackend } from "../inference/backends";
 import type { ModelSpec } from "../inference/models";
-import { detectPlatform } from "../platform";
+import { detectPlatform, pathsOverlap } from "../platform";
 import { sendRemoteAbort, sendRemotePrompt, type RemoteDesktopConfig } from "../remote-client";
 import { compactForNewRun, wholeRequest, type AttachedDocument } from "../harness/rag";
 import { lastReply } from "../task-state";
@@ -86,10 +86,7 @@ interface Run {
 }
 
 /** Whether one of the folders is the other one or lies within it. */
-const overlaps = (a: string, b: string): boolean => {
-  const [x, y] = [a, b].map((dir) => `${dir.replace(/\/+$/, "")}/`);
-  return x.startsWith(y) || y.startsWith(x);
-};
+const overlaps = (a: string, b: string): boolean => pathsOverlap(a, b);
 
 const remoteQueuedImageCache = new Map<
   string,
@@ -474,7 +471,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
         requestAskUser: async (q, opts) =>
           isPaired() ? "" : raceWithAbort(hooks.requestAskUser(q, opts, sessionId), abort.signal, ""),
         requestWebSetup: async (q) =>
-          isPaired() ? "local-only" : raceWithAbort(hooks.requestWebSetup(q, sessionId), abort.signal, "local-only"),
+          !desktop || isPaired()
+            ? "local-only"
+            : raceWithAbort(hooks.requestWebSetup(q, sessionId), abort.signal, "local-only"),
         connectChromeMcp: async () => {
           await hooks.onToggleChromeMcp();
           return Boolean(store.chromeMcpConn());

@@ -145,9 +145,6 @@ export async function rewriteSearchQuery(opts: {
   hasWorkspace?: boolean;
 }): Promise<string | null> {
   if (opts.signal?.aborted) return null;
-  if (isAnthropicEndpoint(opts.baseUrl) || opts.baseUrl.trim().toLowerCase().startsWith("cli://")) {
-    return opts.userText;
-  }
   const t = opts.userText.trim();
   if (
     /(当前|这个)?(目录|项目|仓库|文件夹|工作区|代码|文件|工程)|本地文件|读一下|列出|分析.*(目录|项目|代码|文件)|\b(ls|pwd|cat|grep|git|npm|cargo)\b|@[\w.-]+/i.test(
@@ -163,6 +160,13 @@ export async function rewriteSearchQuery(opts: {
   const isShortFollowUp = t.length <= 10 && needsLiveSignals.test(recentText);
   if (!needsLiveSignals.test(t) && !isShortFollowUp) {
     return null;
+  }
+
+  if (opts.baseUrl.trim().toLowerCase().startsWith("cli://")) {
+    return null;
+  }
+  if (isAnthropicEndpoint(opts.baseUrl)) {
+    return maskSecretsForCloud(t).text;
   }
 
   try {

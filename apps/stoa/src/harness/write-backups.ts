@@ -4,6 +4,7 @@ import path from "path";
 import process from "process";
 import { sha256Hex } from "../gateway-credentials";
 import { bytesToBase64 } from "../images";
+import { normalizeFsPath } from "../platform";
 import { resolveSymlinkTarget, resolveToolPath } from "./tools/sandbox";
 
 /** The old text of a larger file is not kept, so writing to it cannot be undone. */
@@ -223,12 +224,19 @@ export async function moveThreadBackups(sessionId: string, from: string, to: str
   const index = openBackups();
   if (!index) return;
   await index.listing;
+  const normFrom = normalizeFsPath(from);
+  const normTo = normalizeFsPath(to);
+  const win = /^[A-Z]:(?:\/|$)/.test(normFrom);
+  const cmpFrom = `${win ? normFrom.toLowerCase() : normFrom}/`;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
     const file = `${index.dir}/${name}`;
     const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
-    if (!backup?.fullPath.startsWith(`${from}/`)) continue;
-    await fs.writeFile(file, JSON.stringify({ ...backup, fullPath: `${to}${backup.fullPath.slice(from.length)}` }));
+    if (!backup?.fullPath) continue;
+    const normFull = normalizeFsPath(backup.fullPath);
+    const cmpFull = win ? normFull.toLowerCase() : normFull;
+    if (!cmpFull.startsWith(cmpFrom)) continue;
+    await fs.writeFile(file, JSON.stringify({ ...backup, fullPath: `${normTo}${normFull.slice(normFrom.length)}` }));
     index.entries.delete(name.split(".")[1] ?? "");
   }
   backupsChanged();
@@ -239,11 +247,17 @@ export async function dropBackupsIn(sessionId: string, folder: string): Promise<
   const index = openBackups();
   if (!index) return;
   await index.listing;
+  const normFolder = normalizeFsPath(folder);
+  const win = /^[A-Z]:(?:\/|$)/.test(normFolder);
+  const cmpFolder = `${win ? normFolder.toLowerCase() : normFolder}/`;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
     const file = `${index.dir}/${name}`;
     const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
-    if (!backup?.fullPath.startsWith(`${folder}/`)) continue;
+    if (!backup?.fullPath) continue;
+    const normFull = normalizeFsPath(backup.fullPath);
+    const cmpFull = win ? normFull.toLowerCase() : normFull;
+    if (!cmpFull.startsWith(cmpFolder)) continue;
     await fs.unlink(file).catch(() => undefined);
     const toolCallId = name.split(".")[1] ?? "";
     index.files.delete(toolCallId);

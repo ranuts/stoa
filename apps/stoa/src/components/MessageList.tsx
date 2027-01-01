@@ -292,7 +292,7 @@ export function MessageList(props: MessageListProps) {
                     if (ok) await Share.show({ text });
                     else await Clipboard.writeText(text);
                   })
-                  .catch(() => undefined);
+                  .catch(() => Clipboard.writeText(text).catch(() => undefined));
               },
             },
           ]

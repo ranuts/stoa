@@ -1,5 +1,5 @@
-import os from "os";
 import { type ChildProcess, spawn } from "process";
+import pkg from "../package.json";
 import {
   findModelOption,
   configValues,
@@ -24,7 +24,7 @@ import {
 } from "@stoa/core/protocol";
 import { assessToolRisk } from "./harness/hitl";
 import type { StreamChatResult } from "./inference/client";
-import { detectPlatform, userProgramEnv } from "./platform";
+import { detectPlatform, safeHomedir, userProgramEnv } from "./platform";
 import type { ReasoningEffort, TurnMetrics } from "./types";
 
 export interface AcpServerLaunchSpec {
@@ -192,7 +192,7 @@ export class AcpClient {
     spec: AcpServerLaunchSpec,
     programEnv: string[],
     onDispose?: () => void,
-    child: AgentProcess = startProgram({ ...spec, cwd: spec.cwd || os.homedir() || undefined }, programEnv),
+    child: AgentProcess = startProgram({ ...spec, cwd: spec.cwd || safeHomedir() || undefined }, programEnv),
   ) {
     this.onDispose = onDispose;
     this.child = child;
@@ -469,7 +469,7 @@ export class AcpClient {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
         },
-        clientInfo: { name: "stoa", version: "0.1.6" },
+        clientInfo: { name: "stoa", version: pkg.version },
       })
         .then((res) => {
           this.initialized = res as unknown as AcpInitializeResult;
@@ -711,12 +711,21 @@ export class AcpClient {
   runPromptTurn(input: AcpPromptTurnInput): Promise<StreamChatResult> {
     const exec = this.turnChain
       .catch(() => undefined)
-      .then(() => this.runPromptTurnSerial(input));
-    // A mode change still under way must not reach into the next turn
-    this.turnChain = exec.catch(() => undefined).then(() => this.modeChange);
-    void this.turnChain.then(() => {
-      this.isClaimed = false;
-    });
+      .then(() => this.runPromptTurnSerial(input))
+      .then(
+        async (res) => {
+          // A mode change still under way must finish before the next queued turn claims this client
+          await this.modeChange.catch(() => undefined);
+          this.isClaimed = false;
+          return res;
+        },
+        async (err) => {
+          await this.modeChange.catch(() => undefined);
+          this.isClaimed = false;
+          throw err;
+        },
+      );
+    this.turnChain = exec.catch(() => undefined);
     return exec;
   }
 
@@ -727,7 +736,7 @@ export class AcpClient {
     let promptBlocks: AcpContentBlock[];
     try {
       await raceWithSignal(this.initialize(), input.signal);
-      const cwd = input.launch.cwd || os.homedir() || "/";
+      const cwd = input.launch.cwd || safeHomedir() || "/";
       const ensured = await raceWithSignal(
         this.ensureSession(cwd, input.resumeSessionId),
         input.signal,
@@ -777,7 +786,7 @@ export class AcpClient {
       throw err;
     }
 
-    const cwd = input.launch.cwd || os.homedir() || "/";
+    const cwd = input.launch.cwd || safeHomedir() || "/";
 
     input.callbacks.onSessionId?.(session.sessionId);
     input.callbacks.onModes?.(session.modes?.availableModes ?? this.lastKnownModes ?? [], this.ownMode?.id);
@@ -1064,7 +1073,7 @@ export async function probeAcpServer(
     client = new AcpClient(spec, await userProgramEnv());
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(
-      client.ensureSession(spec.cwd || os.homedir() || "/"),
+      client.ensureSession(spec.cwd || safeHomedir() || "/"),
       timeoutMs,
       "ACP session/new timed out",
     );

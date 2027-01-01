@@ -24,6 +24,7 @@ function gitSettingsFor(homeDir: string): string[] {
 const normalizePath = (p: string): string => p.replaceAll("\\", "/").replace(/\/+$/, "");
 
 function isInsideHome(at: string, home: string): boolean {
+  if (!home) return false;
   const win = /^[A-Za-z]:\//.test(home);
   return win
     ? at.toLowerCase().startsWith(`${home.toLowerCase()}/`)

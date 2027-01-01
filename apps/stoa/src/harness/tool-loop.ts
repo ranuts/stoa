@@ -26,6 +26,7 @@ import {
 } from "./hitl";
 import { callChromeMcpTool, type StdioMcpConnection } from "../mcp-stdio";
 import { MAY_HAVE_RUN, TOOL_CALL_TIMEOUT_MS } from "../mcp";
+import { keepUndone } from "../task-state";
 import type { CloudSearchConfig } from "../web";
 import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "../types";
 
@@ -356,7 +357,9 @@ export async function executeSingleToolCall(
       ctx.updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
-            m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
+            m.id === assistantMsgId
+              ? { ...m, toolCalls: keepUndone([...executedTools], m.toolCalls, (c) => c.id) }
+              : m,
           ),
         }));
       const givenUp = new AbortController();
@@ -403,7 +406,7 @@ export async function executeSingleToolCall(
                             ...s,
                             messages: s.messages.map((m) =>
                               m.id === assistantMsgId
-                                ? { ...m, toolCalls: [...executedTools] }
+                                ? { ...m, toolCalls: keepUndone([...executedTools], m.toolCalls, (c) => c.id) }
                                 : m,
                             ),
                           }));
@@ -455,7 +458,9 @@ export async function executeSingleToolCall(
   ctx.updateSession(sessionId, (s) => ({
     ...s,
     messages: s.messages.map((m) =>
-      m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
+      m.id === assistantMsgId
+        ? { ...m, toolCalls: keepUndone([...executedTools], m.toolCalls, (c) => c.id) }
+        : m,
     ),
   }));
   return output;

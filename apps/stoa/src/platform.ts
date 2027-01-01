@@ -23,6 +23,38 @@ export function isMobilePlatform(p: StoaPlatform = detectPlatform()): boolean {
   return p === "ios" || p === "android";
 }
 
+/**
+ * Returns the OS home directory, or `""` on platforms without one (such as Android,
+ * where NSH's `os.homedir()` throws when no native home directory is configured).
+ */
+export function safeHomedir(): string {
+  try {
+    return os.homedir();
+  } catch {
+    return "";
+  }
+}
+
+/** Normalizes slashes, trims trailing slashes, and canonicalizes Windows drive-letter casing. */
+export function normalizeFsPath(p: string): string {
+  const s = p.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+  if (/^[a-zA-Z]:(?:\/|$)/.test(s)) {
+    return `${s[0].toUpperCase()}${s.slice(1)}`;
+  }
+  return s;
+}
+
+/** True when folder `a` equals `b` or either lies inside the other (Windows slash/case safe). */
+export function pathsOverlap(a: string, b: string): boolean {
+  const na = normalizeFsPath(a);
+  const nb = normalizeFsPath(b);
+  if (!na || !nb) return false;
+  const win = /^[A-Z]:(?:\/|$)/.test(na) && /^[A-Z]:(?:\/|$)/.test(nb);
+  const x = `${win ? na.toLowerCase() : na}/`;
+  const y = `${win ? nb.toLowerCase() : nb}/`;
+  return x.startsWith(y) || y.startsWith(x);
+}
+
 export function quickAskShortcutLabel(p: StoaPlatform = detectPlatform()): string {
   return formatShortcut("⌘⇧K", p);
 }
@@ -193,7 +225,9 @@ export function compareVersionsDesc(a: string, b: string): number {
 
 /** The `bin` folders of the Node versions nvm installed, newest first. */
 export async function nvmBinDirs(): Promise<string[]> {
-  const dir = `${os.homedir()}/.nvm/versions/node`;
+  const home = safeHomedir();
+  if (!home) return [];
+  const dir = `${home}/.nvm/versions/node`;
   const versions = await fs.readdir(dir).catch((): string[] => []);
   return versions.sort(compareVersionsDesc).map((v) => `${dir}/${v}/bin`);
 }
@@ -202,7 +236,7 @@ export async function nvmBinDirs(): Promise<string[]> {
 export async function userProgramPath(): Promise<string> {
   const hostPath = process.env.PATH ?? "";
   if (detectPlatform() === "windows") {
-    const home = os.homedir();
+    const home = safeHomedir();
     const appData = process.env.APPDATA ?? (home ? `${home}\\AppData\\Roaming` : "");
     const extra = [
       ...(home ? [`${home}\\.bun\\bin`, `${home}\\.local\\bin`, `${home}\\.cargo\\bin`] : []),
@@ -210,13 +244,12 @@ export async function userProgramPath(): Promise<string> {
     ];
     return [...extra, ...(hostPath ? [hostPath] : [])].join(";");
   }
-  const home = os.homedir();
+  const home = safeHomedir();
   return [
     ...(await nvmBinDirs()).slice(0, 1),
-    `${home}/.local/bin`,
-    `${home}/.npm-global/bin`,
-    `${home}/.bun/bin`,
-    `${home}/.cargo/bin`,
+    ...(home
+      ? [`${home}/.local/bin`, `${home}/.npm-global/bin`, `${home}/.bun/bin`, `${home}/.cargo/bin`]
+      : []),
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/usr/bin",
@@ -273,9 +306,10 @@ export async function findJsRuntime(host = thisHost()): Promise<string | null> {
   const isWindows = host.platform === "windows";
   // Only the home and data folders can be looked into; the others show by answering
   const granted = grantedRuntimes(host.platform);
+  const home = safeHomedir();
   const candidates = [
     ...granted.filter(isBun),
-    ...(isWindows ? [] : [`${os.homedir()}/.bun/bin/bun`]),
+    ...(isWindows || !home ? [] : [`${home}/.bun/bin/bun`]),
     ...granted.filter((bin) => !isBun(bin)),
     ...(isWindows ? [] : (await nvmBinDirs()).map((dir) => `${dir}/node`)),
     `${getRuntimeBinDir()}/bun${isWindows ? ".exe" : ""}`,

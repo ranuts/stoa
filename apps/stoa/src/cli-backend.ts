@@ -17,7 +17,7 @@ import {
 import type { StreamChatResult } from "./inference/client";
 import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
 import { friendlyModelName } from "./inference/model-names";
-import { detectPlatform, nvmBinDirs, userProgramEnv, userProgramPath } from "./platform";
+import { detectPlatform, nvmBinDirs, safeHomedir, userProgramEnv, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
 
@@ -278,11 +278,15 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
 async function lookUpCliBinary(binaryName: string): Promise<CliLookup> {
   const isWin = detectPlatform() === "windows";
   if (!isWin) {
-    const home = os.homedir();
+    const home = safeHomedir();
     const candidates = [
-      `${home}/.local/bin/${binaryName}`,
-      `${home}/.npm-global/bin/${binaryName}`,
-      `${home}/.bun/bin/${binaryName}`,
+      ...(home
+        ? [
+            `${home}/.local/bin/${binaryName}`,
+            `${home}/.npm-global/bin/${binaryName}`,
+            `${home}/.bun/bin/${binaryName}`,
+          ]
+        : []),
       `/opt/homebrew/bin/${binaryName}`,
       `/usr/local/bin/${binaryName}`,
       ...(await nvmBinDirs()).map((dir) => `${dir}/${binaryName}`),
@@ -1491,11 +1495,11 @@ export async function acpSpecOf(agent: CliAgentId, cwd?: string): Promise<AcpSer
 
 /** Starts a CLI and opens the session of the next question while that is still being typed. */
 export async function prepareCli(agent: CliAgentId, workspaceDir?: string, resumeSessionId?: string): Promise<void> {
-  const cwd = cliWorkingDir(workspaceDir, os.homedir());
+  const cwd = cliWorkingDir(workspaceDir, safeHomedir());
   const spec = await acpSpecOf(agent, cwd);
   if (!spec) return;
   const client = await getOrCreateAcpClient(spec);
-  await client.prepareSession(cwd || os.homedir() || "/", resumeSessionId);
+  await client.prepareSession(cwd || safeHomedir() || "/", resumeSessionId);
 }
 
 export interface StreamCliBackendParams {
@@ -1530,7 +1534,11 @@ function getTempDir(): string {
     "",
   );
   if (envTmp) return envTmp;
-  return os.platform() === "win32" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp";
+  if (detectPlatform() === "windows") {
+    const home = safeHomedir();
+    return home ? `${home}\\AppData\\Local\\Temp` : "C:\\Windows\\Temp";
+  }
+  return "/tmp";
 }
 
 async function materializeLatestImages(
@@ -1543,7 +1551,7 @@ async function materializeLatestImages(
   const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const turnDir = `${baseRoot}/stoa-cli-turn-${nonce}`;
   try {
-    await fs.mkdir(turnDir, { recursive: true });
+    await fs.mkdir(turnDir, { recursive: true, mode: 0o700 });
   } catch {
     return { dir: null, paths: [] };
   }
@@ -1601,7 +1609,7 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
     throw new Error(`Unknown CLI agent driver: ${params.agent}`);
   }
   // Enforce the home-folder boundary before probing or starting any CLI binary.
-  const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
+  const cwd = cliWorkingDir(params.workspaceDir, safeHomedir());
   const def = driver.definition;
   const [binaryPath, acpBinaryPath] = await Promise.all([
     host.find(def.binaryName).then((found) => found.path),

@@ -187,7 +187,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       voiceTranscript.set(combineTranscript(mobileSpeechPrefix, text));
     });
 
-    session.on("end", ({ error }) => {
+    session.on("end", ({ text, error }) => {
       if (mobileSpeech !== session) return;
       if (mobileSpeechCancelled) {
         clearMobileStopTimer();
@@ -197,6 +197,9 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         voiceTranscript.set("");
         voiceElapsedSec.set(0);
         return;
+      }
+      if (text && text.trim()) {
+        voiceTranscript.set(combineTranscript(mobileSpeechPrefix, text));
       }
       const hadText = Boolean(voiceTranscript().trim());
       if (error && !hadText) {
@@ -261,6 +264,11 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
         clearMobileStopTimer();
         mobileSpeechStopTimer = setTimeout(() => {
           if (mobileSpeech === session) {
+            try {
+              session.abort();
+            } catch {
+              // ignore already ended
+            }
             commitMobileTranscript(mobileSpeechSendOnEnd);
           }
         }, 1200);

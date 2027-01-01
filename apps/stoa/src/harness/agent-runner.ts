@@ -423,7 +423,11 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               ...s,
               messages: s.messages.map((m) =>
                 m.id === assistantMsg.id
-                  ? { ...m, sources: groundedSources, toolCalls: [...executedTools] }
+                  ? {
+                      ...m,
+                      sources: groundedSources,
+                      toolCalls: keepUndone([...executedTools], m.toolCalls, (c) => c.id),
+                    }
                   : m,
               ),
             }));

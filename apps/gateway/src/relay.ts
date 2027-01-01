@@ -247,6 +247,8 @@ let notifiedAskId = "";
 /** With several open, the one that is sent changes with what the phone looks at. */
 let toldAskIds: string[] = [];
 let runningBefore: string[] = [];
+let pendingNotifyCancel = false;
+
 /** The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app. */
 function notifyRelay(): void {
   const snap = latestWireState();
@@ -261,7 +263,18 @@ function notifyRelay(): void {
       : runningBefore.some((id) => !running.includes(id))
         ? "reply"
         : "";
-  if (notifiedAskId && (isNewAsk || !askId)) socket?.send(JSON.stringify({ type: "notify_cancel" }));
+  if (pendingNotifyCancel && socket) {
+    socket.send(JSON.stringify({ type: "notify_cancel" }));
+    pendingNotifyCancel = false;
+  }
+  if (notifiedAskId && (isNewAsk || !askId)) {
+    if (socket) {
+      socket.send(JSON.stringify({ type: "notify_cancel" }));
+      pendingNotifyCancel = false;
+    } else {
+      pendingNotifyCancel = true;
+    }
+  }
   if (event) {
     // Kept for the next connection: marking it as told now would lose it
     if (!socket) return;

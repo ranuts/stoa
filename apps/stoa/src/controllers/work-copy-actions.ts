@@ -1,3 +1,4 @@
+import { normalizeFsPath, pathsOverlap } from "../platform";
 import type { ShowNotice } from "../notice-duration";
 import { folderInCopy, workCopies as gitCopies, type WorkCopies } from "../harness/work-copy";
 import { dropBackupsIn, moveThreadBackups } from "../harness/hitl";
@@ -49,7 +50,9 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   async function copyOf(id: string, project: string): Promise<{ folder: string } | null> {
     const copy = ownThread(id)?.workCopy;
     if (!copy) return null;
-    if (await git.isCopyThere(copy)) return { folder: copy.project === project ? folderInCopy(copy) : "" };
+    if (await git.isCopyThere(copy)) {
+      return { folder: normalizeFsPath(copy.project) === normalizeFsPath(project) ? folderInCopy(copy) : "" };
+    }
     setCopy(id, undefined);
     showNotice(L("workCopy.gone"), true);
     return null;
@@ -136,7 +139,11 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       say(L("workCopy.stillAnswering"), true);
       return;
     }
-    if (needsProject && (hooks.isFolderTaken(copy.repo) || [...busy.values()].includes(copy.repo))) {
+    if (
+      needsProject &&
+      (hooks.isFolderTaken(copy.repo) ||
+        [...busy.values()].some((repo) => repo !== "" && pathsOverlap(repo, copy.repo)))
+    ) {
       say(L("workCopy.projectBusy"), true);
       return;
     }
@@ -182,7 +189,9 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       }
       if (ignored.length > 0 || !isKept) updateOwn(id, (s) => ({ ...s, workCopy: { ...merged, ignored, changed: isKept ? 0 : undefined } }));
       else await finish(id, copy);
-      if (store.workspaceDir() === copy.project) await hooks.refreshWorkspaceFiles?.(copy.project);
+      if (normalizeFsPath(store.workspaceDir()) === normalizeFsPath(copy.project)) {
+        await hooks.refreshWorkspaceFiles?.(copy.project);
+      }
       const done = L("workCopy.merged", { count: result.files.length });
       say(aboutCommits ? L("workCopy.mergedAnd", { done, commits: aboutCommits }) : done, !isKept);
     });
@@ -207,6 +216,6 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
     discard,
     isBusy: (id: string): boolean => busy.has(id),
     isMergingInto: (folder: string): boolean =>
-      [...busy.values()].some((repo) => repo !== "" && (`${folder}/`.startsWith(`${repo}/`) || `${repo}/`.startsWith(`${folder}/`))),
+      [...busy.values()].some((repo) => repo !== "" && pathsOverlap(folder, repo)),
   };
 }

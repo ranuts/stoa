@@ -113,6 +113,7 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
   let answered = 0;
   let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
   let cachedRemoteSessionsSnap: NonNullable<RemoteDesktopSnapshot["sessions"]> = [];
+  let cachedRemoteSessionsJson = "[]";
   // Names this run of the desktop, so that a phone never takes a new list for one it already has
   const sessionsRun = Math.random().toString(36).slice(2, 10);
   let sessionsRev = 0;
@@ -157,11 +158,13 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
     const isStale = rawSessions !== cachedRemoteSessionsRef || openKey !== cachedRemoteOpenKey || backups !== cachedBackups;
     if (isStale || isAskedAgain) {
       const sessions = toRemoteSessions(rawSessions, openIds, openWorks, messageLimit);
+      const sessionsJson = JSON.stringify(sessions);
       // With another limit the last ones may not have arrived
-      if (messageLimit !== cachedMessageLimit || JSON.stringify(sessions) !== JSON.stringify(cachedRemoteSessionsSnap)) {
+      if (messageLimit !== cachedMessageLimit || sessionsJson !== cachedRemoteSessionsJson) {
         sessionsRev += 1;
         if (isAskedAgain) answered += 1;
         cachedRemoteSessionsSnap = sessions;
+        cachedRemoteSessionsJson = sessionsJson;
       }
       cachedRemoteOpenKey = openKey;
       cachedBackups = backups;

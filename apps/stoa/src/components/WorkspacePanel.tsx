@@ -5,7 +5,7 @@ import { batch, Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, e
 import { FileDialog, revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
-import { detectPlatform, isDesktopPlatform, openInSystemApp } from "../platform";
+import { detectPlatform, isDesktopPlatform, openInSystemApp, safeHomedir } from "../platform";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace-files";
@@ -81,7 +81,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       const sep = detectPlatform() === "windows" ? "\\" : "/";
       const baseDir = process.dataDir
         ? `${process.dataDir}${sep}artifacts-preview`
-        : `${detectPlatform() === "windows" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp"}${sep}stoa-artifacts-${Date.now().toString(36)}`;
+        : `${detectPlatform() === "windows" ? `${safeHomedir() || "C:\\Windows"}\\AppData\\Local\\Temp` : "/tmp"}${sep}stoa-artifacts-${Date.now().toString(36)}`;
       await fs.mkdir(baseDir, { recursive: true, mode: 0o700 });
       const randBytes = new Uint8Array(8);
       crypto.getRandomValues(randBytes);

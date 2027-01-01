@@ -2,9 +2,9 @@ import type { ShowNotice } from "../notice-duration";
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
 import { Share } from "nsh-extra";
-import os from "os";
 import { FileDialog } from "nsh/desktop";
 import { isInsideHome } from "../cli-backend";
+import { safeHomedir } from "../platform";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../inference/client";
 import { appServiceOf, CONNECTOR_CATALOG, type ConnectorCatalogEntry } from "../connectors";
 import {
@@ -149,7 +149,8 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     try {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;
-      if (!isInsideHome(picked, os.homedir())) {
+      const home = safeHomedir();
+      if (!home || !isInsideHome(picked, home)) {
         showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }), true);
         return;
       }

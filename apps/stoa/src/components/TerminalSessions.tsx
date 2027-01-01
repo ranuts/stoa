@@ -1,5 +1,5 @@
 import type { TerminalSessionList } from "@stoa/core/protocol";
-import { cleanup, computed, effect, keyboardFrame, keymap, Scroll, signal, Text, View, type Signal } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { isMobilePlatform } from "../platform";
@@ -38,6 +38,7 @@ export function TerminalSessions(props: TerminalSessionsProps) {
         onClose={props.onClose}
         closeLabel={L("common.close")}
         titleLabel={() => L("terminal.title")}
+        respectKeyboard
         sheetClass={`w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2 ${
           isLong() ? "h-11/12" : "max-h-11/12"
         }`}
@@ -81,10 +82,7 @@ function TerminalList(props: TerminalSessionsProps & { query: Signal<string>; is
   });
 
   return (
-    <View
-      class={`${isLong() ? "flex-1" : "shrink min-h-0"} flex-col gap-2`}
-      style={isPhone ? { paddingBottom: keyboardFrame().height } : {}}
-    >
+    <View class={`${isLong() ? "flex-1" : "shrink min-h-0"} flex-col gap-2`}>
       <View class="px-2 pt-1 flex-col gap-0.5">
         <Text class="text-base font-medium text-foreground">{L("terminal.title")}</Text>
         <Text class="text-xs leading-5 text-muted-foreground">{L("terminal.desc")}</Text>

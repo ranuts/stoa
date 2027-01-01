@@ -1,7 +1,6 @@
 import * as fs from "fs/promises";
-import os from "os";
 import process, { spawn } from "process";
-import { detectPlatform } from "../../platform";
+import { detectPlatform, safeHomedir } from "../../platform";
 import { executeUnifiedWebSearch, hasAnySearchProvider } from "../../search-registry";
 import { fetchWebPage, type CloudSearchConfig } from "../../web";
 import {
@@ -206,12 +205,46 @@ function someNames(names: string[]): string {
 }
 
 function hasNestedQuantifierRisk(pattern: string): boolean {
-  // Reject classic catastrophic-backtracking patterns like (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+, ((a+))+
-  return (
-    /\([^()]*[+*][^()]*\)\s*[+*{]/.test(pattern) ||
-    /\([^()]*\|[^()]*\)\s*[+*{]/.test(pattern) ||
-    /\([^()]*\{[0-9,]+\}[^()]*\)\s*[+*{]/.test(pattern)
-  );
+  // Reject nested quantifiers / quantified alternations at arbitrary paren depth,
+  // e.g. (a+)+, ((a)+)+, (a+(?:b))+, ([a-z]+){2,}, (a|aa)+
+  const stack: Array<{ hasQuantifierOrAlt: boolean }> = [];
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifierOrAlt: false });
+      continue;
+    }
+    if (ch === ")") {
+      const group = stack.pop();
+      if (!group) continue;
+      let j = i + 1;
+      while (j < pattern.length && /\s/.test(pattern[j])) j++;
+      const next = pattern[j];
+      const quantified = next === "+" || next === "*" || next === "{";
+      if (quantified && group.hasQuantifierOrAlt) return true;
+      if (stack.length > 0 && (quantified || group.hasQuantifierOrAlt)) {
+        stack[stack.length - 1].hasQuantifierOrAlt = true;
+      }
+      continue;
+    }
+    if (stack.length > 0 && (ch === "+" || ch === "*" || ch === "|" || ch === "{")) {
+      stack[stack.length - 1].hasQuantifierOrAlt = true;
+    }
+  }
+  return false;
 }
 
 async function readClipboardCrossPlatform(
@@ -309,13 +342,7 @@ export async function executeLocalTool(
           arch: process.arch,
           workspaceDir: workspaceDir || null,
           now: new Date().toISOString(),
-          home: (() => {
-            try {
-              return os.homedir();
-            } catch {
-              return null;
-            }
-          })(),
+          home: safeHomedir() || null,
         });
 
       case "calculate": {
@@ -731,6 +758,10 @@ export async function executeLocalTool(
         const oldStr = String(args.old_str ?? "");
         const newStr = String(args.new_str ?? "");
         if (!oldStr) return "Error: old_str must be non-empty";
+        const st = await fs.stat(realPath);
+        if (st.size > MAX_READ_TEXT_FILE_BYTES) {
+          return `Error: file is ${(st.size / (1024 * 1024)).toFixed(1)} MB, exceeding the 4 MB limit for edit_file`;
+        }
         const current = await fs.readFile(realPath, "utf8");
         if (!current.includes(oldStr)) {
           return `Error: old_str not found in ${realPath}. Read the file first to copy exact lines.`;
@@ -789,7 +820,8 @@ export async function executeLocalTool(
                 }
               };
               // The app's own folder is hidden from the command, and a shell complains when it starts there
-              const child = spawn(spec.bin, spec.args, { lines: true, cwd: os.homedir() });
+              const homeCwd = safeHomedir() || undefined;
+              const child = spawn(spec.bin, spec.args, { lines: true, ...(homeCwd ? { cwd: homeCwd } : {}) });
               activeProc = child;
               const timer = setTimeout(() => {
                 hasEnded = true;

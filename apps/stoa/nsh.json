@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.6",
-  "build": 24,
+  "version": "0.1.7",
+  "build": 25,
   "updater": {
     "url": "https://stoa.chaxus.com/ota/latest.json",
     "publicKey": "ywwKWSS4z6b7HcBb7gSywM/u9SrIyQaGGC+97DC1TPU=",
@@ -16,6 +16,20 @@
   "schemes": [
     "stoa"
   ],
+  "android": {
+    "usesCleartextTraffic": true,
+    "permissions": [
+      "android.permission.REQUEST_INSTALL_PACKAGES"
+    ]
+  },
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "Stoa uses your local network to connect to Stoa running on your computer over Wi-Fi.",
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      }
+    }
+  },
   "singleInstance": true,
   "fileTypes": [
     {
@@ -248,8 +262,7 @@
         "camera",
         "photos",
         "share",
-        "speech",
-        "push"
+        "speech"
       ]
     }
   }

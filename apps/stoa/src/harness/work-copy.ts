@@ -1,9 +1,8 @@
 import { createWorkCopies } from "@stoa/core/work-copy";
 import * as fs from "fs/promises";
-import os from "os";
 import { run } from "process";
 import { escapePsSingle } from "../keychain";
-import { detectPlatform, userProgramEnv } from "../platform";
+import { detectPlatform, safeHomedir, userProgramEnv } from "../platform";
 
 export { folderInCopy, type MergeResult, type Project } from "@stoa/core/work-copy";
 
@@ -35,7 +34,7 @@ export function runWindowsProgramWithEnv(
 }
 
 export const workCopies = createWorkCopies({
-  homeDir: os.homedir(),
+  homeDir: safeHomedir(),
   git: async (args, env) => {
     if (detectPlatform() === "windows") {
       return runWindowsProgramWithEnv("git.exe", args, env, { timeoutMs: GIT_TIMEOUT_MS });

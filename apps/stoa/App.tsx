@@ -1,5 +1,4 @@
 import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
-import os from "os";
 import { Application, FileDialog, Window } from "nsh/desktop";
 import {
   BackHandler,
@@ -108,6 +107,7 @@ import {
   isDesktopPlatform,
   isMobilePlatform,
   quickAskShortcutLabel,
+  safeHomedir,
 } from "./src/platform";
 import {
   hydrateNotifications,
@@ -355,6 +355,11 @@ function App() {
       // Z_LAYER.PAGE (40)
       if (computerPageOpen()) {
         computerPageOpen.set(false);
+        return true;
+      }
+      // Active voice dictation: Back cancels recording instead of exiting the app
+      if (voiceRecording()) {
+        void handleCancelVoice();
         return true;
       }
       // Z_LAYER.POPOVER / Z_LAYER.SIDEBAR (30)
@@ -1178,7 +1183,7 @@ function App() {
               const threadId = store.activeSessionId();
               void takeCameraPhoto().then((res) => {
                 if (res.status === "ok") {
-                  store.pendingImages.update((list) => [...list, res.image].slice(0, 4), threadId);
+                  attachImages([res.image], threadId);
                 } else if (res.status === "denied") {
                   showNotice(tr(store.locale(), "composer.cameraDenied"), true);
                 } else if (res.status === "unavailable") {
@@ -1431,7 +1436,8 @@ function App() {
   async function pickTaskFolder(): Promise<string | null> {
     const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder }).catch(() => null);
     if (!picked) return null;
-    if (isInsideHome(picked, os.homedir())) return picked;
+    const home = safeHomedir();
+    if (home && isInsideHome(picked, home)) return picked;
     showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }), true);
     return null;
   }
@@ -1688,7 +1694,11 @@ function App() {
       {/* Main Column */}
       <View
         class="flex-1 flex-col min-w-0 bg-background relative"
-        style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+        style={{
+          paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+          paddingLeft: safeArea().left,
+          paddingRight: safeArea().right,
+        }}
         onPanEnd={
           mobile
             ? (e) => {

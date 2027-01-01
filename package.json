@@ -1,6 +1,6 @@
 {
   "name": "stoa",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Local-first native AI workbench across macOS, Windows, Linux, Android, iOS & Web — unifying local GGUF/MLX models, official CLIs (Claude/Codex/Antigravity), parallel Git work-copy agents, and an E2EE Mobile Companion with lock-screen remote desktop.",
   "homepage": "https://stoa.chaxus.com",
   "license": "MIT",

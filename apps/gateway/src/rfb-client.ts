@@ -753,7 +753,7 @@ export class LocalRfbClient {
         if (!this.hasFullFrame) {
           throw new RfbError("timeout", "RFB server did not deliver an initial framebuffer");
         }
-        return { width: this.width, height: this.height, bgra: Buffer.alloc(0), rev: this.frameRev, changed: false };
+        return { width: this.width, height: this.height, bgra: this.bgra, rev: this.frameRev, changed: false };
       } catch (err) {
         this.disconnect();
         throw err;

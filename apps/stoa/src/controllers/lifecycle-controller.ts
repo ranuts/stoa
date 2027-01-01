@@ -357,6 +357,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (isUnsaved) lastSaveFailureNoticeAt = now;
     showNotice(tr(store.locale(), STORAGE_NOTICES[problem], { title }));
   });
+  cleanup(() => onStorageProblem(null));
 
   // 3. Debounced persistence, checkpointed at a fixed pace during long agent turns
   effect(() => {
@@ -628,7 +629,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     restore: restoreKvSlot,
     remove: (filename) => fs.unlink(`${process.dataDir}/kv-slots/${filename}`),
   });
-  if (desktop) onThreadDeleted((id) => void kvSlots.forget(id));
+  if (desktop) {
+    onThreadDeleted((id) => void kvSlots.forget(id));
+    cleanup(() => onThreadDeleted(null));
+  }
   let lastKvSessionId: string | null = null;
   let lastKvSessionHadMessages = false;
   effect(() => {

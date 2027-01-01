@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import { Storage } from "nsh";
 import os from "os";
 import process, { run, spawn } from "process";
-import { detectPlatform } from "./platform";
+import { detectPlatform, safeHomedir } from "./platform";
 
 const SERVICE = "com.chaxus.stoa";
 const ACCOUNT = "cloud-api-key";
@@ -82,7 +82,7 @@ function accountName(providerId?: string): string {
 }
 
 function windowsSecretPath(providerId?: string): string {
-  const base = process.dataDir ?? `${os.homedir()}/AppData/Local/Stoa`;
+  const base = process.dataDir ?? `${safeHomedir()}/AppData/Local/Stoa`;
   return `${base}/${accountName(providerId)}.dpapi`;
 }
 

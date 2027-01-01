@@ -665,9 +665,9 @@ export async function loadPersistedState(
       new Set([...listed, ...deleted].map(safeThreadFile)),
     );
     markThreadsDeleted(deleted, true);
-    if (dataDir === process.dataDir) {
+    if (dataDir === process.dataDir && !writesBlocked) {
       for (const id of deleted) void deletePersistedThread(id);
-      void workCopies.removeCopiesOf(deleted).catch(() => undefined);
+      if (deleted.length > 0) void workCopies.removeCopiesOf(deleted).catch(() => undefined);
     }
     if (threads.length === 0 && recovered.length === 0) {
       if (hasIndexFile && parsed.settings) {

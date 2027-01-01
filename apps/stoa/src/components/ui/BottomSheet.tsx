@@ -1,4 +1,4 @@
-import { createMotion, safeArea, View, type JSX } from "nsh";
+import { createMotion, keyboardFrame, safeArea, View, type JSX } from "nsh";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
 
 export interface BottomSheetProps {
@@ -11,6 +11,8 @@ export interface BottomSheetProps {
   backdropOpacity?: "light" | "medium";
   showHandle?: boolean;
   minBottomPad?: number;
+  /** Lifts bottom padding with the on-screen keyboard instead of stacking duplicate keyboard insets. */
+  respectKeyboard?: boolean;
   /** Optional header rendered inside the top swipe-to-dismiss zone (separate from scrollable body). */
   header?: JSX.Element;
   children?: JSX.Element | JSX.Element[];
@@ -59,7 +61,9 @@ function SheetContent(props: BottomSheetProps) {
         }
         style={{
           ...rise.style,
-          paddingBottom: Math.max(safeArea().bottom, minBottom),
+          paddingBottom: props.respectKeyboard
+            ? Math.max(keyboardFrame().height, safeArea().bottom, minBottom)
+            : Math.max(safeArea().bottom, minBottom),
         }}
         onPress={() => {}}
       >

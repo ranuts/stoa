@@ -143,8 +143,8 @@ async function readLiveFeed(): Promise<LiveFeed> {
   const [manifest, sig] = await Promise.all([download("latest.json"), download("latest.json.sig")]);
   if (!manifest) return abort(`No live feed at ${baseUrl}: its build number is needed to go on from.`);
   const pubKey = nshJson.updater?.publicKey;
-  if (pubKey && sig && !verifyManifestSignature(manifest, sig, pubKey)) {
-    abort(`Live feed signature mismatch at ${baseUrl}/latest.json.sig against nsh.json updater.publicKey.`);
+  if (pubKey && (!sig || !verifyManifestSignature(manifest, sig, pubKey))) {
+    abort(`Live feed signature missing or invalid at ${baseUrl}/latest.json.sig against nsh.json updater.publicKey.`);
   }
   const live = JSON.parse(new TextDecoder().decode(manifest)) as LiveFeed;
   if (live.id !== nshJson.id || !Number.isSafeInteger(live.package?.build)) {

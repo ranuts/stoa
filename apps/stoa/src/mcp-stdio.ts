@@ -1,12 +1,13 @@
 import * as fs from "fs/promises";
-import os from "os";
 import { spawn, type ChildProcess } from "process";
+import pkg from "../package.json";
 import type { OpenAIToolDef } from "./harness";
 import { cancelledNotice, MAY_HAVE_RUN } from "./mcp";
 import { extractJsonArray } from "ranlexer/stream";
 import {
   detectPlatform,
   nvmBinDirs,
+  safeHomedir,
   userProgramEnv,
   windowsLauncher,
   type StoaPlatform,
@@ -233,19 +234,22 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
   // so the spawned Node child process never hits macOS TCC EPERM reading Chrome's container.
   const connectArgs: string[] = ["--autoConnect"];
   try {
-    const activePortPath = `${os.homedir()}/Library/Application Support/Google/Chrome/DevToolsActivePort`;
-    const raw = (await fs.readFile(activePortPath, "utf8")).trim();
-    const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
-    const port = Number(lines[0]);
-    const wsPath = lines[1];
-    if (
-      Number.isInteger(port) &&
-      port > 0 &&
-      port <= 65535 &&
-      wsPath &&
-      isSafeWsPath(wsPath)
-    ) {
-      connectArgs.splice(0, connectArgs.length, "--wsEndpoint", `ws://127.0.0.1:${port}${wsPath}`);
+    const home = safeHomedir();
+    if (home) {
+      const activePortPath = `${home}/Library/Application Support/Google/Chrome/DevToolsActivePort`;
+      const raw = (await fs.readFile(activePortPath, "utf8")).trim();
+      const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+      const port = Number(lines[0]);
+      const wsPath = lines[1];
+      if (
+        Number.isInteger(port) &&
+        port > 0 &&
+        port <= 65535 &&
+        wsPath &&
+        isSafeWsPath(wsPath)
+      ) {
+        connectArgs.splice(0, connectArgs.length, "--wsEndpoint", `ws://127.0.0.1:${port}${wsPath}`);
+      }
     }
   } catch {
     // Fall back to --autoConnect
@@ -315,7 +319,7 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
       {
         protocolVersion: "2025-03-26",
         capabilities: {},
-        clientInfo: { name: "Stoa", version: "0.1.0" },
+        clientInfo: { name: "Stoa", version: pkg.version },
       },
       12_000,
     );

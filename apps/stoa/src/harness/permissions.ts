@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import { spawn } from "process";
-import { isDesktopPlatform } from "../platform";
+import { isDesktopPlatform, safeHomedir } from "../platform";
 
 export type PermissionId =
   | "chrome_data"
@@ -47,7 +47,8 @@ export async function checkSystemPermissions(
   workspaceDir?: string,
 ): Promise<SystemPermissionStatus[]> {
   if (!isDesktopPlatform()) return [];
-  const home = os.homedir();
+  const home = safeHomedir();
+  if (!home) return [];
 
   // 1. Chrome DevToolsActivePort (Chrome MCP auto-connect)
   let chromeStatus: PermissionState = "unknown";

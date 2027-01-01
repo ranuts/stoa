@@ -1,5 +1,5 @@
 import { shortTime } from "../short-time";
-import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
+import { cleanup, colorScheme, computed, effect, Image, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
@@ -410,7 +410,7 @@ export function Sidebar(props: SidebarProps) {
       {/* Paired computer, notifications and settings */}
       <View
         class="p-2.5 border-t border-sidebar-border flex-col gap-2"
-        style={{ paddingBottom: Math.max(safeArea().bottom, 12) }}
+        style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 12) }}
       >
         <If when={otaState() === "ready" && Boolean(otaReadyInfo())}>
           <View

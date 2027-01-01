@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
-import { detectPlatform, findJsRuntime, type StoaPlatform, toUnixExecCommand } from "./platform";
+import { detectPlatform, findJsRuntime, safeHomedir, type StoaPlatform, toUnixExecCommand } from "./platform";
 
 export type CpuArch = "arm64" | "x64";
 export type GpuBackend = "metal" | "cuda" | "vulkan" | "cpu";
@@ -535,10 +535,11 @@ export function engineCommand(
 
 function llamaServerPaths(platform: StoaPlatform): string[] {
   if (platform === "windows") return [`${getRuntimeBinDir()}/llama-server.exe`, "llama-server.exe"];
+  const home = safeHomedir();
   return [
     `${getRuntimeBinDir()}/llama-server`,
     "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
-    `${os.homedir()}/Applications/Stoa.app/Contents/Resources/bin/llama-server`,
+    ...(home ? [`${home}/Applications/Stoa.app/Contents/Resources/bin/llama-server`] : []),
     "/opt/homebrew/bin/llama-server",
     "/usr/local/bin/llama-server",
     "/usr/bin/llama-server",

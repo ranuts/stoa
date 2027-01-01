@@ -426,7 +426,12 @@ export function isVoiceRecording(): boolean {
   return activeRecorder !== null;
 }
 
+let warmWhisperGen = 0;
+
 export function stopWarmWhisperServer(preserveStarting = false): void {
+  if (!preserveStarting) {
+    warmWhisperGen++;
+  }
   if (warmWhisperIdleTimer) {
     clearTimeout(warmWhisperIdleTimer);
     warmWhisperIdleTimer = null;
@@ -469,6 +474,7 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
     return warmWhisperStarting;
   }
 
+  const myGen = ++warmWhisperGen;
   let startPromise: Promise<boolean> | null = null;
   startPromise = (async (): Promise<boolean> => {
     const isWin = detectPlatform() === "windows";
@@ -483,7 +489,7 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       ],
       ["--help"],
     );
-    if (!serverBin) return false;
+    if (!serverBin || myGen !== warmWhisperGen) return false;
 
     stopWarmWhisperServer(true);
     // Refuse warm server if an unrelated local service already occupies WHISPER_SERVER_PORT
@@ -493,7 +499,7 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       () => true,
       () => false,
     );
-    if (portOccupied) return false;
+    if (portOccupied || myGen !== warmWhisperGen) return false;
     try {
       const command = toSpawnCommand(serverBin, [
         "-m",
@@ -506,6 +512,10 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
         String(WHISPER_SERVER_PORT),
       ]);
       const child = spawn(command.cmd, command.args, { lines: true });
+      if (myGen !== warmWhisperGen) {
+        try { child.kill(); } catch { /* ignore */ }
+        return false;
+      }
       warmWhisperServer = child;
       warmWhisperModelPath = modelPath;
       warmWhisperReady = false;

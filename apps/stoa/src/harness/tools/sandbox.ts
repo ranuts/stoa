@@ -1,7 +1,6 @@
 import * as fs from "fs/promises";
-import os from "os";
 import process from "process";
-import { detectPlatform } from "../../platform";
+import { detectPlatform, safeHomedir } from "../../platform";
 import { maskSecretsForCloud } from "../../secret-mask";
 import { tokenizeTs } from "ranlexer/ts";
 import type { RiskReasonCode } from "./registry";
@@ -380,8 +379,8 @@ export function resolveToolPath(rawPath: string, workspaceDir?: string): string 
   const p = rawPath.trim();
   if (!p) return "";
   if (p.startsWith("~")) {
-    const home = os.homedir();
-    return normalizePosixPath(`${home}${p.slice(1)}`);
+    const home = safeHomedir();
+    return home ? normalizePosixPath(`${home}${p.slice(1)}`) : normalizePosixPath(p);
   }
   if (p.startsWith("/")) return normalizePosixPath(p);
   if (p.length >= 3 && p[1] === ":" && (p[2] === "\\" || p[2] === "/")) {
@@ -448,7 +447,8 @@ export const SENSITIVE_HOME_REL_PATHS = [
 ] as const;
 
 /** The path as the sandbox writes it if it hides it from commands, else null. */
-export function hiddenCredentialPath(filePath: string, home = os.homedir()): string | null {
+export function hiddenCredentialPath(filePath: string, home = safeHomedir()): string | null {
+  if (!home) return null;
   const homeDir = normalizePosixPath(home);
   const segments = normalizePosixPath(filePath).split("/");
   const names = segments.map(foldPath);
@@ -491,7 +491,9 @@ export const AI_STARTUP_DIRS = [".claude", ".codex", ".gemini", ".cursor", ".vsc
 export function runsLater(filePath: string): boolean {
   const path = foldPath(normalizePosixPath(filePath));
   if (/(?:^|\/)\.git(?:\/|$)/.test(path) || AI_STARTUP_RE.test(path)) return true;
-  const home = foldPath(normalizePosixPath(os.homedir()));
+  const rawHome = safeHomedir();
+  if (!rawHome) return false;
+  const home = foldPath(normalizePosixPath(rawHome));
   return HOME_STARTUP_PATHS.some((rel) => {
     const startup = `${home}/${foldPath(rel)}`;
     return path === startup || path.startsWith(`${startup}/`);

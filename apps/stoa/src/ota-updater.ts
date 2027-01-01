@@ -2,6 +2,7 @@ import type { ShowNotice } from "./notice-duration";
 import { batch, signal } from "nsh";
 import {
   checkForPackage,
+  checkForUpdate,
   downloadPackage,
   promptForUpdate,
   restartToPackage,
@@ -189,12 +190,14 @@ export async function checkAndDownloadOta(opts: {
     }
 
     if (!opts.quiet) {
-      let promptFailed = false;
-      await promptForUpdate({ locale: bcp47, quiet: false }).catch(() => {
-        promptFailed = true;
-      });
+      const appUpdate = await checkForUpdate({ locale: bcp47 });
+      if (appUpdate) {
+        await promptForUpdate({ locale: bcp47, quiet: false });
+        otaState.set("idle");
+        return "idle";
+      }
       otaState.set("up-to-date");
-      if (!promptFailed) opts.onNotice(tr(opts.locale, "ota.upToDate"));
+      opts.onNotice(tr(opts.locale, "ota.upToDate"));
     } else {
       otaState.set("up-to-date");
     }

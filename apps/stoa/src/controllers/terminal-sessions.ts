@@ -1,9 +1,9 @@
 import type { ShowNotice } from "../notice-duration";
 import { batch } from "nsh";
-import os from "os";
 import type { TerminalSession } from "@stoa/core/protocol";
 import { type CliAgentId, isInsideHome } from "../cli-backend";
 import { tr } from "../i18n";
+import { safeHomedir } from "../platform";
 import { markThreadsDeleted } from "../storage";
 import { makeSession, type AppStore } from "../store/useAppStore";
 import { terminalPrograms, type TerminalSource } from "../terminal-sessions";
@@ -59,7 +59,7 @@ export function createTerminalSessions(opts: {
   programs?: typeof terminalPrograms;
   homeDir?: string;
 }) {
-  const { store, programs = terminalPrograms, homeDir = os.homedir() } = opts;
+  const { store, programs = terminalPrograms, homeDir = safeHomedir() } = opts;
   const L = (key: Parameters<typeof tr>[1], params?: Record<string, string | number>) => tr(store.locale(), key, params);
   let sources = new Map<string, TerminalSource>();
   let listing: Promise<void> | null = null;
@@ -70,6 +70,7 @@ export function createTerminalSessions(opts: {
     store.sessions().find((s) => s.cliSessionIds?.[source.agent] === source.cliSessionId || s.id === source.id);
 
   function listed(found: TerminalSource[]): TerminalSource[] {
+    if (!homeDir) return [];
     return found
       .filter((s) => isInsideHome(s.folder, homeDir) && !s.folder.startsWith(`${homeDir}/.stoa/`))
       .flatMap((s) => {

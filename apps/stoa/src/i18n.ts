@@ -1,3 +1,4 @@
+import { locale as nativeLocale } from "nsh";
 import process from "process";
 import enCatalog from "../locales/en.json";
 import zhCatalog from "../locales/zh-CN.json";
@@ -67,7 +68,15 @@ export function normalizeLocale(raw?: string | null): Locale {
 }
 
 export function detectDefaultLocale(): Locale {
-  return normalizeLocale(process.env.LANG || process.env.LC_ALL || "");
+  const envLang = process.env.LANG || process.env.LC_ALL || "";
+  if (envLang) return normalizeLocale(envLang);
+  try {
+    const sys = nativeLocale();
+    if (sys) return normalizeLocale(sys);
+  } catch {
+    // Non-NSH runtime fallback
+  }
+  return "en";
 }
 
 /**
