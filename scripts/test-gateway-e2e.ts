@@ -20,6 +20,7 @@
  * The gateway runs under Bun, or under the program named as the argument: `bun scripts/test-gateway-e2e.ts node`.
  */
 import http from "node:http";
+import { rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -40,9 +41,21 @@ const generated = await Bun.file(GENERATED_FILE).text();
 assert(generated === (await generateGatewayScript()), "apps/stoa/src/gateway-script.ts is stale: run `bun apps/gateway/build.ts`");
 
 const runtime = process.argv[2] ?? process.execPath;
-const runtimeArgs = runtime === process.execPath ? ["-e"] : ["--input-type=module", "-e"];
-const spawnGateway = (script = EMBEDDED_GATEWAY_SCRIPT) =>
-  Bun.spawn([runtime, ...runtimeArgs, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+// Write scripts to temp .mjs files rather than `-e <script>` so bundles >128 KiB never hit Linux MAX_ARG_STRLEN (E2BIG).
+const scriptTmpDir = await mkdtemp(path.join(os.tmpdir(), "stoa-e2e-scripts-"));
+let scriptSeq = 0;
+process.on("exit", () => {
+  try {
+    rmSync(scriptTmpDir, { recursive: true, force: true });
+  } catch {
+    // ignore cleanup errors on exit
+  }
+});
+const spawnGateway = (script = EMBEDDED_GATEWAY_SCRIPT) => {
+  const file = path.join(scriptTmpDir, `gw-${++scriptSeq}.mjs`);
+  writeFileSync(file, script);
+  return Bun.spawn([runtime, file], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+};
 
 const token = "stoa-e2e-secret-token-123456";
 const companionToken = "stoa-e2e-companion-token-654321";

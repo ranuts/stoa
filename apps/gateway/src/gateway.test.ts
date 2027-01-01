@@ -1,5 +1,6 @@
 /** Runs the bundled gateway against stand-ins for the providers, for Screen Sharing and for the Mac's own programs. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -65,7 +66,10 @@ afterEach(() => stopGateway());
 
 async function startGateway(config: Partial<GatewayConfig> = {}, program = script, env: Record<string, string> = {}) {
   const port = 20000 + Math.floor(Math.random() * 9000);
-  const proc = Bun.spawn([process.execPath, "-e", program], {
+  const scriptDir = await mkdtemp(path.join(os.tmpdir(), "stoa-gw-test-script-"));
+  const scriptFile = path.join(scriptDir, "gateway.mjs");
+  writeFileSync(scriptFile, program);
+  const proc = Bun.spawn([process.execPath, scriptFile], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "inherit",
@@ -79,6 +83,7 @@ async function startGateway(config: Partial<GatewayConfig> = {}, program = scrip
     stopGateway = async () => {};
     proc.kill();
     await proc.exited;
+    rmSync(scriptDir, { recursive: true, force: true });
   };
   send({
     dataDir: "",

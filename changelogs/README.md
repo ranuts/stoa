@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [fix-linux-gateway-e2big](2027-01-01-fix-linux-gateway-e2big.md) | Execute large embedded JS runtime scripts (>64 KiB) via `.mjs` files on Linux/macOS to prevent `E2BIG` (`MAX_ARG_STRLEN`) in `spawnJsRuntime` and gateway E2E tests |
 | 2026-12-29 | [mobile-native-speech-to-text](2026-12-29-mobile-native-speech-to-text.md) | Integrate official `nsh-extra` (`speech`, `camera`, `share`) for Android/iOS: streaming Speech-to-Text with live preview & one-tap send, direct Camera capture in `+` menu, and native OS Share Sheet for messages & thread export |
 | 2026-12-31 | [holistic-audit-security-perf-ux-ui-and-nsh-extra](2026-12-31-holistic-audit-security-perf-ux-ui-and-nsh-extra.md) | Resolve holistic audit findings across Security/Privacy (nested `$(...)`/ReDoS, RFB owner & DH checks, APFS/bwrap sandbox, OAuth SSRF, compound MCP verbs, `reasoning_details` masking), Performance (RFB static-frame skip, `.live.json` sidecar, keyed stream cache, `computed()`/LRU/concurrent walk), UX/UI/A11y/Web, and pre-bundle OTA-ready `nsh-extra` features (`camera`, `photos`, `share`, `speech`, `push`) |
 | 2026-12-31 | [reachable-and-readable](2026-12-31-reachable-and-readable.md) | Keep a waiting request from closing off the rest of the phone app, offer a model that fits a computer with 8 GB, and let screen readers reach what is inside sheets and dialogs |

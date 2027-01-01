@@ -163,19 +163,20 @@ export function windowsLauncher(program: string, args: string[]): { cmd: string;
 }
 
 /**
- * How to run a script in Bun or Node. `script` is its source, except on Windows, where a
- * command line is too short for one and it is the path of a file.
+ * How to run a script in Bun or Node. `script` is its inline source unless `asFile` is true
+ * (always on Windows, and on Unix for large bundles that would exceed Linux's 128 KiB `MAX_ARG_STRLEN`).
  */
 export function jsRuntimeCommand(
   bin: string,
   script: string,
   platform: StoaPlatform = detectPlatform(),
+  asFile = platform === "windows",
 ): { cmd: string; args: string[] } {
   const isGranted = grantedRuntimes(platform).includes(bin);
   if (platform === "windows") {
     return isGranted ? { cmd: bin, args: [script] } : windowsLauncher(bin, [script]);
   }
-  const args = isBun(bin) ? ["-e", script] : ["--input-type=module", "-e", script];
+  const args = asFile ? [script] : isBun(bin) ? ["-e", script] : ["--input-type=module", "-e", script];
   return isGranted ? { cmd: bin, args } : { cmd: "/usr/bin/env", args: [bin, ...args] };
 }
 
@@ -285,13 +286,16 @@ export function onJsRuntimeMissing(describe: () => string): void {
 export async function spawnJsRuntime(script: string, find = findJsRuntime): Promise<ChildProcess> {
   const bin = await find();
   if (!bin) throw new Error(describeMissingRuntime());
+  const platform = detectPlatform();
+  // Linux caps a single argv entry at 128 KiB (MAX_ARG_STRLEN); run large scripts via a hashed .mjs file.
+  const useFile = platform === "windows" || script.length > 65_536;
   let source = script;
-  if (detectPlatform() === "windows") {
+  if (useFile) {
     const dir = `${getRuntimeBinDir()}/scripts`;
     await fs.mkdir(dir, { recursive: true });
     source = `${dir}/${(await sha256Hex(script)).slice(0, 16)}.mjs`;
     await fs.writeFile(source, script);
   }
-  const { cmd, args } = jsRuntimeCommand(bin, source);
+  const { cmd, args } = jsRuntimeCommand(bin, source, platform, useFile);
   return spawn(cmd, args, { lines: true, stdin: "pipe" });
 }
