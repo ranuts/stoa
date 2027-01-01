@@ -195,10 +195,12 @@ async function testRelay(): Promise<void> {
   // Set in a callback, which the compiler does not see
   let socket = null as Socket;
   const received: Message[] = [];
+  const relayHits: string[] = [];
   const relay = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(req, server) {
+      relayHits.push(`${req.method} ${new URL(req.url).pathname} upgrade=${req.headers.get("upgrade") ?? "-"}`);
       if (refusal) return Response.json({ error: { code: refusal, message: "no" } }, { status: 403 });
       if (new URL(req.url).pathname.endsWith("/status")) return Response.json({ ok: true });
       protocols = req.headers.get("Sec-WebSocket-Protocol") ?? "";
@@ -214,7 +216,12 @@ async function testRelay(): Promise<void> {
   });
   const key = generateE2eeKey();
   const start = (script?: string, dataDir = "") => {
-    const proc = spawnGateway(script);
+    const diagPreamble = `const __origFetch = globalThis.fetch;
+globalThis.fetch = async (...args) => {
+  try { return await __origFetch(...args); }
+  catch (e) { console.error("[e2e-fetch-err]", String(args[0]), e && e.stack ? e.stack : String(e), e && e.cause ? "cause=" + String(e.cause) : ""); throw e; }
+};\n`;
+    const proc = spawnGateway(diagPreamble + (script ?? EMBEDDED_GATEWAY_SCRIPT));
     let out = "";
     let err = "";
     void (async () => {
@@ -241,7 +248,10 @@ async function testRelay(): Promise<void> {
   let gateway = start();
   const until = async (done: () => boolean, what: string) => {
     for (let i = 0; i < 300 && !done(); i++) await Bun.sleep(50);
-    assert(done(), `${what} (stdout=${JSON.stringify(gateway.out().slice(-400))}, stderr=${JSON.stringify(gateway.err().slice(-400))})`);
+    assert(
+      done(),
+      `${what} (hits=${JSON.stringify(relayHits)}, stdout=${JSON.stringify(gateway.out().slice(-400))}, stderr=${JSON.stringify(gateway.err().slice(-800))})`,
+    );
   };
   const waiting = { pendingApproval: { id: "approval-9" }, sessions: [] };
   const events = () => received.filter((m) => m.type === "notify").map((m) => m.event);
