@@ -469,7 +469,7 @@ export class AcpClient {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
         },
-        clientInfo: { name: "stoa", version: "0.1.5" },
+        clientInfo: { name: "stoa", version: "0.1.6" },
       })
         .then((res) => {
           this.initialized = res as unknown as AcpInitializeResult;

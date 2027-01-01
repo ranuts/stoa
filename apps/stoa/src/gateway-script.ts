@@ -4366,7 +4366,7 @@ async function handleMcp(req, res) {
     reply({
       protocolVersion: "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "stoa-memory-mcp", version: "0.1.5" }
+      serverInfo: { name: "stoa-memory-mcp", version: "0.1.6" }
     });
   } else if (rpc.method === "ping") {
     reply({});

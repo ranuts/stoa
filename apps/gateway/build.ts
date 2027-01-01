@@ -12,7 +12,7 @@ export async function bundleGateway(): Promise<string> {
   const nshManifest = JSON.parse(
     await fs.readFile(path.join(import.meta.dir, "../stoa/nsh.json"), "utf8"),
   ) as { version?: string };
-  const appVersion = nshManifest.version || "0.1.5";
+  const appVersion = nshManifest.version || "0.1.6";
   const built = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "src/main.ts")],
     // Node and Bun both run the result; nothing here may use Bun's own API
