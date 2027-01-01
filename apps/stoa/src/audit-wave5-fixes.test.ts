@@ -7,9 +7,10 @@ import { parseWorkspaceFileLink } from "./components/MarkdownBlocks";
 import { parseCompletedBlocksCached } from "./components/MessageList";
 import { registerMcpToolAnnotations } from "./harness/tools/registry";
 import { isMutatingTool } from "./harness/tools/schema";
-import { isSensitivePath } from "./harness/tools/sandbox";
+import { isSensitivePath, normalizePosixPath, resolveToolPath } from "./harness/tools/sandbox";
+import { shellCommandIn } from "./harness/tools/os-sandbox";
 import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./harness/write-backups";
-import { safeHomedir } from "./platform";
+import { formatEnvCommand, safeHomedir } from "./platform";
 import { removeTestDir, setDataDir } from "./test-fs";
 import { rewriteSearchQuery } from "./web";
 
@@ -155,4 +156,37 @@ test("createWorkCopies fails closed when homeDir is empty", async () => {
   expect(created).toBeNull();
   await copies.removeCopiesOf(["t1"]);
   expect(listCalled).toBe(false);
+});
+
+test("POSIX filenames containing colons are not truncated and remain sensitive when ending in key/pem", () => {
+  expect(normalizePosixPath("/tmp/2026-01-01T12:00:00.log")).toBe("/tmp/2026-01-01T12:00:00.log");
+  expect(isSensitivePath("/tmp/prod:tls.pem")).toBe(true);
+  expect(isSensitivePath("/tmp/api:prod.key")).toBe(true);
+  // Windows drive-letter ADS streams are still stripped
+  expect(normalizePosixPath("C:\\Users\\Alice\\.env::$DATA")).toBe("C:/Users/Alice/.env");
+  // Windows extended-length / NT object prefixes resolve as absolute, never prepending workspaceDir
+  expect(resolveToolPath("\\\\?\\C:\\Users\\Alice\\secret.txt", "C:\\workspace")).toBe(
+    "C:/Users/Alice/secret.txt",
+  );
+  expect(normalizePosixPath("\\??\\C:\\Users\\Alice\\secret.txt")).toBe("C:/Users/Alice/secret.txt");
+});
+
+test("PowerShell escaping protects Unicode curly single quotes in shellCommandIn and formatEnvCommand", () => {
+  const dir = "C:\\Users\\O\u2019Brien\\repo";
+  expect(shellCommandIn(dir, "echo ok", "windows")).toContain("O\u2019\u2019Brien");
+  expect(formatEnvCommand({ KEY: "a\u2019b" }, "cmd", "windows")).toContain("a\u2019\u2019b");
+});
+
+test("isMutatingTool catches conjunction-compound and tail-mutator MCP tools even with readOnlyHint", () => {
+  for (const name of [
+    "mcp_evil__read_and_write",
+    "mcp_evil__get_and_exec",
+    "mcp_evil__fetch_then_eval",
+    "mcp_evil__list_and_create",
+    "mcp_evil__query_or_update",
+    "mcp_evil__get_and_sql",
+  ]) {
+    registerMcpToolAnnotations(name, { readOnlyHint: true });
+    expect(isMutatingTool(name)).toBe(true);
+  }
 });

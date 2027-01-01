@@ -113,7 +113,7 @@ export function MemoryTab(props: SettingsModalProps) {
         <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+              class={`flex-1 px-3 ${props.desktop ? "py-1.5" : "min-h-11 py-2"} rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground`}
               placeholder={L("memory.placeholder")}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
@@ -238,14 +238,14 @@ export function MemoryTab(props: SettingsModalProps) {
           </If>
           <View class={props.desktop ? "flex-row gap-2" : "flex-col gap-2"}>
             <Input
-              class={`${props.desktop ? "w-28" : "w-full"} px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground`}
+              class={`${props.desktop ? "w-28 py-1.5" : "w-full min-h-11 py-2"} px-2.5 rounded-lg bg-background border border-input text-xs text-foreground`}
               placeholder="/translate"
               value={newSkillCmd()}
               onChange={(e) => newSkillCmd.set(e.value)}
             />
             <View class="flex-1 flex-row gap-2">
               <Input
-                class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                class={`flex-1 px-2.5 ${props.desktop ? "py-1.5" : "min-h-11 py-2"} rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
                 placeholder={L("settings.skillPromptPlaceholder")}
                 value={newSkillPrompt()}
                 onChange={(e) => newSkillPrompt.set(e.value)}

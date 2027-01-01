@@ -238,6 +238,10 @@
       html:not([data-ran-theme="light"]) .c-theme-btn .ico-sun { display: block; }
       html:not([data-ran-theme="light"]) .c-theme-btn .ico-moon { display: none; }
     }
+    @media (hover: none), (max-width: 640px) {
+      .c-ico-btn,
+      .c-lang-btn { min-width: 44px; min-height: 44px; }
+    }
     @media (max-width: 640px) {
       :root { --gutter: 20px; }
       .c-hide-sm { display: none !important; }

@@ -1206,6 +1206,7 @@ function runAction(act: string): void {
       break;
     case "open-cmd":
       if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
+      modelMenuOpen = false;
       cmdOpen = true;
       cmdQuery = "";
       cmdActiveIdx = 0;
@@ -1320,12 +1321,13 @@ function runAction(act: string): void {
       break;
     case "clear-all":
       if (window.confirm(COPY[lang].deleteConfirm)) {
-        settingsOpen = false;
+        discardUnsavedSettingsIfOpen();
         syncActiveThread();
         deleteThreads(
           threads.map((t) => t.id),
           COPY[lang].deletedAll,
         );
+        restoreModalFocus();
       }
       break;
   }
@@ -1366,6 +1368,7 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "k") {
     e.preventDefault();
     if (!cmdOpen && !settingsOpen) modalReturnFocusSelector = captureReturnFocusSelector();
+    modelMenuOpen = false;
     cmdOpen = !cmdOpen;
     cmdQuery = "";
     cmdActiveIdx = 0;
@@ -1388,6 +1391,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (mod && e.key === ",") {
     e.preventDefault();
+    modelMenuOpen = false;
     if (settingsOpen) {
       discardUnsavedSettingsIfOpen();
     } else {

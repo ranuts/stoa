@@ -75,7 +75,11 @@ export function createReplyActions(opts: {
   /** Puts one file, or all of them, back as they were, and returns what to tell the user. */
   async function undo(sessionId: string, messageId: string, path?: string): Promise<Told> {
     const lockKey = `${messageId}:${path ?? "*"}`;
-    if (undoing.has(lockKey) || (path !== undefined && undoing.has(`${messageId}:*`))) {
+    if (
+      undoing.has(lockKey) ||
+      (path !== undefined && undoing.has(`${messageId}:*`)) ||
+      (path === undefined && [...undoing].some((k) => k.startsWith(`${messageId}:`)))
+    ) {
       return failure("commit.stillRunning");
     }
     undoing.add(lockKey);

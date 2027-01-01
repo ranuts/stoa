@@ -4,6 +4,7 @@ import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../harness/h
 import { getToolDescriptor } from "../harness/tools/registry";
 import { isExternalTool, toolDisplayName } from "../harness/tools/schema";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { isDesktopPlatform } from "../platform";
 import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";
 import { Icon, type IconName } from "./Icon";
@@ -217,7 +218,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               };
               return (
                 <View class="flex-col">
-                  <View class="px-2 py-1 rounded-md hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors">
+                  <View class={`px-2 ${isDesktopPlatform() ? "py-1" : "min-h-11 py-2"} rounded-md hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors`}>
                     <View
                       role="button"
                       accessibilityLabel={`${desc().verb}${desc().summary ? ` ${desc().summary}` : ""} (${statusTone()})`}

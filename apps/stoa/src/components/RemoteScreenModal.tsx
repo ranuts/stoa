@@ -6,10 +6,12 @@ import {
   effect,
   Image,
   keyboardFrame,
+  lifecycle,
   safeArea,
   Scroll,
   signal,
   Text,
+  untracked,
   View,
 } from "nsh";
 import { Dialog, Input } from "nsh/base";
@@ -264,8 +266,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const isOpen = props.open();
     const cfg = props.remoteConfig();
     const isLive = liveMode();
+    const isActive = lifecycle() === "active";
     const isConnected = props.remoteConnected ? props.remoteConnected() : true;
-    if (!isOpen || !cfg) {
+    if (!isOpen || !cfg || !isActive) {
       return;
     }
 
@@ -292,7 +295,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         if (keepAliveTimer) clearInterval(keepAliveTimer);
         unsub();
         // Avoid sending a trailing stop when transitioning straight into a new live session
-        if (!props.open() || !liveMode()) {
+        if (!props.open() || !liveMode() || lifecycle() !== "active") {
           enqueueScreenControl(cfg, "stop");
         }
       });
@@ -302,17 +305,28 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     // LAN Wi-Fi direct mode: fetch 1 snapshot on open; only poll if user enables Live mode
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastHash = untracked(() => frame()?.hash ?? "");
+    const startedAt = Date.now();
+    const LAN_IDLE_PAUSE_MS = 180_000;
     const pullOnce = async () => {
       if (cancelled) return;
       try {
-        const next = await fetchRemoteScreenFrame(cfg);
-        if (!cancelled && (next.dataUrl || next.error)) {
-          applyFrame(next);
+        const next = await fetchRemoteScreenFrame(cfg, lastHash || undefined);
+        if (!cancelled) {
+          if (next.hash) lastHash = next.hash;
+          if (!next.unchanged && (next.dataUrl || next.error)) {
+            applyFrame(next);
+          }
         }
       } catch (err) {
         if (!cancelled) showFrameError(err);
       }
       if (!cancelled && isLive) {
+        if (Date.now() - startedAt >= LAN_IDLE_PAUSE_MS) {
+          pausedByHost = true;
+          liveMode.set(false);
+          return;
+        }
         timer = setTimeout(() => void pullOnce(), 800);
       }
     };
@@ -419,7 +433,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const cfg = props.remoteConfig();
     if (!cfg) return;
     if (isRelayRoomUrl(cfg.url)) {
-      void sendRemoteScreenControl(cfg, "snapshot").catch(showFrameError);
+      enqueueScreenControl(cfg, "snapshot", showFrameError);
     } else {
       void fetchRemoteScreenFrame(cfg)
         .then((next) => {

@@ -128,11 +128,34 @@ const CHANGING_VERBS = new Set(
   ),
 );
 
+const UNAMBIGUOUS_MUTATING_TAIL_VERBS = new Set([
+  "exec",
+  "execute",
+  "eval",
+  "evaluate",
+  "write",
+  "upsert",
+  "bash",
+  "shell",
+  "sql",
+  "spawn",
+]);
+
 function hasCompoundMutatingVerb(name: string): boolean {
+  const words = splitToolWords(name);
+  const hasConjunctionMutator = words.some(
+    (w, i) =>
+      i >= 2 &&
+      (words[i - 1] === "and" || words[i - 1] === "then" || words[i - 1] === "or") &&
+      (CHANGING_VERBS.has(w) || DESTRUCTIVE_VERBS.has(w)),
+  );
+  const hasTailMutator = words.length >= 2 && words.slice(1).some((w) => UNAMBIGUOUS_MUTATING_TAIL_VERBS.has(w));
   return (
     hasEmbeddedActionVerb(name, CHANGING_VERBS) ||
     hasEmbeddedActionVerb(name, DESTRUCTIVE_VERBS) ||
-    hasUnambiguousDestructiveSegment(name)
+    hasUnambiguousDestructiveSegment(name) ||
+    hasConjunctionMutator ||
+    hasTailMutator
   );
 }
 

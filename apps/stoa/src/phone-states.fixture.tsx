@@ -57,27 +57,29 @@ function App() {
         onNewThread={nothing}
       />
       <If when={isListOpen()}>
-        <Sidebar
-          t={t}
-          locale={locale}
-          sessions={() => list}
-          activeSessionId={() => "read"}
-          activity={() => ({ runningIds: ["works"], queuedIds: [], needsUserIds: ["asks"] })}
-          {...connection}
-          hiddenThreads={() => 7}
-          onOpenComputer={nothing}
-          onOpenSearch={() => isSearchOpen.set(true)}
-          onOpenTerminal={nothing}
-          hasTerminal={() => true}
-          onNewThread={nothing}
-          onSelectSession={nothing}
-          onDeleteSession={nothing}
-          onRenameSession={nothing}
-          onTogglePinSession={nothing}
-          onExportSession={nothing}
-          onOpenSettings={nothing}
-          readOnly={() => true}
-        />
+        <View class="absolute inset-0 flex-row z-30">
+          <Sidebar
+            t={t}
+            locale={locale}
+            sessions={() => list}
+            activeSessionId={() => "read"}
+            activity={() => ({ runningIds: ["works"], queuedIds: [], needsUserIds: ["asks"] })}
+            {...connection}
+            hiddenThreads={() => 7}
+            onOpenComputer={nothing}
+            onOpenSearch={() => isSearchOpen.set(true)}
+            onOpenTerminal={nothing}
+            hasTerminal={() => true}
+            onNewThread={nothing}
+            onSelectSession={nothing}
+            onDeleteSession={nothing}
+            onRenameSession={nothing}
+            onTogglePinSession={nothing}
+            onExportSession={nothing}
+            onOpenSettings={nothing}
+            readOnly={() => true}
+          />
+        </View>
       </If>
       <MessageList
         t={t}

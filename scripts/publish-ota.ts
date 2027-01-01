@@ -233,7 +233,7 @@ if (new Set(versions.map((v) => v.version)).size > 1) {
 
 // The oldest nsh that has the APIs the source uses, as in package.json `engines`. Installed apps
 // with an older runtime are not offered the update.
-const minNsh = "0.11.1";
+const minNsh = "0.12.0";
 const nshVersion = capture(["nsh", "--version"]).split(/\s+/)[1] ?? "";
 if (!/^\d+\.\d+\.\d+/.test(nshVersion) || Bun.semver.order(nshVersion, minNsh) < 0) {
   abort(`Refusing to sign: needs nsh ${minNsh} or newer, found ${nshVersion || "none"}.`);

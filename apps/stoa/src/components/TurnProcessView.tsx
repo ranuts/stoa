@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, Scroll, Text, View, signal } from "nsh";
 import { parseContentBlocks } from "@stoa/core/markdown";
 import { tr, type Locale, type UiStrings } from "../i18n";
+import { isDesktopPlatform } from "../platform";
 import type { ProcessView } from "../storage";
 import { clearStreamingBlockCache, parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
@@ -244,7 +245,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
         <View
           role="button"
           accessibilityState={{ expanded: bodyOpen() }}
-          class="w-full pb-2 border-b border-border/55 flex-row items-center gap-2 hover:opacity-85 transition-opacity"
+          class={`w-full ${isDesktopPlatform() ? "pb-2" : "min-h-11 py-2"} border-b border-border/55 flex-row items-center gap-2 hover:opacity-85 transition-opacity`}
           onPress={() => {
             const next = !bodyOpen();
             const syncReasoning = isReasoningOnly() && props.reasoningExpanded() !== next;
@@ -283,7 +284,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 <If when={hasTools() || hasPlan() || hasRecalledContext() || props.running()}>
                   <View
                     role="button"
-                    class="py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
+                    class={`${isDesktopPlatform() ? "py-1" : "min-h-11 py-2"} px-1.5 -ml-1.5 rounded-lg hover:bg-muted/50 flex-row items-center gap-2 transition-colors`}
                     onPress={props.onToggleReasoning}
                   >
                     <Icon name="sparkles" size={13} tone="muted" />

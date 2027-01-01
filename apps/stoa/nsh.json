@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.7",
-  "build": 25,
+  "version": "0.1.8",
+  "build": 26,
   "updater": {
     "url": "https://stoa.chaxus.com/ota/latest.json",
     "publicKey": "ywwKWSS4z6b7HcBb7gSywM/u9SrIyQaGGC+97DC1TPU=",
@@ -25,6 +25,11 @@
   "ios": {
     "infoPlist": {
       "NSLocalNetworkUsageDescription": "Stoa uses your local network to connect to Stoa running on your computer over Wi-Fi.",
+      "NSCameraUsageDescription": "Stoa uses the camera so you can take photos to attach to your conversations.",
+      "NSPhotoLibraryUsageDescription": "Stoa accesses your photo library so you can attach images to your conversations.",
+      "NSPhotoLibraryAddUsageDescription": "Stoa saves images to your photo library when you choose to export them.",
+      "NSMicrophoneUsageDescription": "Stoa uses the microphone for voice dictation.",
+      "NSSpeechRecognitionUsageDescription": "Stoa uses on-device speech recognition to transcribe your voice into messages.",
       "NSAppTransportSecurity": {
         "NSAllowsLocalNetworking": true
       }
@@ -258,7 +263,7 @@
   },
   "dependencies": {
     "nsh-extra": {
-      "version": "^0.11.1",
+      "version": "^0.12.0",
       "features": [
         "camera",
         "photos",

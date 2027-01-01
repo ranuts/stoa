@@ -5,7 +5,7 @@ This file defines mandatory repository conventions for AI agents and contributor
 ## 0. Runtime & Tooling: Bun Only (Do NOT Use Node.js / npm)
 
 - This repository is **100% Bun + TypeScript** (with `nsh` for native app checks/tests/builds). **Do NOT use `node`, `npm`, `npx`, `yarn`, or `pnpm`** for scripts, package installs, verification, or tooling.
-- `nsh` must be 0.11.1 or newer (`nsh --version`): `nsh-extra` and the source use APIs older versions lack. CI pins the exact version in `.github/workflows/build-all.yml` and `publish-ota.yml`; keep both the same.
+- `nsh` must be 0.12.0 or newer (`nsh --version`): `nsh-extra` and the source use APIs older versions lack. CI pins the exact version in `.github/workflows/build-all.yml` and `publish-ota.yml`; keep both the same.
 - Always use `bun install`, `bun run ...`, and `bun <script.ts>` (and `bun.lock` as the sole lockfile).
 - Never create `.js`, `.mjs`, or `.cjs` files, and never introduce Node-specific toolchains or `package-lock.json` (`scripts/verify-quality.ts` mechanically rejects stray JS files).
 - For embedded subprocess scripts (e.g. Local Gateway / Neural TTS), always start them with `spawnJsRuntime()` in `apps/stoa/src/platform.ts`, which prefers `bun`.

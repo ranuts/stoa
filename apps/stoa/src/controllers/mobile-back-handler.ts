@@ -69,7 +69,7 @@ export function registerMobileBackHandler(deps: MobileBackHandlerDeps): void {
         store.shortcutsOpen.set(false);
         return true;
       }
-      if (store.compareModalPrompt()) {
+      if (store.compareModalPrompt() !== null) {
         store.compareModalPrompt.set(null);
         return true;
       }

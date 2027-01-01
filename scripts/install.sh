@@ -8,7 +8,7 @@ REPO="ranuts/stoa"
 APP_NAME="Stoa.app"
 DMG_NAME="Stoa-macos.dmg"
 INSTALL_DIR="/Applications"
-MIN_NSH_VERSION="0.11.1"
+MIN_NSH_VERSION="0.12.0"
 
 TMP_DIR=""
 MOUNT_DIR=""

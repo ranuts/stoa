@@ -51,7 +51,8 @@ export function stateFor(known: string, readsSessionParts: boolean): RemoteDeskt
   // It may be kept for long; the phone compares this with its own clock
   const sentAt = Date.now();
   if (!known) return { ...latestFull, sentAt };
-  const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const [rawRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const sessionsRev = rawRev === "-" ? "" : rawRev;
   const { sessions: _, ...withoutSessions } = latestFull;
   const state =
     sessionsRev && sessionsRev === latestFull.sessionsRev

@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import {
   checkSystemPermissions,
@@ -12,16 +12,29 @@ export function PermissionsCard(props: { locale: () => Locale }) {
   const permCheckState = signal<"idle" | "checking" | "done">("idle");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
+  let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearFeedbackTimer = () => {
+    if (feedbackTimer) {
+      clearTimeout(feedbackTimer);
+      feedbackTimer = null;
+    }
+  };
+  let permCheckSeq = 0;
+
   const runPermissionCheck = (withFeedback = false) => {
+    const seq = ++permCheckSeq;
+    clearFeedbackTimer();
     if (withFeedback) permCheckState.set("checking");
     void Promise.all([
       checkSystemPermissions(),
       withFeedback ? new Promise((r) => setTimeout(r, 260)) : Promise.resolve(),
     ]).then(([list]) => {
+      if (seq !== permCheckSeq) return;
       perms.set(list);
       if (withFeedback) {
         permCheckState.set("done");
-        setTimeout(() => {
+        feedbackTimer = setTimeout(() => {
+          feedbackTimer = null;
           if (permCheckState() === "done") permCheckState.set("idle");
         }, 1400);
       }
@@ -30,6 +43,10 @@ export function PermissionsCard(props: { locale: () => Locale }) {
 
   effect(() => {
     runPermissionCheck();
+    cleanup(() => {
+      permCheckSeq++;
+      clearFeedbackTimer();
+    });
   });
 
   const permTitle = (id: SystemPermissionStatus["id"]) =>

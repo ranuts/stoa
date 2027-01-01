@@ -123,6 +123,8 @@ export interface RemoteScreenFrame {
   width: number;
   height: number;
   ts: number;
+  hash?: string;
+  unchanged?: boolean;
   error?: string;
   /** `screen_off`: the desktop stopped showing its screen. */
   code?: string;
@@ -555,6 +557,13 @@ export function connectRemoteDesktopWs(
       for (const command of [...pendingCommands.values()]) {
         if (command.size > limit) command.failed(new Error(command.tooLarge));
       }
+    } else if (msg.type === "rate_limited") {
+      // Relay definitely dropped the message before forwarding; fail promptly instead of waiting for ack timeout
+      const err = new RemoteHttpError(429, "Too many requests. Please wait a moment and try again.");
+      for (const [id, command] of [...pendingCommands.entries()]) {
+        pendingCommands.delete(id);
+        command.failed(err);
+      }
     } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
       void decryptE2eeJson<CommandAck>(msg, cfg.e2eeKey, "ack", {
         // The id ties it to one command, and a wrong clock must still produce a clear refusal
@@ -565,6 +574,7 @@ export function connectRemoteDesktopWs(
         pendingCommands.get(ack.id)?.answered(ack);
       });
     } else if (msg.type === "e2ee" && msg.kind === "screen_frame") {
+      if (screenFrameListeners.size === 0) return;
       void openRemoteFrame(cfg, msg).then((frame) => {
         if (closed || !frame) return;
         for (const cb of screenFrameListeners) cb(frame);
@@ -685,7 +695,10 @@ export interface HeldRemoteState {
 
 const describeHeld = ({ sessionsRev = "", text, isBehind }: HeldRemoteState): string => {
   const held = heldOf(text);
-  return [isBehind ? "" : sessionsRev, ...(held ? [held.run, held.content, held.reasoning] : [])].join(" ");
+  const rev = isBehind || !sessionsRev ? "" : sessionsRev;
+  if (!held) return rev;
+  // Use "-" placeholder when rev is empty so HTTP header trimming never shifts positional fields left
+  return [rev || "-", held.run, held.content, held.reasoning].join(" ");
 };
 
 /** State the desktop did not encrypt for this phone is dropped, never shown. */
@@ -1209,11 +1222,17 @@ export async function sendRemoteScreenControl(
   await sendRemoteCommand(cfg, { type: "screen_control", action, ...(await viewer()) });
 }
 
-export async function fetchRemoteScreenFrame(cfg: RemoteDesktopConfig): Promise<RemoteScreenFrame> {
+export async function fetchRemoteScreenFrame(
+  cfg: RemoteDesktopConfig,
+  previousHash?: string,
+): Promise<RemoteScreenFrame> {
   const envelope = await fetchRemoteJson<E2eeEnvelope>(
     cfg,
     "/stoa/v1/screen/frame",
-    { method: "GET" },
+    {
+      method: "GET",
+      headers: previousHash ? { "X-Stoa-Frame-Hash": previousHash } : undefined,
+    },
     6000,
   );
   const frame = await openRemoteFrame(cfg, envelope);

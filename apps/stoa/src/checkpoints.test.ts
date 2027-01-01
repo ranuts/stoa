@@ -126,7 +126,13 @@ describe("Checkpoints write what changed and nothing else", () => {
   test("attachments that are too large say so and keep no other conversation from being saved", async () => {
     const problemsWithTitles: Array<[StorageProblem, string?]> = [];
     onStorageProblem((...problem) => problemsWithTitles.push(problem));
-    const huge = { id: "d", name: "huge.txt", text: "x".repeat(9 * 1024 * 1024), chars: 9 * 1024 * 1024, path: "/huge.txt" };
+    const huge = {
+      id: "d",
+      name: "huge.txt",
+      text: "x".repeat(65 * 1024 * 1024),
+      chars: 65 * 1024 * 1024,
+      path: "/huge.txt",
+    };
     await save([thread("huge", []), thread("after", [message("b", "two")])], {
       composer: { huge: { draft: "", docs: [huge], images: [] } },
     });

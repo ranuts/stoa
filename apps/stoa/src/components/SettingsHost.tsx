@@ -414,7 +414,10 @@ export function SettingsHost(props: SettingsHostProps) {
                 showNotice(backupNotice(store, "storage.backupCopiedNotice", threads.length, unreadable));
               }
             } catch {
-              showNotice(tr(store.locale(), desktop ? "storage.backupFailedNotice" : "storage.backupCopyFailedNotice"));
+              showNotice(
+                tr(store.locale(), desktop ? "storage.backupFailedNotice" : "storage.backupCopyFailedNotice"),
+                true,
+              );
             }
           })();
         }}

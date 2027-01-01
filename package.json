@@ -1,6 +1,6 @@
 {
   "name": "stoa",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Local-first native AI workbench across macOS, Windows, Linux, Android, iOS & Web — unifying local GGUF/MLX models, official CLIs (Claude/Codex/Antigravity), parallel Git work-copy agents, and an E2EE Mobile Companion with lock-screen remote desktop.",
   "homepage": "https://stoa.chaxus.com",
   "license": "MIT",
@@ -37,7 +37,7 @@
     "apps/site"
   ],
   "engines": {
-    "nsh": ">=0.11.1"
+    "nsh": ">=0.12.0"
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",

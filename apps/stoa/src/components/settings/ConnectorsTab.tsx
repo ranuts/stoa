@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   appServiceOf,
@@ -55,13 +55,27 @@ export function ConnectorsTab(props: SettingsModalProps) {
     filterConnectorCatalog(CONNECTOR_CATALOG, connectorSearch(), props.desktop),
   );
 
+  let copyHelperTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() =>
+    cleanup(() => {
+      if (copyHelperTimer) {
+        clearTimeout(copyHelperTimer);
+        copyHelperTimer = null;
+      }
+    }),
+  );
+
   const copyHelper = (id: string, text: string) => {
-    void Clipboard.writeText(text).then(() => {
-      copiedHelperId.set(id);
-      setTimeout(() => {
-        if (copiedHelperId() === id) copiedHelperId.set(null);
-      }, 1600);
-    });
+    void Clipboard.writeText(text)
+      .then(() => {
+        copiedHelperId.set(id);
+        if (copyHelperTimer) clearTimeout(copyHelperTimer);
+        copyHelperTimer = setTimeout(() => {
+          copyHelperTimer = null;
+          if (copiedHelperId() === id) copiedHelperId.set(null);
+        }, 1600);
+      })
+      .catch(() => undefined);
   };
   /** The listed apps have their own rows above, where those that are off can only be connected. */
   const ownServices = computed(() => {

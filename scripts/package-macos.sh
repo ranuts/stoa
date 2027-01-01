@@ -142,9 +142,13 @@ install_name_tool -add_rpath "@loader_path" "$BIN_DIR/llama-server" 2>/dev/null 
 
 # Re-sign embedded binaries and outer app bundle with the resolved identity
 echo "==> Signing embedded binaries and $APP_BUNDLE ($SIGN_ID)"
+CODESIGN_OPTS=(--force --sign "$SIGN_ID")
+if [[ "$SIGN_ID" != "-" ]]; then
+  CODESIGN_OPTS=(--force --options runtime --sign "$SIGN_ID")
+fi
 for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so "$BIN_DIR/llama-server"; do
   [[ -f "$target" ]] || continue
-  codesign --force --sign "$SIGN_ID" "$target" 2>/dev/null || true
+  codesign "${CODESIGN_OPTS[@]}" "$target" 2>/dev/null || true
 done
 
 # Verify standalone execution with zero Homebrew links remaining
@@ -167,7 +171,11 @@ if [[ -f "$PLIST" ]]; then
   /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
 fi
-if ! codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE"; then
+BUNDLE_SIGN_OPTS=(--force --deep --sign "$SIGN_ID")
+if [[ "$SIGN_ID" != "-" ]]; then
+  BUNDLE_SIGN_OPTS=(--force --deep --options runtime --sign "$SIGN_ID")
+fi
+if ! codesign "${BUNDLE_SIGN_OPTS[@]}" "$APP_BUNDLE"; then
   if [[ "$SIGN_ID" != "-" ]]; then
     echo "Error: codesign failed for signing identity '$SIGN_ID'" >&2
     exit 1

@@ -53,18 +53,27 @@ export function parseMacPort5900Listeners(netstatOut: string): Port5900Listener[
     if (!trimmed.startsWith("tcp")) continue;
     const cols = trimmed.split(/\s+/);
     // Proto Recv-Q Send-Q LocalAddress ForeignAddress State rxbytes txbytes rhiwat shiwat process:pid ...
-    if (cols.length < 11) continue;
+    if (cols.length < 6) continue;
     const proto = cols[0];
     const localAddr = cols[3];
     const state = cols[5];
     if (state !== "LISTEN" || !localAddr.endsWith(".5900")) continue;
     const host = localAddr.slice(0, -".5900".length);
     if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::") continue;
-    const procPid = cols[10];
-    const colon = procPid.lastIndexOf(":");
-    if (colon <= 0) continue;
-    const pid = Number.parseInt(procPid.slice(colon + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0) continue;
+    // Process names on macOS may contain spaces (e.g. "My Helper:12345"), so scan from column 10
+    // until the first token ending in `:<digits>` before the trailing hex state flags.
+    let pid = -1;
+    for (let i = 10; i < cols.length; i++) {
+      const tok = cols[i];
+      if (/^0x[0-9a-f]+$/i.test(tok)) break;
+      const m = /:(\d+)$/.exec(tok);
+      if (m) {
+        const parsed = Number.parseInt(m[1], 10);
+        if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
+        break;
+      }
+    }
+    // Fail closed: retain unparseable port-5900 LISTEN lines with pid = -1 so owner verification rejects them.
     listeners.push({ proto, localAddr, pid });
   }
   return listeners;
@@ -85,7 +94,7 @@ async function verifyMacScreenSharingOwner(): Promise<boolean> {
       maxBuffer: 4 * 1024 * 1024,
     });
     const listeners = parseMacPort5900Listeners(stdout);
-    if (listeners.length === 0) {
+    if (listeners.length === 0 || listeners.some((l) => l.pid <= 0)) {
       rfbOwnerVerifiedAt = 0;
       return false;
     }

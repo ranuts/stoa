@@ -322,9 +322,10 @@ export function safeCalculate(expression: string): number {
 }
 
 export function normalizePosixPath(p: string): string {
-  // Strip Windows extended-length / device prefixes (\\?\, \\.\) and NTFS Alternate Data Streams (::$DATA)
+  // Strip Windows extended-length / NT object / device prefixes (\\?\, \??\, \\.\) and NTFS Alternate Data Streams (::$DATA)
   let unified = p.replaceAll("\\", "/");
-  if (/^\/\/[?.]\//.test(unified)) {
+  const hadWindowsDevicePrefix = /^(?:\/\/[?.]|\/\?\?)\//.test(unified);
+  if (hadWindowsDevicePrefix) {
     unified = unified.slice(4);
     if (/^UNC\//i.test(unified)) unified = `//${unified.slice(4)}`;
   }
@@ -344,7 +345,9 @@ export function normalizePosixPath(p: string): string {
     }
     return `${drive}/${stack.join("/")}`;
   }
-  unified = unified.replace(/:[^/]*$/, "");
+  if (detectPlatform() === "windows" || hadWindowsDevicePrefix) {
+    unified = unified.replace(/:[^/]*$/, "");
+  }
   const isAbs = unified.startsWith("/");
   const parts = unified.split("/");
   const stack: string[] = [];
@@ -367,7 +370,7 @@ export function resolveToolPath(rawPath: string, workspaceDir?: string): string 
     const home = safeHomedir();
     return home ? normalizePosixPath(`${home}${p.slice(1)}`) : normalizePosixPath(p);
   }
-  if (p.startsWith("/")) return normalizePosixPath(p);
+  if (p.startsWith("/") || p.startsWith("\\")) return normalizePosixPath(p);
   if (p.length >= 3 && p[1] === ":" && (p[2] === "\\" || p[2] === "/")) {
     return normalizePosixPath(p);
   }
@@ -695,9 +698,10 @@ export async function resolveSymlinkTarget(resolvedPath: string): Promise<string
       const target = await fs.readlink(next).catch(() => null);
       if (target) {
         hops++;
-        const isTargetAbs = target.startsWith("/") || /^[A-Za-z]:[\\/]/.test(target);
+        const normTarget = normalizePosixPath(target);
+        const isTargetAbs = normTarget.startsWith("/") || /^[A-Za-z]:\//.test(normTarget);
         const expanded = isTargetAbs
-          ? normalizePosixPath(target)
+          ? normTarget
           : normalizePosixPath(`${current === "/" ? "" : current}/${target}`);
         const remaining = queue.join("/");
         const combined = remaining ? `${expanded}/${remaining}` : expanded;

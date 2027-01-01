@@ -36,7 +36,7 @@ STAGE_DIR=".nsh/out/dmg-stage"
 
 if [[ ! -d "$APP_PATH" ]]; then
   echo "==> Building Stoa.app first..."
-  nsh package --target macos --sign "${SIGN_ID:--}"
+  bash "$ROOT_DIR/scripts/package-macos.sh" --thin --sign "${SIGN_ID:--}"
 elif [[ -n "$SIGN_ID" ]]; then
   echo "==> Signing $APP_PATH with $SIGN_ID"
   codesign --deep --force --options runtime --sign "$SIGN_ID" "$APP_PATH"

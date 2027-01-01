@@ -278,7 +278,6 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
     readyCliProviderIds,
     cliDetectionDone,
     cliModelInfo,
-    providerHealthVersion,
     store.workspaceDir,
     store.permissionMode,
     store.isReadonlyFromPhone,
@@ -287,8 +286,6 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
     cliOwnModes,
     store.webSearchEnabled,
     store.enableThinking,
-    store.engineRssMb,
-    store.contextOccupancyLabel,
   ];
   for (const asked of [store.remoteOpenWorks, store.remoteAskedActions]) {
     effect(() => {

@@ -109,18 +109,18 @@ function sweepStaleRateLimits(map: Map<string, number[]>, now: number): void {
 export async function handlePairPin(req: IncomingMessage, res: ServerResponse, ip: string): Promise<void> {
   const send = (status: number, body: object) => sendJson(res, status, body, { "Cache-Control": "no-store" });
   if (!ALLOW_LAN || !pairPin || !COMPANION_TOKEN || !E2EE_KEY) {
-    sendJson(res, 403, { error: { message: "PIN pairing is not enabled" } });
+    sendJson(res, 403, { error: { code: "disabled", message: "PIN pairing is not enabled" } });
     return;
   }
   const now = Date.now();
   sweepStaleRateLimits(attemptsByIp, now);
   sweepStaleRateLimits(openByIp, now);
   if (wrongPins >= MAX_WRONG_PINS) {
-    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
   }
   if (attempts >= MAX_ATTEMPTS) {
-    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
     return;
   }
   const recentOpensPre = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60_000);
@@ -152,11 +152,11 @@ export async function handlePairPin(req: IncomingMessage, res: ServerResponse, i
   const afterReadNow = Date.now();
   if (typeof body.pub === "string") {
     if (wrongPins >= MAX_WRONG_PINS) {
-      send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+      send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
       return;
     }
     if (attempts >= MAX_ATTEMPTS) {
-      send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+      send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
       return;
     }
     const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60_000);

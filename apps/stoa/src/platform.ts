@@ -111,7 +111,7 @@ export function formatEnvCommand(
   const entries = Object.entries(env);
   if (p === "windows") {
     const assigns = entries
-      .map(([k, v]) => `$env:${k}='${v.replaceAll("'", "''")}'`)
+      .map(([k, v]) => `$env:${k}='${escapePsSingle(v)}'`)
       .join("; ");
     return assigns ? `${assigns}; ${command}` : command;
   }
@@ -121,19 +121,9 @@ export function formatEnvCommand(
 
 export type SystemAppKind = "file-manager" | "terminal" | "editor" | "browser";
 
-function escapePsSingleLiteral(val: string): string {
-  return val
-    .replaceAll("\0", "")
-    .replaceAll("'", "''")
-    .replaceAll("\u2018", "\u2018\u2018")
-    .replaceAll("\u2019", "\u2019\u2019")
-    .replaceAll("\u201A", "\u201A\u201A")
-    .replaceAll("\u201B", "\u201B\u201B");
-}
-
 /** Builds a safe Windows PowerShell `-Command` string for opening a path in a system app. */
 export function buildWindowsOpenCommand(kind: SystemAppKind, targetPath: string): string {
-  const escaped = escapePsSingleLiteral(targetPath);
+  const escaped = escapePsSingle(targetPath);
   if (kind === "terminal") return `Start-Process powershell -WorkingDirectory '${escaped}'`;
   if (kind === "editor") return `Start-Process code -ArgumentList '${escaped}'`;
   return `Start-Process -FilePath '${escaped}'`;
@@ -215,7 +205,7 @@ export function windowsLauncher(program: string, args: string[]): { cmd: string;
   }
   const normalizedProgram = program.replaceAll("/", "\\");
   if (/\s/.test(normalizedProgram)) {
-    const quoted = [normalizedProgram, ...args].map((a) => `'${escapePsSingleLiteral(a)}'`).join(" ");
+    const quoted = [normalizedProgram, ...args].map((a) => `'${escapePsSingle(a)}'`).join(" ");
     return { cmd: "powershell.exe", args: ["-NoProfile", "-Command", `& ${quoted}`] };
   }
   return { cmd: "cmd.exe", args: ["/d", "/c", "call", normalizedProgram, ...args] };

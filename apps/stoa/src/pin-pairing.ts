@@ -86,7 +86,10 @@ export async function pairWithPin(
   const phonePub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
 
   const hello = await post({ pub: bytesToBase64(phonePub) });
-  if (hello.status === 403) throw new PinPairError("disabled");
+  if (hello.status === 403) {
+    const errCode = (hello.body.error as { code?: unknown } | undefined)?.code;
+    throw new PinPairError(errCode === "locked" ? "locked" : "disabled");
+  }
   if (hello.status === 429) throw new PinPairError("wait");
   // Whatever answers there is not a Stoa desktop
   if (typeof hello.body.pub !== "string" || typeof hello.body.id !== "string" || !hello.body.id) {

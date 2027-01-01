@@ -32,7 +32,7 @@ export function DiffLines(props: {
       <If when={left() > 0}>
         <View
           role="button"
-          class="mt-1 self-start h-7 px-2 rounded-md hover:bg-muted justify-center focus-visible:ring-2 focus-visible:ring-ring"
+          class={`mt-1 self-start ${isDesktopPlatform() ? "h-7" : "min-h-11"} px-2 rounded-md hover:bg-muted justify-center focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={() => limit.update((n) => n + PAGE_LINES)}
         >
           <Text class="text-xs text-muted-foreground">{L("changes.showMore", { count: left() })}</Text>

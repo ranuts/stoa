@@ -365,17 +365,19 @@ export function registerPhoneSync(
     }
 
     let cancelled = false;
+    let paused = false;
     let stateVersion = "";
     let held: HeldRemoteState = {};
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
       if (cancelled) return;
       timer = null;
-      // Pause LAN polling while backgrounded on mobile to save battery
+      // Pause LAN polling while backgrounded on mobile; checkRemoteLink resumes on foreground
       if (untracked(() => lifecycle()) !== "active") {
-        timer = setTimeout(() => void poll(), 3000);
+        paused = true;
         return;
       }
+      paused = false;
       let nextDelay = 1200;
       try {
         if (untracked(() => store.remoteStateStale())) {
@@ -423,6 +425,11 @@ export function registerPhoneSync(
     };
     void poll();
     checkRemoteLink = () => {
+      if (paused) {
+        paused = false;
+        void poll();
+        return;
+      }
       // Without a timer a request is under way already
       if (!timer) return;
       clearTimeout(timer);

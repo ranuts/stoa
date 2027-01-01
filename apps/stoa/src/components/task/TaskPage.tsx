@@ -1,4 +1,4 @@
-import { computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
 import type { ProcessView } from "../../storage";
 import { toTurns, type TaskState, type TaskTurn } from "../../task-state";
@@ -77,7 +77,10 @@ export function TaskPage(props: TaskPageProps) {
     const isNew = count > seenTurns || Boolean(ask && ask !== seenAsk);
     seenTurns = count;
     seenAsk = ask;
-    if (isNew) setTimeout(() => list?.scrollToEnd({ animated: true }), 40);
+    if (isNew) {
+      const timer = setTimeout(() => list?.scrollToEnd({ animated: true }), 40);
+      cleanup(() => clearTimeout(timer));
+    }
   });
 
   effect(() => {
@@ -88,11 +91,12 @@ export function TaskPage(props: TaskPageProps) {
     const turnId = turns()[at].id;
     earlierShown.update((n) => Math.max(n, turns().length - 1 - at));
     // The rows above only exist once this change is laid out
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       const index = untracked(rows).findIndex((r) => r.id === turnId);
       if (index >= 0) list?.scrollToIndex({ index, animated: false });
       props.onJumped();
     }, 40);
+    cleanup(() => clearTimeout(timer));
   });
 
   return (

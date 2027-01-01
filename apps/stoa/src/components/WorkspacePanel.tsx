@@ -129,9 +129,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
   effect(() => {
     const root = props.rootDir();
-    currentDir.set(root);
-    previewName.set("");
-    previewText.set("");
+    previewSeq++;
+    batch(() => {
+      currentDir.set(root);
+      previewName.set("");
+      previewText.set("");
+      previewNote.set("");
+    });
     void loadDir(root);
   });
 
@@ -365,7 +369,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           >
             <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-1">
               <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
-                {currentDir().split(/[/\\]/).pop()}
+                {currentDir().split(/[/\\]/).filter(Boolean).pop() ?? currentDir()}
               </Text>
               <If when={isDesktopPlatform()}>
                 <View class="flex-row items-center gap-1 shrink-0">
@@ -468,6 +472,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     accessibilityLabel={L("a11y.closePreview")}
                     class="shrink-0 px-1.5"
                     onPress={() => {
+                      previewSeq++;
                       batch(() => {
                         previewName.set("");
                         previewText.set("");

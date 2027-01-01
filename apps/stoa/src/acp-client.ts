@@ -1028,11 +1028,9 @@ export function forgetAcpSession(sessionId: string): void {
 export async function withAcpClient<T>(spec: AcpServerLaunchSpec, use: (client: AcpClient) => Promise<T>): Promise<T> {
   const stopSignal = shutdownSignal();
   if (stopSignal.aborted) throw new ShutdownError();
-  const client = new AcpClient(spec, await userProgramEnv());
-  if (stopSignal.aborted) {
-    client.close();
-    throw new ShutdownError();
-  }
+  const env = await userProgramEnv();
+  if (stopSignal.aborted) throw new ShutdownError();
+  const client = new AcpClient(spec, env);
   const onStop = () => client.close();
   stopSignal.addEventListener("abort", onStop, { once: true });
   try {
@@ -1091,8 +1089,9 @@ export async function probeAcpServer(
   const onStop = () => client?.close();
   stopSignal.addEventListener("abort", onStop, { once: true });
   try {
-    client = new AcpClient(spec, await userProgramEnv());
+    const env = await userProgramEnv();
     if (stopSignal.aborted) return { ok: false, version: "", models: [] };
+    client = new AcpClient(spec, env);
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(
       client.ensureSession(spec.cwd || safeHomedir() || "/"),

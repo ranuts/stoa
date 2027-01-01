@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import process, { run } from "process";
-import { detectPlatform, safeHomedir } from "../../platform";
+import { detectPlatform, escapePsSingle, safeHomedir } from "../../platform";
 import {
   AI_STARTUP_DIRS,
   AI_STARTUP_FILES,
@@ -370,7 +370,7 @@ function underRealHome(files: string[] = [], rawHome: string, realHome = rawHome
 export function shellCommandIn(dir: string, command: string, platform = detectPlatform()): string {
   // Windows PowerShell 5 has no `&&`
   return platform === "windows"
-    ? `Set-Location -LiteralPath '${dir.replaceAll("'", "''")}' -ErrorAction Stop; ${command}`
+    ? `Set-Location -LiteralPath '${escapePsSingle(dir)}' -ErrorAction Stop; ${command}`
     : `cd '${dir.replaceAll("'", "'\\''")}' && ${command}`;
 }
 

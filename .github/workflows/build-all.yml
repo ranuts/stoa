@@ -16,7 +16,7 @@ concurrency:
 
 env:
   # Read by NSH's install.sh and install.ps1, which check the archive's SHA-256.
-  NSH_VERSION: v0.11.1
+  NSH_VERSION: v0.12.0
   BUN_VERSION: 1.5.0
 
 jobs:

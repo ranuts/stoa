@@ -49,9 +49,14 @@ const providerName = ${JSON.stringify(safeName)};
 let boundPort = 0;
 const server = http.createServer((req, res) => {
   const host = String(req.headers.host || "").toLowerCase();
-  if (boundPort && host !== "127.0.0.1:" + boundPort && host !== "localhost:" + boundPort) {
+  if (!boundPort || (host !== "127.0.0.1:" + boundPort && host !== "localhost:" + boundPort)) {
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Forbidden host");
+    return;
+  }
+  if (req.method !== "GET") {
+    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "GET" });
+    res.end("Method not allowed");
     return;
   }
   const u = new URL(req.url || "/", "http://127.0.0.1");

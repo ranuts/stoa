@@ -492,8 +492,9 @@ export function NetworkTab(props: SettingsModalProps) {
                             onPress={() => {
                               const ip = getGatewayLanIp();
                               if (!ip) return;
-                              Clipboard.writeText(ip);
-                              props.onNotice(L("common.copied"));
+                              void Clipboard.writeText(ip)
+                                .then(() => props.onNotice(L("common.copied")))
+                                .catch(() => undefined);
                             }}
                           >
                             <Text class="text-xs text-muted-foreground">
@@ -512,8 +513,9 @@ export function NetworkTab(props: SettingsModalProps) {
                             onPress={() => {
                               const raw = getGatewayPairPin();
                               if (!raw) return;
-                              Clipboard.writeText(raw);
-                              props.onNotice(L("common.copied"));
+                              void Clipboard.writeText(raw)
+                                .then(() => props.onNotice(L("common.copied")))
+                                .catch(() => undefined);
                             }}
                           >
                             <Text class="text-xs text-muted-foreground">

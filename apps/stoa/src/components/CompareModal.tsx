@@ -75,8 +75,9 @@ export function CompareModal(props: CompareModalProps) {
     if (!prompt || opts.length === 0) return;
 
     abortCtrl?.abort();
-    abortCtrl = new AbortController();
-    const sig = abortCtrl.signal;
+    const myCtrl = new AbortController();
+    abortCtrl = myCtrl;
+    const sig = myCtrl.signal;
 
     const optA = opts[paneA().optionIdx % opts.length];
     const optB = opts[paneB().optionIdx % opts.length];
@@ -97,6 +98,7 @@ export function CompareModal(props: CompareModalProps) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
+        if (abortCtrl !== myCtrl) return;
         setter.update((s) => (s.content === acc ? s : { ...s, content: acc }));
       };
       try {
@@ -114,6 +116,7 @@ export function CompareModal(props: CompareModalProps) {
           temperature: 0.7,
           signal: sig,
           onDelta: (d) => {
+            if (abortCtrl !== myCtrl) return;
             if (d.content) {
               acc += d.content;
               if (!flushTimer) {
@@ -126,6 +129,7 @@ export function CompareModal(props: CompareModalProps) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
+        if (abortCtrl !== myCtrl) return;
         setter.update((s) => ({
           ...s,
           content: acc,
@@ -138,6 +142,7 @@ export function CompareModal(props: CompareModalProps) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
+        if (abortCtrl !== myCtrl) return;
         const isAbort =
           sig.aborted || (err instanceof Error && err.name === "AbortError");
         setter.update((s) => ({
@@ -156,7 +161,7 @@ export function CompareModal(props: CompareModalProps) {
     const currentOpt = () =>
       opts().length > 0 ? opts()[state().optionIdx % opts().length] : null;
     return (
-      <View class="flex-1 min-w-0 rounded-2xl bg-card border border-border flex-col overflow-hidden">
+      <View class="flex-1 min-w-0 min-h-0 rounded-2xl bg-card border border-border flex-col overflow-hidden">
         <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/40">
           <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
             <Text class="text-xs font-medium text-foreground shrink min-w-0" style={{ numberOfLines: 1 }}>
@@ -277,7 +282,7 @@ export function CompareModal(props: CompareModalProps) {
           accessibilityLabel={L("compare.title")}
           focusable={false}
           accessible={false}
-          class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3"
+          class={`w-full max-w-4xl ${desktop ? "max-h-full" : "h-full"} rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3`}
           onPress={() => {}}
         >
           <View class="flex-row items-center justify-between gap-2">
@@ -356,7 +361,7 @@ export function CompareModal(props: CompareModalProps) {
           <If
             when={desktop}
             else={
-              <View class="flex-1 flex-col">
+              <View class="flex-1 min-h-0 flex-col">
                 <If when={activeMobilePane() === "A"} else={renderPane("B", paneB, paneB)}>
                   {renderPane("A", paneA, paneA)}
                 </If>

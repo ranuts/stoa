@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import { run } from "process";
-import { detectPlatform } from "../platform";
+import { detectPlatform, escapePsSingle } from "../platform";
 import { sha256OfFile } from "../runtime-installer";
 
 /** What Hugging Face says about one file of a repository right now. */
@@ -80,7 +80,7 @@ export const modelDownloadIo: Omit<ModelDownloadIo, "fetchTo"> = {
             [
               "-NoProfile",
               "-Command",
-              `$fs=[System.IO.File]::OpenRead('${filePath.replaceAll("'", "''")}'); try { $b=New-Object byte[] 4; [void]$fs.Read($b,0,4); [System.Text.Encoding]::ASCII.GetString($b) } finally { $fs.Dispose() }`,
+              `$fs=[System.IO.File]::OpenRead('${escapePsSingle(filePath)}'); try { $b=New-Object byte[] 4; [void]$fs.Read($b,0,4); [System.Text.Encoding]::ASCII.GetString($b) } finally { $fs.Dispose() }`,
             ],
             { timeoutMs: 5000 },
           )
@@ -111,7 +111,7 @@ export async function freeDiskBytes(dir: string, platform = detectPlatform(), ex
             "powershell.exe",
             "-NoProfile",
             "-Command",
-            `([System.IO.DriveInfo][System.IO.Path]::GetPathRoot('${dir.replaceAll("'", "''")}')).AvailableFreeSpace`,
+            `([System.IO.DriveInfo][System.IO.Path]::GetPathRoot('${escapePsSingle(dir)}')).AvailableFreeSpace`,
           ]
         : ["sh", "-c", `df -Pk "$1" | awk 'NR==2 {printf "%.0f", $4 * 1024}'`, "sh", dir];
   try {

@@ -216,7 +216,8 @@ function stateFor(known, readsSessionParts) {
   const sentAt = Date.now();
   if (!known)
     return { ...latestFull, sentAt };
-  const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const [rawRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const sessionsRev = rawRev === "-" ? "" : rawRev;
   const { sessions: _, ...withoutSessions } = latestFull;
   const state = sessionsRev && sessionsRev === latestFull.sessionsRev ? withoutSessions : withSessionParts(latestFull, readsSessionParts ? sessionsRev : "");
   const text = latestFull.streamingOverlay;
@@ -1871,7 +1872,7 @@ function parseMacPort5900Listeners(netstatOut) {
     if (!trimmed.startsWith("tcp"))
       continue;
     const cols = trimmed.split(/\\s+/);
-    if (cols.length < 11)
+    if (cols.length < 6)
       continue;
     const proto = cols[0];
     const localAddr = cols[3];
@@ -1881,13 +1882,19 @@ function parseMacPort5900Listeners(netstatOut) {
     const host = localAddr.slice(0, -".5900".length);
     if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::")
       continue;
-    const procPid = cols[10];
-    const colon = procPid.lastIndexOf(":");
-    if (colon <= 0)
-      continue;
-    const pid = Number.parseInt(procPid.slice(colon + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0)
-      continue;
+    let pid = -1;
+    for (let i = 10;i < cols.length; i++) {
+      const tok = cols[i];
+      if (/^0x[0-9a-f]+$/i.test(tok))
+        break;
+      const m = /:(\\d+)$/.exec(tok);
+      if (m) {
+        const parsed = Number.parseInt(m[1], 10);
+        if (Number.isInteger(parsed) && parsed > 0)
+          pid = parsed;
+        break;
+      }
+    }
     listeners.push({ proto, localAddr, pid });
   }
   return listeners;
@@ -1903,7 +1910,7 @@ async function verifyMacScreenSharingOwner() {
       maxBuffer: 4 * 1024 * 1024
     });
     const listeners = parseMacPort5900Listeners(stdout);
-    if (listeners.length === 0) {
+    if (listeners.length === 0 || listeners.some((l) => l.pid <= 0)) {
       rfbOwnerVerifiedAt = 0;
       return false;
     }
@@ -4462,7 +4469,7 @@ async function handleMcp(req, res) {
     reply({
       protocolVersion: "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "stoa-memory-mcp", version: "0.1.7" }
+      serverInfo: { name: "stoa-memory-mcp", version: "0.1.8" }
     });
   } else if (rpc.method === "ping") {
     reply({});
@@ -4523,7 +4530,8 @@ async function handlePhoneRequest(req, res, url, ip) {
       state
     });
   } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
-    const captured = await captureScreenFrame();
+    const previousHash = header(req, "x-stoa-frame-hash", 80);
+    const captured = await captureScreenFrame(previousHash);
     if (!isScreenShared()) {
       send(403, { error: { code: SCREEN_OFF.code, message: SCREEN_OFF.error } });
       return;
@@ -4629,18 +4637,18 @@ function sweepStaleRateLimits(map, now) {
 async function handlePairPin(req, res, ip) {
   const send = (status, body) => sendJson(res, status, body, { "Cache-Control": "no-store" });
   if (!ALLOW_LAN || !pairPin || !COMPANION_TOKEN || !E2EE_KEY) {
-    sendJson(res, 403, { error: { message: "PIN pairing is not enabled" } });
+    sendJson(res, 403, { error: { code: "disabled", message: "PIN pairing is not enabled" } });
     return;
   }
   const now = Date.now();
   sweepStaleRateLimits(attemptsByIp, now);
   sweepStaleRateLimits(openByIp, now);
   if (wrongPins >= MAX_WRONG_PINS) {
-    send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+    send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
     return;
   }
   if (attempts >= MAX_ATTEMPTS) {
-    send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+    send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
     return;
   }
   const recentOpensPre = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
@@ -4667,11 +4675,11 @@ async function handlePairPin(req, res, ip) {
   const afterReadNow = Date.now();
   if (typeof body.pub === "string") {
     if (wrongPins >= MAX_WRONG_PINS) {
-      send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+      send(403, { error: { code: "locked", message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
       return;
     }
     if (attempts >= MAX_ATTEMPTS) {
-      send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+      send(403, { error: { code: "locked", message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
       return;
     }
     const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => afterReadNow - ts < 60000);

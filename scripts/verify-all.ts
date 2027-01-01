@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 const root = path.join(import.meta.dir, "..");
-const MIN_NSH = "0.11.1";
+const MIN_NSH = "0.12.0";
 const TIMEOUT_MS = 5 * 60_000;
 
 const nshVersion = (bin: string): string =>
