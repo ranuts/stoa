@@ -2823,9 +2823,8 @@ function connect() {
       reportBadMessage(err);
     }
   });
-  sock.addEventListener("error", () => sock.close());
   let isGone = false;
-  sock.addEventListener("close", (ev) => {
+  const onDisconnect = (code) => {
     if (isGone)
       return;
     isGone = true;
@@ -2835,7 +2834,7 @@ function connect() {
     if (ws === sock)
       ws = null;
     relayPhoneJoins();
-    if (ev.code === 4001) {
+    if (code === 4001) {
       reportRelay("failed", "room_closed");
       return;
     }
@@ -2851,7 +2850,15 @@ function connect() {
       });
     }
     connectLater();
+  };
+  sock.addEventListener("error", () => {
+    try {
+      sock.close();
+    } catch {}
+    if (!opened)
+      onDisconnect(1006);
   });
+  sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }
 function connectLater() {
   reconnectTimer = setTimeout(tryConnect, backoffMs);

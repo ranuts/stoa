@@ -383,9 +383,8 @@ function connect(): void {
       reportBadMessage(err);
     }
   });
-  sock.addEventListener("error", () => sock.close());
   let isGone = false;
-  sock.addEventListener("close", (ev) => {
+  const onDisconnect = (code: number) => {
     if (isGone) return;
     isGone = true;
     stopScreenStream();
@@ -395,7 +394,7 @@ function connect(): void {
     // Phones may come and go until the next connection
     relayPhoneJoins();
     // The room is gone for good; only new pairing credentials help
-    if (ev.code === 4001) {
+    if (code === 4001) {
       reportRelay("failed", "room_closed");
       return;
     }
@@ -408,7 +407,16 @@ function connect(): void {
       });
     }
     connectLater();
+  };
+  sock.addEventListener("error", () => {
+    try {
+      sock.close();
+    } catch {
+      // Ignore close errors if handshake already failed
+    }
+    if (!opened) onDisconnect(1006);
   });
+  sock.addEventListener("close", (ev) => onDisconnect(ev.code));
 }
 
 function connectLater(): void {

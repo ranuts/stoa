@@ -216,8 +216,12 @@ async function testRelay(): Promise<void> {
   const start = (script?: string, dataDir = "") => {
     const proc = spawnGateway(script);
     let out = "";
+    let err = "";
     void (async () => {
       for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk);
+    })();
+    void (async () => {
+      for await (const chunk of proc.stderr) err += new TextDecoder().decode(chunk);
     })();
     const send = (msg: GatewayInput) => {
       proc.stdin.write(`${JSON.stringify(msg)}\n`);
@@ -232,16 +236,16 @@ async function testRelay(): Promise<void> {
       relayOrigin: `http://127.0.0.1:${relay.port}`,
       relayRoomId: "d1-00000000000000000000000000000001",
     });
-    return { proc, send, out: () => out };
+    return { proc, send, out: () => out, err: () => err };
   };
+  let gateway = start();
   const until = async (done: () => boolean, what: string) => {
     for (let i = 0; i < 300 && !done(); i++) await Bun.sleep(50);
-    assert(done(), what);
+    assert(done(), `${what} (stdout=${JSON.stringify(gateway.out().slice(-400))}, stderr=${JSON.stringify(gateway.err().slice(-400))})`);
   };
   const waiting = { pendingApproval: { id: "approval-9" }, sessions: [] };
   const events = () => received.filter((m) => m.type === "notify").map((m) => m.event);
 
-  let gateway = start();
   try {
     await until(() => gateway.out().includes('"reason":"relay_secret"'), "The reason for the refusal is lost");
     // Asked for while the relay was out of reach
