@@ -186,7 +186,7 @@ export function QuickAskPanel(props: QuickAskProps) {
       open={props.open()}
       closeOnEscape={true}
       backdrop="hud"
-      titleBar={{ style: "hidden", height: 40 }}
+      titleBar={{ style: "hidden", height: 44 }}
       smoothWheel={true}
       defaultSize={{ width: 640, height: 420 }}
       defaultPosition="center"
@@ -197,31 +197,35 @@ export function QuickAskPanel(props: QuickAskProps) {
         }
       }}
     >
-      <View class="flex-1 bg-background/85 pt-9 px-4 pb-4 gap-3">
-        <View class="flex-row items-center justify-between gap-2">
+      <View class="flex-1 bg-background/75 flex-col">
+        <View
+          desktop={{ windowDrag: true }}
+          class="h-11 pl-20 pr-4 flex-row items-center justify-between gap-2"
+        >
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <Text class="text-sm font-semibold text-foreground shrink-0">{props.t().quickAskTitle}</Text>
             <Text class="text-xs text-muted-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
               {props.modelName()}
             </Text>
           </View>
-          <View class="shrink-0 flex-row items-center gap-2">
+          <View class="shrink-0 flex-row items-center gap-1.5">
             <View
               role="button"
               onPress={() => void handlePasteImage()}
-              class="rounded-md border border-border px-2 py-1"
+              class="h-7 px-2.5 rounded-lg border border-border/80 bg-background/70 hover:bg-background items-center justify-center active:scale-95 transition-all"
             >
               <Text class="text-xs text-foreground">{props.t().quickAskPaste}</Text>
             </View>
             <View
               role="button"
               onPress={() => void handlePickImage()}
-              class="rounded-md border border-border px-2 py-1"
+              class="h-7 px-2.5 rounded-lg border border-border/80 bg-background/70 hover:bg-background items-center justify-center active:scale-95 transition-all"
             >
               <Text class="text-xs text-foreground">{props.t().quickAskPick}</Text>
             </View>
           </View>
         </View>
+        <View class="flex-1 px-4 pb-4 gap-3">
 
         <If when={attachments().length > 0}>
           <View class="flex-row gap-2 flex-wrap">
@@ -336,6 +340,7 @@ export function QuickAskPanel(props: QuickAskProps) {
               <Text class="text-xs text-muted-foreground">{L("common.closeEsc")}</Text>
             </View>
           </View>
+        </View>
         </View>
       </View>
     </Window>

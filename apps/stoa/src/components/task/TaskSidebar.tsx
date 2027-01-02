@@ -21,6 +21,7 @@ export interface TaskSidebarProps {
   scheduledOpen: () => boolean;
   onSearch: () => void;
   onNew: () => void;
+  onToggleSidebar?: () => void;
   onSelect: (id: string) => void;
   onMenu: (s: Session, at?: { x: number; y: number }) => void;
   onOpenScheduled: () => void;
@@ -101,8 +102,10 @@ export function TaskSidebar(props: TaskSidebarProps) {
       accessibilityState={
         props.marked() === null ? { selected: props.selectedId() === s().id } : { checked: isMarked(s().id) }
       }
-      class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
-        props.selectedId() === s().id ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+      class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+        props.selectedId() === s().id
+          ? "bg-background/85 shadow-xs border border-border/50"
+          : "border border-transparent hover:bg-background/45"
       }`}
       onPress={() => press(s().id)}
       onContextMenu={(e) => props.onMenu(s(), e.pagePosition)}
@@ -153,32 +156,51 @@ export function TaskSidebar(props: TaskSidebarProps) {
   );
 
   return (
-    <View class="w-60 h-full bg-sidebar border-r border-sidebar-border flex-col">
-      <View class={`px-2.5 pb-1 flex-row items-center gap-1 ${mac ? "pt-11" : "pt-3"}`}>
-        <View
-          role="button"
-          accessibilityLabel={L("task.newOrFind")}
-          class="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-background border border-sidebar-border hover:border-foreground/20 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
-          onPress={props.onSearch}
-        >
-          <Icon name="search" size={13} tone="muted" />
-          <Text class="flex-1 text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
-            {L("task.newOrFind")}
-          </Text>
-          <Text class="text-xs text-muted-foreground">{mac ? "⌘K" : "Ctrl+K"}</Text>
-        </View>
+    <View class="w-60 h-full flex-col">
+      {/* Unified h-11 top bar aligned with macOS traffic lights (y=22px center) */}
+      <View
+        desktop={{ windowDrag: true }}
+        class={`h-11 px-2.5 flex-row items-center justify-end gap-1 ${mac ? "pl-20" : ""}`}
+      >
+        <If when={Boolean(props.onToggleSidebar)}>
+          <View
+            role="button"
+            accessibilityLabel={L("a11y.toggleSidebar")}
+            tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
+            class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={() => props.onToggleSidebar?.()}
+          >
+            <Icon name="panel-left" size={15} tone="muted" />
+          </View>
+        </If>
         <View
           role="button"
           accessibilityLabel={L("task.newItem")}
           tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
-          class="w-8 h-8 rounded-lg hover:bg-sidebar-accent items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+          class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNew}
         >
           <Icon name="plus" size={15} tone="foreground" />
         </View>
       </View>
 
-      <Scroll class="flex-1" contentClass="px-2.5 pb-3">
+      {/* Search pill starts at exact y=44px, flush with main canvas & right dock cards */}
+      <View class="px-2.5 pb-2">
+        <View
+          role="button"
+          accessibilityLabel={L("task.newOrFind")}
+          class="w-full h-8 px-2.5 rounded-xl bg-background/75 border border-sidebar-border/80 hover:bg-background/95 hover:border-foreground/15 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+          onPress={props.onSearch}
+        >
+          <Icon name="search" size={13} tone="muted" />
+          <Text class="flex-1 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {L("task.newOrFind")}
+          </Text>
+          <Text class="text-xs text-muted-foreground/80">{mac ? "⌘K" : "Ctrl+K"}</Text>
+        </View>
+      </View>
+
+      <Scroll class="flex-1" contentClass="px-2.5 pb-2">
         <If when={isEmpty()}>
           <Text class="px-2.5 pt-4 text-xs leading-5 text-muted-foreground">{L("task.emptyList")}</Text>
         </If>
@@ -232,10 +254,11 @@ export function TaskSidebar(props: TaskSidebarProps) {
         </If>
       </Scroll>
 
+      <View class="mx-2.5 h-px bg-sidebar-border/60" />
       <If
         when={props.marked() === null}
         else={
-          <View class="px-2.5 py-2 border-t border-sidebar-border flex-row items-center gap-2">
+          <View class="px-2.5 py-2 flex-row items-center gap-2">
             <View
               role="button"
               class="flex-1 h-8 rounded-lg hover:bg-sidebar-accent/60 items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
@@ -265,7 +288,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
           </View>
         }
       >
-        <View class="px-2.5 py-2 border-t border-sidebar-border flex-col">
+        <View class="px-2.5 py-2 flex-col gap-0.5">
           <If when={Boolean(props.downloadProgress?.())}>
             <View
               role="button"
@@ -308,13 +331,15 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <View
             role="button"
             accessibilityLabel={L("task.openScheduled")}
-            class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring ${
-              props.scheduledOpen() ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+            class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+              props.scheduledOpen()
+                ? "bg-background/85 shadow-xs border border-border/50"
+                : "border border-transparent hover:bg-background/45"
             }`}
             onPress={props.onOpenScheduled}
           >
             <Icon name="clock" size={14} tone="muted" />
-            <Text class="flex-1 text-sm text-sidebar-foreground/80">{L("task.openScheduled")}</Text>
+            <Text class="flex-1 text-sm text-sidebar-foreground/85">{L("task.openScheduled")}</Text>
             <If when={enabledTasks() > 0}>
               <Text class="text-xs text-muted-foreground">{String(enabledTasks())}</Text>
             </If>
@@ -322,11 +347,11 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <View
             role="button"
             accessibilityLabel={L("sidebar.settings")}
-            class="h-8 px-2.5 rounded-lg hover:bg-sidebar-accent/60 flex-row items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-8 px-2.5 rounded-xl border border-transparent hover:bg-background/45 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onOpenSettings}
           >
             <Icon name="settings" size={14} tone="muted" />
-            <Text class="text-sm text-sidebar-foreground/80">{L("sidebar.settings")}</Text>
+            <Text class="text-sm text-sidebar-foreground/85">{L("sidebar.settings")}</Text>
           </View>
         </View>
       </If>

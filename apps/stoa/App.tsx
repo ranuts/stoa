@@ -53,6 +53,7 @@ import { WorkSheet } from "./src/components/WorkSheet";
 import { suggestedMessage } from "./src/commit-request";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { isActionMenuOpen, openActionMenu } from "./src/components/ui/ActionMenu";
+import { desktopShellClass } from "./src/components/ui/glass";
 import { trackAskCover } from "./src/controllers/ask-cover";
 import { createComputerRequests } from "./src/controllers/computer-requests";
 import { createEngineActions } from "./src/controllers/engine-actions";
@@ -1554,7 +1555,7 @@ function App() {
 
   return (
     <View
-      class="flex-1 flex-row bg-background relative"
+      class={`flex-1 flex-row relative ${desktop ? desktopShellClass(platform) : "bg-background"}`}
       onFileDragEnter={() => store.isFileDragOver.set(true)}
       onFileDragLeave={() => store.isFileDragOver.set(false)}
       onFileDrop={(e) => {
@@ -2090,7 +2091,7 @@ mount(() =>
       open={mainWindowOpen()}
       onClosePress={() => mainWindowOpen.set(false)}
       title="Stoa — AI Workbench"
-      titleBar={{ style: "hidden", height: 40 }}
+      titleBar={{ style: "hidden", height: 44 }}
       backdrop="sidebar"
       restoreBounds={true}
       smoothWheel={true}

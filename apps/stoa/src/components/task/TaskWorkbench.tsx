@@ -256,7 +256,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     onSend: send,
   };
 
-  const headerButton = "w-8 h-8 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring";
+  const headerButton = "w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <View class="flex-1 flex-row min-w-0">
@@ -271,6 +271,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           scheduledOpen={isScheduledPage}
           onSearch={() => store.searchOpen.set(true)}
           onNew={props.onNew}
+          onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onSelect={props.onSelect}
           onMenu={openItemMenu}
           onOpenScheduled={() => store.mainView.set("scheduled")}
@@ -287,23 +288,25 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         />
       </If>
 
-      <View class="flex-1 min-w-0 flex-col bg-background">
+      {/* Center Column: unified h-11 glass top chrome + floating rounded canvas card */}
+      <View class={`flex-1 min-w-0 flex-col pr-2 pb-2 ${store.sidebarOpen() ? "" : "pl-2"}`}>
         <View
-          class={`h-12 pr-3 flex-row items-center justify-between ${
-            store.sidebarOpen() ? "pl-3" : mac ? "pl-20" : "pl-3"
+          desktop={{ windowDrag: true }}
+          class={`h-11 pr-1 flex-row items-center justify-between gap-2 ${
+            store.sidebarOpen() ? "pl-1" : mac ? "pl-20" : "pl-1"
           }`}
         >
-          <View class="flex-row items-center gap-1">
-            <View
-              role="button"
-              accessibilityLabel={L("a11y.toggleSidebar")}
-              tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
-              class={headerButton}
-              onPress={() => store.sidebarOpen.update((v) => !v)}
-            >
-              <Icon name="panel-left" size={15} tone="muted" />
-            </View>
-            <If when={!store.sidebarOpen()}>
+          <If when={!store.sidebarOpen()}>
+            <View class="flex-row items-center gap-1 shrink-0">
+              <View
+                role="button"
+                accessibilityLabel={L("a11y.toggleSidebar")}
+                tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
+                class={headerButton}
+                onPress={() => store.sidebarOpen.update((v) => !v)}
+              >
+                <Icon name="panel-left" size={15} tone="muted" />
+              </View>
               <View
                 role="button"
                 accessibilityLabel={L("task.newItem")}
@@ -322,9 +325,9 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               >
                 <Icon name="settings" size={15} tone="muted" />
               </View>
-            </If>
-          </View>
-          <If when={!isBlank() && !isScheduledPage()}>
+            </View>
+          </If>
+          <If when={!isBlank() && !isScheduledPage()} else={<View class="flex-1" />}>
             <TaskTitle
               locale={store.locale}
               title={heading}
@@ -334,13 +337,13 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               onRename={rename}
             />
           </If>
-          <View class="flex-row items-center gap-1">
+          <View class="flex-row items-center gap-1 shrink-0">
             <If when={!store.sidebarOpen() && otaState() === "ready" && Boolean(otaReadyInfo())}>
               <View
                 role="button"
                 accessibilityLabel={L("ota.restartPill")}
                 tooltip={<Tooltip>{`${L("ota.restartPill")} (#${otaReadyInfo()?.build ?? ""})`}</Tooltip>}
-                class="h-8 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                class="h-7 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
@@ -351,10 +354,10 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               role="button"
               accessibilityLabel={L("notifications.title")}
               tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
-              class={`relative ${headerButton}`}
+              class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-background/80 shadow-xs" : ""}`}
               onPress={props.onToggleNotifications}
             >
-              <Icon name="bell" size={15} tone="muted" />
+              <Icon name="bell" size={15} tone={props.notificationsOpen() ? "foreground" : "muted"} />
               <If when={props.unreadNotifications() > 0}>
                 <View class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent" />
               </If>
@@ -364,10 +367,10 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 role="button"
                 accessibilityLabel={L("a11y.toggleWorkspaceDock")}
                 tooltip={<Tooltip>{L("a11y.toggleWorkspaceDock")}</Tooltip>}
-                class={headerButton}
+                class={`${headerButton} ${store.workspacePanelOpen() ? "bg-background/80 shadow-xs" : ""}`}
                 onPress={props.onToggleFiles}
               >
-                <Icon name="folder" size={15} tone="muted" />
+                <Icon name="folder" size={15} tone={store.workspacePanelOpen() ? "foreground" : "muted"} />
               </View>
               <If when={!isBlank()}>
                 <View
@@ -383,9 +386,11 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           </View>
         </View>
 
+        {/* Floating Elevated Main Canvas Card (top y=44px, bottom windowHeight-8px) */}
+        <View class="flex-1 min-h-0 flex-col rounded-2xl bg-background border border-border/75 shadow-xs overflow-hidden">
         <If when={waitingElsewhere() !== null}>
-          <View class="px-8 pb-3">
-            <View class="w-full max-w-2xl mx-auto pl-3.5 pr-1.5 h-10 rounded-xl bg-amber-500/10 flex-row items-center gap-3">
+          <View class="px-6 pt-3 pb-1">
+            <View class="w-full max-w-2xl mx-auto pl-3.5 pr-1.5 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex-row items-center gap-3">
               <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
                 {L("task.waitingElsewhere", {
                   title: ((s) => (s ? titleOf(s) : ""))(waitingElsewhere()),
@@ -466,7 +471,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                       )}
                     </Each>
                   </If>
-                  <View class="px-8 pb-5 pt-2">
+                  <View class="px-6 pb-4 pt-2">
                     <WorkCopyBar
                       locale={store.locale}
                       sessionId={() => session().id}
@@ -558,6 +563,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         >
           {props.scheduledPage()}
         </If>
+        </View>
       </View>
     </View>
   );

@@ -1,4 +1,5 @@
 import { createMotion, View, type JSX } from "nsh";
+import { GLASS_POPOVER_STYLE } from "./glass";
 import { Z_LAYER } from "./layers";
 
 export interface PopoverProps {
@@ -35,10 +36,10 @@ function PopoverCard(props: PopoverProps) {
         accessibilityLabel={props.accessibilityLabel}
         focusable={false}
         accessible={false}
-        style={{ zIndex: Z_LAYER.POPOVER, ...motion.style }}
+        style={{ ...GLASS_POPOVER_STYLE, zIndex: Z_LAYER.POPOVER, ...motion.style }}
         class={`absolute ${anchorClass()} ${props.widthClass ?? "left-0 right-0"} ${
           props.cardClass ??
-          "rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden"
+          "rounded-2xl bg-popover/85 border border-border/80 shadow-xl p-1.5 overflow-hidden"
         }`}
         onPress={() => {}}
       >

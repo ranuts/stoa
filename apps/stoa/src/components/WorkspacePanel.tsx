@@ -288,16 +288,19 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     <View
       class={`${
         wideDock() ? "w-full max-w-xl" : "w-96"
-      } bg-sidebar border-l border-sidebar-border flex-col transition-all duration-200 ease-out`}
+      } pr-2 pb-2 flex-col transition-all duration-200 ease-out`}
     >
-      {/* Header with Files | Changes | Artifact | Simulator tabs */}
-      <View class="px-3 pt-2.5 pb-2 border-b border-sidebar-border flex-row items-center justify-between gap-2">
-        <View role="tablist" class="p-1 rounded-xl bg-muted flex-row flex-1 min-w-0">
+      {/* Unified h-11 glass top chrome aligned with traffic lights & center header (y=22px center) */}
+      <View
+        desktop={{ windowDrag: true }}
+        class="h-11 flex-row items-center justify-between gap-2"
+      >
+        <View role="tablist" class="h-8 p-0.5 rounded-xl bg-foreground/5 dark:bg-foreground/10 flex-row items-center flex-1 min-w-0">
           <View
             role="tab"
             accessibilityState={{ selected: props.activeTab() === "files" }}
-            class={`px-2 py-1 rounded-lg transition-colors ${
-              props.activeTab() === "files" ? "bg-card shadow-xs" : ""
+            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
+              props.activeTab() === "files" ? "bg-background shadow-xs" : "hover:bg-background/40"
             }`}
             onPress={() => props.onSelectTab("files")}
           >
@@ -312,8 +315,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="tab"
             accessibilityState={{ selected: props.activeTab() === "changes" }}
-            class={`px-2 py-1 rounded-lg transition-colors ${
-              props.activeTab() === "changes" ? "bg-card shadow-xs" : ""
+            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
+              props.activeTab() === "changes" ? "bg-background shadow-xs" : "hover:bg-background/40"
             }`}
             onPress={() => props.onSelectTab("changes")}
           >
@@ -331,8 +334,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="tab"
             accessibilityState={{ selected: props.activeTab() === "artifact" }}
-            class={`px-2 py-1 rounded-lg transition-colors ${
-              props.activeTab() === "artifact" ? "bg-card shadow-xs" : ""
+            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
+              props.activeTab() === "artifact" ? "bg-background shadow-xs" : "hover:bg-background/40"
             }`}
             onPress={() => props.onSelectTab("artifact")}
           >
@@ -348,8 +351,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             <View
               role="tab"
               accessibilityState={{ selected: props.activeTab() === "simulator" }}
-              class={`px-2 py-1 rounded-lg transition-colors ${
-                props.activeTab() === "simulator" ? "bg-card shadow-xs" : ""
+              class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
+                props.activeTab() === "simulator" ? "bg-background shadow-xs" : "hover:bg-background/40"
               }`}
               onPress={() => props.onSelectTab("simulator")}
             >
@@ -368,25 +371,28 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="button"
             accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
-            class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80 active:scale-95 transition-all"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all"
             onPress={() => wideDock.update((v) => !v)}
           >
             <Icon
               name={wideDock() ? "chevron-right" : "chevron-left"}
-              size={12}
+              size={13}
               tone="muted"
             />
           </View>
           <View
             role="button"
             accessibilityLabel={L("workspace.closePanel")}
-            class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all"
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>
           </View>
         </View>
       </View>
+
+      {/* Floating Elevated Right Dock Card (flush top y=44px & bottom windowHeight-8px with center canvas) */}
+      <View class="flex-1 min-h-0 flex-col rounded-2xl bg-card border border-border/75 shadow-xs overflow-hidden">
 
       {/* TAB 2: DELIVERABLES / CHANGES */}
       <If when={props.activeTab() === "changes"}>
@@ -574,7 +580,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
           {/* Zero-probe Local Dev Servers Strip (isolated origin: opens in Browser or Simulator) */}
           <If when={isDesktopPlatform() && devPorts().length > 0}>
-            <View class="px-3 py-2 border-t border-sidebar-border bg-sidebar flex-col gap-1.5">
+            <View class="px-3 py-2 border-t border-border/70 bg-secondary/45 flex-col gap-1.5">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-xs font-medium text-muted-foreground">{L("devPorts.title")}</Text>
                 <View
@@ -822,6 +828,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           onNotice={props.onNotice}
         />
       </If>
+      </View>
     </View>
   );
 }

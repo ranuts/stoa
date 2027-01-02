@@ -100,31 +100,34 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
   return (
     <View
       class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
-        props.open() ? "w-72 opacity-100" : "w-0 opacity-0"
+        props.open() ? "w-72 opacity-100 pr-2 pb-2" : "w-0 opacity-0"
       }`}
     >
-      <View class="w-72 shrink-0 bg-sidebar border-l border-sidebar-border flex-col">
-        <View class="px-4 pt-2.5 pb-1.5">
-          <View class="h-8 flex-row items-center justify-between">
-            <View class="flex-row items-center gap-2">
-              <Icon name="book-open" size={13} tone="muted" />
-              <Text class="text-sm font-medium text-sidebar-foreground">
-                {tr(props.locale(), "tools.sourcesCount", {
-                  count: props.sources().length,
-                })}
-              </Text>
-            </View>
-            <View
-              role="button"
-              accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-              class="w-7 h-7 -mr-1.5 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
-              onPress={props.onClose}
-            >
-              <Text class="text-sm text-muted-foreground">×</Text>
-            </View>
+      <View class="w-full shrink-0 flex-col">
+        <View
+          desktop={{ windowDrag: true }}
+          class="h-11 px-1 flex-row items-center justify-between gap-2"
+        >
+          <View class="flex-row items-center gap-2 min-w-0">
+            <Icon name="book-open" size={13} tone="muted" />
+            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {tr(props.locale(), "tools.sourcesCount", {
+                count: props.sources().length,
+              })}
+            </Text>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all shrink-0"
+            onPress={props.onClose}
+          >
+            <Text class="text-sm text-muted-foreground">×</Text>
           </View>
         </View>
-        {renderLinks()}
+        <View class="flex-1 min-h-0 rounded-2xl bg-card border border-border/75 shadow-xs overflow-hidden flex-col">
+          {renderLinks()}
+        </View>
       </View>
     </View>
   );

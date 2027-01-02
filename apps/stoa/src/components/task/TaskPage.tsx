@@ -8,6 +8,7 @@ import type { PendingAskUserState } from "../../harness/approvals";
 import type { StreamingOverlay } from "../MessageList";
 import { Icon } from "../Icon";
 import { Enter } from "../ui/Enter";
+import { GLASS_PILL_STYLE } from "../ui/glass";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
@@ -111,7 +112,7 @@ export function TaskPage(props: TaskPageProps) {
       <List
         keyboardShouldPersistTaps="handled"
         class="flex-1"
-        contentClass="px-8 pt-4 pb-10"
+        contentClass="px-6 pt-5 pb-8"
         each={rows()}
         keyExtractor={(r) => r.id}
         estimatedItemSize={160}
@@ -205,7 +206,8 @@ export function TaskPage(props: TaskPageProps) {
             <View
               role="button"
               accessibilityLabel={L("a11y.scrollToLatestMessage")}
-              class="relative w-9 h-9 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              class="relative w-9 h-9 rounded-full bg-card/85 border border-border/80 shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              style={GLASS_PILL_STYLE}
               onPress={() => list?.scrollToEnd({ animated: true })}
             >
               <Icon name="chevron-down" size={16} tone="foreground" />
@@ -217,7 +219,7 @@ export function TaskPage(props: TaskPageProps) {
       </If>
       </View>
       <If when={props.pendingApproval() !== null || props.pendingQuestion() !== null}>
-        <View class="px-8 pt-2">
+        <View class="px-6 pt-2">
           <Enter class="w-full max-w-2xl mx-auto">
             <If
               when={props.pendingApproval() !== null}

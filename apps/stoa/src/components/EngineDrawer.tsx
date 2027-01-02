@@ -23,6 +23,7 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
+import { desktopShellClass } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -255,8 +256,10 @@ export function EngineDrawer(props: SettingsModalProps) {
       <View
         role="button"
         accessibilityState={{ selected: selected() }}
-        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-          selected() ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+        class={`px-2.5 h-8 rounded-xl flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+          selected()
+            ? "bg-background/85 shadow-xs border border-border/50"
+            : "border border-transparent hover:bg-background/45"
         }`}
         onPress={() => {
           setSearchQuery("");
@@ -291,7 +294,7 @@ export function EngineDrawer(props: SettingsModalProps) {
   return (
     /* Full-window settings */
     <View
-      class="absolute inset-0 bg-background flex-col"
+      class={`absolute inset-0 flex-col ${props.desktop ? desktopShellClass(detectPlatform()) : "bg-background"}`}
       style={{ zIndex: Z_LAYER.SETTINGS }}
     >
       <If
@@ -478,28 +481,31 @@ export function EngineDrawer(props: SettingsModalProps) {
         }
       >
         <View class="flex-1 flex-row min-h-0">
-          {/* Left Settings Rail (w-60 matching chat Sidebar for seamless spatial transition) */}
-          <View class="w-60 shrink-0 bg-sidebar border-r border-sidebar-border flex-col justify-between">
+          {/* Left Settings Rail (w-60 over Liquid Glass shell matching TaskSidebar) */}
+          <View class="w-60 shrink-0 flex-col justify-between">
             <View class="flex-1 flex-col min-h-0">
-              {/* macOS Traffic-Light Clearance + Back to Chat */}
-              <View class={`px-3 ${props.isMac ? "pt-10" : "pt-3"} pb-2.5 flex-col gap-2.5`}>
+              {/* Unified h-11 top bar aligned with macOS traffic lights (y=22px center) */}
+              <View
+                desktop={{ windowDrag: true }}
+                class={`h-11 px-2.5 flex-row items-center justify-between ${props.isMac ? "pl-20" : ""}`}
+              >
                 <View
                   role="button"
                   accessibilityLabel={L("settings.backToChat")}
-                  class="px-2.5 h-8 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="px-2 h-7 rounded-lg hover:bg-background/60 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={props.onClose}
                 >
-                  <View class="flex-row items-center gap-2">
-                    <Icon name="chevron-left" size={14} tone="foreground" />
-                    <Text class="text-sm font-medium text-sidebar-foreground">
-                      {L("settings.backToChat")}
-                    </Text>
-                  </View>
-                  <Text class="text-xs text-muted-foreground">Esc</Text>
+                  <Icon name="chevron-left" size={14} tone="foreground" />
+                  <Text class="text-xs font-medium text-sidebar-foreground">
+                    {L("settings.backToChat")}
+                  </Text>
                 </View>
+                <Text class="text-xs text-muted-foreground/80 pr-1">Esc</Text>
+              </View>
 
-                {/* Global Settings Search (⌘F) */}
-                <View class="px-2.5 h-8 rounded-lg bg-background border border-border/75 flex-row items-center gap-2">
+              {/* Global Settings Search starts at exact y=44px, flush with right canvas card */}
+              <View class="px-2.5 pb-2">
+                <View class="px-2.5 h-8 rounded-xl bg-background/75 border border-sidebar-border/80 flex-row items-center gap-2">
                   <Icon name="search" size={12} tone="muted" />
                   <Input
                     ref={(el: InputRef) => {
@@ -601,8 +607,9 @@ export function EngineDrawer(props: SettingsModalProps) {
               </Scroll>
             </View>
 
-            {/* Quiet Version & OTA Hot-Update Footer */}
-            <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between gap-2">
+            {/* Quiet Version & OTA Hot-Update Footer (aligned flush at pb-2) */}
+            <View class="mx-2.5 h-px bg-sidebar-border/60" />
+            <View class="px-3.5 py-2.5 flex-row items-center justify-between gap-2">
               <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                 Stoa {getRunningBuildLabel()}
               </Text>
@@ -634,32 +641,52 @@ export function EngineDrawer(props: SettingsModalProps) {
             </View>
           </View>
 
-          {/* Right Centered Editorial Content Canvas (max-w-2xl matching chat reading measure) */}
-          <Scroll class="flex-1 bg-background" contentClass="px-10 py-10">
-            <View class="max-w-2xl w-full self-center flex-col">
-              <If when={props.activeTab() === "general"}>
-                <GeneralTab {...props} />
-              </If>
-              <If when={props.activeTab() === "memory"}>
-                <MemoryTab {...props} />
-              </If>
-              <If when={props.activeTab() === "models"}>
-                <ModelsTab {...props} />
-              </If>
-              <If when={props.activeTab() === "integrations"}>
-                <ConnectorsTab {...props} />
-              </If>
-              <If when={props.activeTab() === "privacy"}>
-                <PrivacyTab {...props} />
-              </If>
-              <If when={props.activeTab() === "network"}>
-                <NetworkTab {...props} />
-              </If>
-              <If when={props.activeTab() === "advanced"}>
-                <AdvancedTab {...props} />
-              </If>
+          {/* Right Centered Editorial Content Canvas (unified h-11 top bar + floating rounded card) */}
+          <View class="flex-1 min-w-0 flex-col pr-2 pb-2">
+            <View
+              desktop={{ windowDrag: true }}
+              class="h-11 px-2 flex-row items-center justify-between"
+            >
+              <Text class="text-sm font-semibold text-foreground">
+                {L(NAV_ITEMS.find((n) => n.id === props.activeTab())?.labelKey ?? "settings.tabGeneral")}
+              </Text>
+              <View
+                role="button"
+                accessibilityLabel={L("common.close")}
+                class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={props.onClose}
+              >
+                <Text class="text-sm text-muted-foreground">×</Text>
+              </View>
             </View>
-          </Scroll>
+            <View class="flex-1 min-h-0 rounded-2xl bg-background border border-border/75 shadow-xs overflow-hidden">
+              <Scroll class="flex-1" contentClass="px-10 py-8">
+                <View class="max-w-2xl w-full self-center flex-col">
+                  <If when={props.activeTab() === "general"}>
+                    <GeneralTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "memory"}>
+                    <MemoryTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "models"}>
+                    <ModelsTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "integrations"}>
+                    <ConnectorsTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "privacy"}>
+                    <PrivacyTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "network"}>
+                    <NetworkTab {...props} />
+                  </If>
+                  <If when={props.activeTab() === "advanced"}>
+                    <AdvancedTab {...props} />
+                  </If>
+                </View>
+              </Scroll>
+            </View>
+          </View>
         </View>
       </If>
     </View>

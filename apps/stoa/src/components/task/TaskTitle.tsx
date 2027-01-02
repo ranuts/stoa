@@ -26,7 +26,7 @@ export function TaskTitle(props: {
   });
 
   return (
-    <View class="flex-1 min-w-0 px-1.5 flex-row items-center gap-2">
+    <View class="flex-1 min-w-0 px-0.5 flex-row items-center gap-2">
       <If
         when={props.renaming()}
         else={
@@ -34,7 +34,7 @@ export function TaskTitle(props: {
             role="button"
             accessibilityLabel={`${props.title()}, ${tr(props.locale(), "sidebar.renameThread")}`}
             tooltip={<Tooltip>{props.title()}</Tooltip>}
-            class="shrink min-w-0 h-8 px-1.5 rounded-lg justify-center hover:bg-muted transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink min-w-0 h-7 px-2 rounded-lg justify-center hover:bg-background/60 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onStartRename}
           >
             <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
@@ -46,7 +46,7 @@ export function TaskTitle(props: {
         <Input
           autoFocus
           accessibilityLabel={tr(props.locale(), "sidebar.renameThread")}
-          class="flex-1 max-w-md h-8 px-2 rounded-lg bg-secondary border border-border text-sm font-semibold text-foreground"
+          class="flex-1 max-w-md h-7 px-2 rounded-lg bg-background/90 border border-border text-sm font-semibold text-foreground"
           value={draft()}
           onChange={(e) => draft.set(e.value)}
           onSubmit={() => finish()}

@@ -407,7 +407,7 @@ export function Composer(props: ComposerProps) {
       role="button"
       accessibilityLabel={L("composer.attachOptions")}
       tooltip={props.desktop ? <Tooltip>{L("composer.attachOptions")}</Tooltip> : undefined}
-      class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`${props.desktop ? "w-8 h-8 -ml-1.5" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         props.activePopover() === "plus" ? "bg-muted" : "hover:bg-muted/70"
       }`}
       onPress={() => props.onTogglePopover("plus")}
@@ -665,8 +665,8 @@ export function Composer(props: ComposerProps) {
         class={`w-full transition-colors duration-200 ease-out ${
           phone
             ? "rounded-3xl bg-muted px-1.5 py-1.5"
-            : `rounded-2xl border bg-card shadow-sm px-4 pt-3 pb-2.5 ${
-                inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/20" : "border-border"
+            : `rounded-2xl border bg-card shadow-xs px-4 pt-3 pb-2.5 ${
+                inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/20" : "border-border/85"
               }`
         }`}
       >

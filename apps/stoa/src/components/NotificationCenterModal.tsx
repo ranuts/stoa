@@ -14,6 +14,7 @@ import {
   type NotificationCategory,
 } from "../notifications";
 import { Icon, type IconName } from "./Icon";
+import { GLASS_POPOVER_STYLE } from "./ui/glass";
 import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 
 export interface NotificationCenterModalProps {
@@ -96,7 +97,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
   return (
     <If when={props.open()}>
       <View
-        class={`absolute inset-0 ${props.desktop ? "items-end justify-start pt-14 pr-3.5" : "justify-end"}`}
+        class={`absolute inset-0 ${props.desktop ? "items-end justify-start pt-12 pr-2" : "justify-end"}`}
         style={{ zIndex: Z_LAYER.NOTIFICATIONS }}
       >
         <View
@@ -113,10 +114,10 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           accessible={false}
           class={
             props.desktop
-              ? "w-96 h-96 rounded-2xl bg-card border border-border/85 shadow-2xl flex-col overflow-hidden"
+              ? "w-96 h-96 rounded-2xl bg-card/85 border border-border/80 shadow-2xl flex-col overflow-hidden"
               : "w-full h-3/4 rounded-t-3xl bg-card border-t border-border shadow-2xl flex-col overflow-hidden"
           }
-          style={!props.desktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
+          style={props.desktop ? GLASS_POPOVER_STYLE : { paddingBottom: Math.max(safeArea().bottom, 12) }}
           onPress={() => {}}
         >
           <View

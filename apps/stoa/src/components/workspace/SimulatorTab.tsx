@@ -30,6 +30,7 @@ import {
 } from "../../simulator";
 import { Icon } from "../Icon";
 import { LiveDot } from "../ui/Enter";
+import { GLASS_PILL_STYLE } from "../ui/glass";
 
 export interface SimulatorTabProps {
   locale: () => Locale;
@@ -202,9 +203,9 @@ export function SimulatorTab(props: SimulatorTabProps) {
     "h-7 px-2.5 rounded-lg bg-card border border-border/80 hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
-    <View class="flex-1 flex-col bg-sidebar">
+    <View class="flex-1 flex-col bg-card">
       {/* Minimal Claude Desktop-style Device Header */}
-      <View class="px-3 py-2 border-b border-sidebar-border flex-col gap-2">
+      <View class="px-3 py-2 border-b border-border/70 flex-col gap-2">
         <View class="flex-row items-center justify-between gap-2">
           <View
             role="button"
@@ -428,7 +429,10 @@ export function SimulatorTab(props: SimulatorTabProps) {
                     class="absolute bottom-2.5 left-2.5 right-2.5 items-center"
                     style={{ pointerEvents: "none" }}
                   >
-                    <View class="px-3 py-1 rounded-full bg-card/95 border border-border shadow-sm flex-row items-center gap-1.5">
+                    <View
+                      class="px-3 py-1 rounded-full bg-card/80 border border-border/80 shadow-sm flex-row items-center gap-1.5"
+                      style={GLASS_PILL_STYLE}
+                    >
                       <If when={visibleAction()!.source === "ai"}>
                         <LiveDot />
                       </If>
@@ -449,7 +453,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
 
       {/* Clean Claude-style Control & Composer Footer */}
       <If when={activeDevice()?.state === "booted"}>
-        <View class="px-3 py-2.5 border-t border-sidebar-border bg-sidebar flex-col gap-2">
+        <View class="px-3 py-2.5 border-t border-border/70 bg-card flex-col gap-2">
           <View class="flex-row flex-wrap items-center gap-1.5">
             <View
               role="button"
