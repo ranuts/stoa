@@ -606,16 +606,15 @@ export function Composer(props: ComposerProps) {
     >
       {/* Context >= 75% Gentle One-Click Compact Banner */}
       <If when={(props.contextPercent?.() ?? 0) >= 75 && Boolean(props.onCompactContext)}>
-        <View class="rounded-xl bg-secondary border border-border/80 px-3 py-1.5 flex-row items-center justify-between gap-2">
+        <View class="rounded-r-xl bg-secondary border-l-2 border-amber-500 px-3 py-1.5 flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0 flex-row items-center gap-2">
-            <View class="w-1.5 h-1.5 shrink-0 rounded-full" style={{ backgroundColor: "#d97706" }} />
             <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
               {L("tools.contextHighHint", { pct: props.contextPercent?.() ?? 75 })}
             </Text>
           </View>
           <View
             role="button"
-            class={`${props.desktop ? "py-0.5" : "min-h-11 justify-center"} shrink-0 px-2.5 rounded-lg bg-card border border-border hover:bg-muted active:scale-95 transition-all`}
+            class={`${props.desktop ? "py-0.5" : "min-h-11 justify-center"} shrink-0 px-2.5 rounded-lg bg-background border border-border hover:bg-muted active:scale-95 transition-colors`}
             onPress={props.onCompactContext}
           >
             <Text class="text-xs font-medium text-foreground">{L("tools.compactNow")}</Text>
@@ -626,7 +625,7 @@ export function Composer(props: ComposerProps) {
       <If when={props.queued().length > 0}>
         <View
           accessibilityLabel={L("queue.title", { count: props.queued().length })}
-          class="rounded-xl bg-secondary border border-border/80 overflow-hidden"
+          class="rounded-xl bg-secondary border border-border overflow-hidden"
         >
           <Scroll class="max-h-44">
             <Each of={props.queued()} key={(item) => item.id}>
@@ -666,8 +665,8 @@ export function Composer(props: ComposerProps) {
         class={`w-full transition-colors duration-200 ease-out ${
           phone
             ? glassMobileComposerClass()
-            : `rounded-2xl border bg-card shadow-xs px-4 pt-3 pb-2.5 ${
-                inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/20" : "border-border/85"
+            : `rounded-2xl border bg-background px-4 pt-3 pb-2.5 ${
+                inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/35" : "border-border"
               }`
         }`}
         style={phone ? GLASS_CHROME_STYLE : undefined}

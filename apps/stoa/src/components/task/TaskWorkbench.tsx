@@ -13,7 +13,7 @@ import type { Session } from "../../types";
 import { Icon } from "../Icon";
 import { isActionMenuOpen, openActionMenu } from "../ui/ActionMenu";
 import { Enter, LiveDot } from "../ui/Enter";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "../ui/glass";
+import { glassCanvasCardClass, titleBarInsets } from "../ui/glass";
 import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
@@ -266,7 +266,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     onSend: send,
   };
 
-  const headerButton = "w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring";
+  const headerButton = "w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
   const openTabs = computed(() => {
     const ids = props.openTabIds?.() ?? [];
     const byId = new Map(store.sessions().map((s) => [s.id, s]));
@@ -307,7 +307,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           <View
             accessibilityLabel={L("desktopShell.resetPaneWidth")}
             tooltip={<Tooltip>{L("desktopShell.resetPaneWidth")}</Tooltip>}
-            class="w-1.5 h-full items-center justify-center group"
+            class="w-1.5 h-full items-center justify-center group -ml-1"
             style={{ cursor: "col-resize" }}
             onPressDown={(e) => {
               if (e.clickCount >= 2) props.onResetSidebarWidth?.();
@@ -319,22 +319,19 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         </If>
       </If>
 
-      {/* Center Column: unified h-11 Liquid Glass top chrome + multi-session tabs + floating canvas card */}
-      <View class={`flex-1 min-w-0 flex-col pr-2 ${store.sidebarOpen() ? "" : "pl-2"}`}>
+      {/* Center Column: unified h-11 Hairline Pro top chrome + multi-session tabs + seamless canvas */}
+      <View class="flex-1 min-w-0 flex-col bg-sidebar">
         <View
           desktop={{ windowDrag: true }}
           class="h-11 flex-row items-center justify-between gap-2"
           style={{
-            paddingLeft: store.sidebarOpen() ? 2 : Math.max(2, titleBarInsets().left),
+            paddingLeft: store.sidebarOpen() ? 12 : Math.max(12, titleBarInsets().left),
             paddingRight:
-              props.touchesWindowRight?.() === false ? 2 : Math.max(2, titleBarInsets().right),
+              props.touchesWindowRight?.() === false ? 8 : Math.max(12, titleBarInsets().right),
           }}
         >
           <If when={!store.sidebarOpen()}>
-            <View
-              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
-              style={GLASS_PILL_STYLE}
-            >
+            <View class="h-8 flex-row items-center gap-0.5 shrink-0">
               <View
                 role="button"
                 accessibilityLabel={L("a11y.toggleSidebar")}
@@ -392,14 +389,11 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                         <View
                           role="tab"
                           accessibilityState={{ selected: active() }}
-                          class={`h-7 pl-2.5 pr-1.5 rounded-xl flex-row items-center gap-1.5 max-w-44 transition-all ${
+                          class={`h-7 pl-2.5 pr-1.5 rounded-lg flex-row items-center gap-1.5 max-w-44 transition-colors ${
                             active()
-                              ? mac
-                                ? "bg-background/35 border border-white/50 dark:border-white/15 shadow-xs"
-                                : "bg-background/95 border border-border/80 shadow-xs"
-                              : "bg-transparent border border-transparent hover:bg-background/30"
+                              ? "bg-background border border-border"
+                              : "bg-transparent border border-transparent hover:bg-muted/70"
                           }`}
-                          style={active() && mac ? GLASS_CHROME_STYLE : undefined}
                           onPress={(e) => {
                             if (active() && e.clickCount >= 2) {
                               renamingId.set(tab().id);
@@ -443,7 +437,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 role="button"
                 accessibilityLabel={L("task.newItem")}
                 tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
-                class="w-7 h-7 rounded-lg hover:bg-background/45 items-center justify-center active:scale-95 transition-all shrink-0"
+                class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors shrink-0"
                 onPress={props.onNew}
               >
                 <Icon name="plus" size={13} tone="muted" />
@@ -457,23 +451,19 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 role="button"
                 accessibilityLabel={L("ota.restartPill")}
                 tooltip={<Tooltip>{`${L("ota.restartPill")} (#${otaReadyInfo()?.build ?? ""})`}</Tooltip>}
-                class="h-7 px-2.5 rounded-xl bg-accent/20 border border-accent/30 hover:bg-accent/30 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
-                style={mac ? GLASS_PILL_STYLE : undefined}
+                class="h-7 px-2.5 rounded-lg bg-accent/15 border border-accent/30 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
                 <Text class="text-xs font-medium text-accent dark:text-foreground">{L("ota.restartPill")}</Text>
               </View>
             </If>
-            <View
-              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
-              style={GLASS_PILL_STYLE}
-            >
+            <View class="h-8 flex-row items-center gap-0.5">
               <View
                 role="button"
                 accessibilityLabel={L("notifications.title")}
                 tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
-                class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-background/70 shadow-xs" : ""}`}
+                class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-muted" : ""}`}
                 onPress={props.onToggleNotifications}
               >
                 <Icon name="bell" size={14} tone={props.notificationsOpen() ? "foreground" : "muted"} />
@@ -486,7 +476,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                   role="button"
                   accessibilityLabel={L("a11y.toggleWorkspaceDock")}
                   tooltip={<Tooltip>{L("a11y.toggleWorkspaceDock")}</Tooltip>}
-                  class={`${headerButton} ${store.workspacePanelOpen() ? "bg-background/70 shadow-xs" : ""}`}
+                  class={`${headerButton} ${store.workspacePanelOpen() ? "bg-muted" : ""}`}
                   onPress={props.onToggleFiles}
                 >
                   <Icon name="folder" size={14} tone={store.workspacePanelOpen() ? "foreground" : "muted"} />
@@ -506,11 +496,11 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           </View>
         </View>
 
-        {/* Floating Elevated Main Canvas Card (top y=44px, bottom flush above StatusStrip) */}
+        {/* Seamless Hairline Pro Main Canvas (top border-t, flush above StatusStrip) */}
         <View class={`flex-1 min-h-0 flex-col ${glassCanvasCardClass(platform)}`}>
         <If when={waitingElsewhere() !== null}>
           <View class="px-6 pt-3 pb-1">
-            <View class="w-full max-w-2xl mx-auto pl-3.5 pr-1.5 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex-row items-center gap-3">
+            <View class="w-full max-w-2xl mx-auto pl-3.5 pr-1.5 h-10 rounded-r-xl bg-secondary border-l-2 border-amber-500 flex-row items-center gap-3">
               <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
                 {L("task.waitingElsewhere", {
                   title: ((s) => (s ? titleOf(s) : ""))(waitingElsewhere()),

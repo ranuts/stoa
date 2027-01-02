@@ -82,17 +82,17 @@ export function ApprovalCard(props: {
 
   return (
     <View
-      class={`rounded-2xl bg-card border overflow-hidden flex-col ${
-        isHighRisk() ? "border-destructive/50" : "border-amber-500/40"
+      class={`rounded-r-xl bg-secondary border-l-2 overflow-hidden flex-col ${
+        isHighRisk() ? "border-destructive" : "border-amber-500"
       }`}
     >
-      <View class="px-4 pt-3.5 pb-3 flex-col gap-1">
+      <View class="px-4 pt-3.5 pb-2.5 flex-col gap-1">
         <Text class="text-sm font-semibold text-foreground">{approvalQuestion(req(), props.locale())}</Text>
         <Text class={`text-xs leading-5 ${isHighRisk() ? "text-destructive" : "text-muted-foreground"}`}>
           {approvalImpact(req(), props.locale())}
         </Text>
       </View>
-      <Scroll keyboardShouldPersistTaps="handled" class={`${desktop ? "max-h-60" : "max-h-44"} bg-secondary/60 border-y border-border/70`} contentClass="px-4 py-3">
+      <Scroll keyboardShouldPersistTaps="handled" class={`${desktop ? "max-h-60" : "max-h-44"} border-y border-border/60`} contentClass="px-4 py-2.5">
         <If
           when={isDiff()}
           else={

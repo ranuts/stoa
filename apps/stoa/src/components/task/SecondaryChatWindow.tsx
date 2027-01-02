@@ -7,7 +7,7 @@ import { detectPlatform } from "../../platform";
 import { titleOf, type AppStore } from "../../store/useAppStore";
 import { taskHeading, taskStateOf } from "../../task-state";
 import { Icon } from "../Icon";
-import { desktopShellClass, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "../ui/glass";
+import { desktopShellClass, glassCanvasCardClass, titleBarInsets } from "../ui/glass";
 import { TaskPage } from "./TaskPage";
 import type { TurnActions } from "./TurnView";
 
@@ -117,28 +117,25 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
         if (!e.open) props.onClose();
       }}
     >
-      <View class={`flex-1 flex-col px-2 pb-2 ${desktopShellClass(platform)}`}>
-        {/* Unified h-11 Liquid Glass Top Bar (respects macOS left & Windows/Linux right caption buttons) */}
+      <View class={`flex-1 flex-col ${desktopShellClass(platform)}`}>
+        {/* Unified h-11 Hairline Pro Top Bar (respects macOS left & Windows/Linux right caption buttons) */}
         <View
           desktop={{ windowDrag: true }}
           class="h-11 flex-row items-center justify-between gap-2"
           style={{
-            paddingLeft: Math.max(4, titleBarInsets(currentWindow()).left),
-            paddingRight: Math.max(4, titleBarInsets(currentWindow()).right),
+            paddingLeft: Math.max(12, titleBarInsets(currentWindow()).left),
+            paddingRight: Math.max(12, titleBarInsets(currentWindow()).right),
           }}
         >
           <Text class="flex-1 min-w-0 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
             {heading()}
           </Text>
-          <View
-            class={`h-8 px-1 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
-            style={GLASS_PILL_STYLE}
-          >
+          <View class="h-8 flex-row items-center gap-0.5 shrink-0">
             <View
               role="button"
               accessibilityLabel={L("task.newItem")}
               tooltip={<Tooltip>{L("task.newItem")}</Tooltip>}
-              class="w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95"
+              class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors"
               onPress={() => {
                 const nextId = props.onNewSession();
                 props.onSelectSession(nextId);
@@ -149,7 +146,7 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
           </View>
         </View>
 
-        {/* Floating Elevated Chat Surface */}
+        {/* Seamless Chat Surface */}
         <View class={`flex-1 min-h-0 flex-col ${glassCanvasCardClass(platform)}`}>
           <TaskPage
             t={store.t}
@@ -177,7 +174,7 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
             actions={windowTurnActions}
           />
           <View class="px-5 pb-4 pt-2">
-            <View class="max-w-2xl w-full self-center rounded-2xl border border-border/85 bg-card shadow-xs px-3.5 py-2 flex-row items-end gap-2">
+            <View class="max-w-2xl w-full self-center rounded-2xl border border-border bg-background px-3.5 py-2 flex-row items-end gap-2">
               <Input
                 multiline
                 submitBehavior="submit"

@@ -4,7 +4,7 @@ import { tr, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 import { BottomSheet } from "./ui/BottomSheet";
-import { GLASS_PILL_STYLE, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
+import { glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
@@ -100,15 +100,15 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
 
   return (
     <View
-      class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
-        props.open() ? "w-72 opacity-100 pr-2" : "w-0 opacity-0"
+      class={`overflow-hidden flex-row transition-all duration-200 ease-out bg-sidebar ${
+        props.open() ? "w-72 opacity-100" : "w-0 opacity-0"
       }`}
     >
       <View class="w-full shrink-0 flex-col">
         <View
           desktop={{ windowDrag: true }}
-          class="h-11 pl-1 flex-row items-center justify-between gap-2"
-          style={{ paddingRight: Math.max(4, titleBarInsets().right) }}
+          class="h-11 pl-3 border-l border-border flex-row items-center justify-between gap-2"
+          style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
         >
           <View class="flex-row items-center gap-2 min-w-0">
             <Icon name="book-open" size={13} tone="muted" />
@@ -121,8 +121,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-            class={`w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all shrink-0 ${glassClusterClass()}`}
-            style={GLASS_PILL_STYLE}
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors shrink-0"
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>

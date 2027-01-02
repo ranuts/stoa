@@ -14,7 +14,7 @@ import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, SPRING_TRANSITION_STYLE, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
+import { SPRING_TRANSITION_STYLE, glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 import { SimulatorTab } from "./workspace/SimulatorTab";
 import { TerminalTab } from "./workspace/TerminalTab";
@@ -339,28 +339,27 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   };
 
   const tabClass = (active: boolean) =>
-    `h-7 px-2 rounded-lg items-center justify-center transition-all shrink-0 ${
+    `h-11 px-2 border-b-2 items-center justify-center transition-colors shrink-0 ${
       active
-        ? "bg-background/95 dark:bg-background/85 shadow-xs"
-        : "hover:bg-background/35"
+        ? "border-foreground"
+        : "border-transparent hover:bg-muted/50"
     }`;
 
   return (
     <View
-      class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} pr-2 flex-col`}
+      class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} flex-col bg-sidebar`}
       style={dockWidthStyle()}
     >
-      {/* Unified h-11 Liquid Glass top chrome aligned with traffic lights & Windows/Linux caption buttons */}
+      {/* Unified h-11 Hairline Pro top chrome aligned with traffic lights & Windows/Linux caption buttons */}
       <View
         desktop={{ windowDrag: true }}
-        class="h-11 flex-row items-center justify-between gap-2"
-        style={{ paddingRight: Math.max(0, titleBarInsets().right) }}
+        class="h-11 pl-2 border-l border-border flex-row items-center justify-between gap-1"
+        style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
       >
         <Scroll horizontal class="flex-1 min-w-0">
           <View
             role="tablist"
-            class={`h-8 p-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
-            style={GLASS_CHROME_STYLE}
+            class="h-11 flex-row items-center gap-0.5"
           >
             <View
               role="tab"
@@ -457,13 +456,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         </Scroll>
 
         <View
-          class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
-          style={GLASS_PILL_STYLE}
+          class="h-8 flex-row items-center gap-0.5 shrink-0"
         >
           <View
             role="button"
             accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors"
             onPress={() => wideDock.update((v) => !v)}
           >
             <Icon
@@ -475,7 +473,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="button"
             accessibilityLabel={L("workspace.closePanel")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors"
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>

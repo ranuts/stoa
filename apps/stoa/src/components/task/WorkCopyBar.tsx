@@ -64,7 +64,9 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
 
   return (
     <If when={props.copy() !== null}>
-      <View class={`w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-xl bg-muted/60 border border-border/60 flex-row items-center justify-end gap-2.5 ${
+      <View class={`w-full max-w-2xl mx-auto mb-2 pl-3.5 pr-1.5 py-1.5 min-h-10 rounded-r-xl bg-secondary border-l-2 ${
+        conflicts().length > 0 ? "border-amber-500" : "border-foreground/30"
+      } flex-row items-center justify-end gap-2.5 ${
         isUnavailable() ? "" : "flex-wrap"
       }`}>
         <Icon name="git-branch" size={13} tone="muted" />

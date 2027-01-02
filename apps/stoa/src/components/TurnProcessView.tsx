@@ -9,6 +9,7 @@ import type { ArtifactItem, PlanStep, ToolCallRecord, TurnMetrics } from "../typ
 import { Icon } from "./Icon";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { ToolActivityTimeline } from "./ToolActivityTimeline";
+import { LiveDot, ReasoningPeekLines } from "./ui/Enter";
 
 /**
  * Strips optional leading `<signature>...</signature>` metadata blocks from
@@ -229,6 +230,17 @@ export function TurnProcessView(props: TurnProcessViewProps) {
   };
 
   const reasoningSummary = computed(() => extractReasoningSummary(props.reasoning(), props.running()));
+  const reasoningPeek = computed(() => {
+    if (!props.running() || props.reasoningExpanded()) return [] as string[];
+    const cleaned = cleanReasoningText(props.reasoning());
+    if (!cleaned.trim()) return [] as string[];
+    const lines: string[] = [];
+    for (const rawLine of cleaned.split("\n")) {
+      const stripped = stripInlineMarkers(rawLine);
+      if (stripped) lines.push(stripped);
+    }
+    return lines.slice(-3);
+  });
   const reasoningCacheKey = `reasoning:${Math.random().toString(36).slice(2, 8)}`;
   cleanup(() => clearStreamingBlockCache(reasoningCacheKey));
   const reasoningBlocks = computed(() => {
@@ -255,7 +267,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
           }}
         >
           <If when={props.running()}>
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+            <LiveDot small />
           </If>
           <Text
             class={`text-sm ${
@@ -308,6 +320,12 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                       size={11}
                       tone="muted"
                     />
+                  </View>
+                </If>
+
+                <If when={props.running() && !props.reasoningExpanded() && reasoningPeek().length > 0}>
+                  <View class="mt-1 ml-1.5">
+                    <ReasoningPeekLines lines={reasoningPeek} />
                   </View>
                 </If>
 

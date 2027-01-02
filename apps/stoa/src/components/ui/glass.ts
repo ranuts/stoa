@@ -78,9 +78,7 @@ export function titleBarInsets(win?: WindowRef | null): TitleBarArea {
  * On macOS, `bg-transparent` lets `<Window backdrop="sidebar">` native
  * vibrancy / Liquid Glass shine through at full clarity with zero milky wash.
  */
-export function desktopShellClass(platform: StoaPlatform = detectPlatform()): string {
-  if (platform === "macos") return "bg-transparent";
-  if (platform === "windows") return "bg-sidebar/55";
+export function desktopShellClass(_platform: StoaPlatform = detectPlatform()): string {
   return "bg-sidebar";
 }
 
@@ -104,29 +102,20 @@ export function glassPopoverSurfaceClass(platform: StoaPlatform = detectPlatform
  * floating controls and top-bar glass clusters.
  */
 export function glassClusterClass(platform: StoaPlatform = detectPlatform()): string {
-  if (platform === "macos") {
-    return "bg-background/20 border border-white/45 dark:border-white/15 shadow-xs";
-  }
   if (platform === "ios" || platform === "android") {
     return "bg-background/55 dark:bg-card/60 border border-white/55 dark:border-white/15 shadow-sm";
   }
-  return "bg-card/85 border border-border/75 shadow-xs";
+  return "bg-transparent";
 }
 
-/** Floating elevated reading canvas card (crisp solid-feel paper framed by glass). */
-export function glassCanvasCardClass(platform: StoaPlatform = detectPlatform()): string {
-  if (platform === "macos") {
-    return "rounded-2xl bg-background/95 dark:bg-background/92 border border-white/60 dark:border-white/10 shadow-sm overflow-hidden";
-  }
-  return "rounded-2xl bg-background border border-border/80 shadow-xs overflow-hidden";
+/** Primary desktop reading canvas (Editorial Hairline Pro: zero nested card gutters). */
+export function glassCanvasCardClass(_platform: StoaPlatform = detectPlatform()): string {
+  return "bg-background border-t border-border overflow-hidden";
 }
 
-/** Floating elevated side dock card (Files / Changes / Preview / Terminal / Simulator). */
-export function glassDockCardClass(platform: StoaPlatform = detectPlatform()): string {
-  if (platform === "macos") {
-    return "rounded-2xl bg-card/95 dark:bg-card/92 border border-white/60 dark:border-white/10 shadow-sm overflow-hidden";
-  }
-  return "rounded-2xl bg-card border border-border/80 shadow-xs overflow-hidden";
+/** Right-hand desktop inspector dock (Editorial Hairline Pro: crisp 1px dividers). */
+export function glassDockCardClass(_platform: StoaPlatform = detectPlatform()): string {
+  return "bg-background border-t border-l border-border overflow-hidden";
 }
 
 /** Mobile floating Liquid Glass capsule for TopBar buttons and scroll FABs. */

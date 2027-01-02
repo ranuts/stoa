@@ -124,16 +124,16 @@ export function RunningSteps(props: {
     isPlan() || showAll() || props.processView() === "open" ? 0 : Math.max(0, listed().length - RECENT_STEPS);
 
   return (
-    <Enter class="rounded-2xl bg-secondary border border-border/60 overflow-hidden flex-col">
+    <Enter class="border-l-2 border-border pl-3 py-0.5 flex-col">
       <View
         role="button"
         accessibilityLabel={[title(), detail()].filter(Boolean).join(" ")}
         accessibilityState={{ expanded: open() }}
-        class="px-4 py-3.5 rounded-2xl flex-row items-center gap-3 focus-visible:ring-2 focus-visible:ring-ring"
+        class="py-2 pr-2 rounded-lg hover:bg-muted/40 flex-row items-center gap-2.5 focus-visible:ring-2 focus-visible:ring-ring"
         onPress={() => props.onToggle(!open())}
       >
         <If when={!props.waiting?.()} else={<View class="mx-1.5 w-2 h-2 shrink-0 rounded-full bg-amber-500" />}>
-          <LiveDot />
+          <LiveDot small />
         </If>
         <View class="flex-1 min-w-0 flex-col gap-0.5">
           <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
@@ -151,7 +151,7 @@ export function RunningSteps(props: {
         </If>
       </View>
       <If when={open() && listed().length > 0}>
-        <View class="pl-12 pr-4 pb-3.5 flex-col gap-1.5">
+        <View class="pl-6 pr-2 pb-2 flex-col gap-1.5">
           <If when={hidden() > 0}>
             <View
               role="button"

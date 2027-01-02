@@ -83,7 +83,7 @@ export function StatusStrip(props: StatusStripProps) {
     "h-5 px-1.5 rounded-md hover:bg-background/50 active:scale-95 flex-row items-center gap-1 transition-all";
 
   return (
-    <View class="h-7 px-3 flex-row items-center justify-between gap-3 shrink-0">
+    <View class="h-7 px-3 border-t border-border bg-sidebar flex-row items-center justify-between gap-3 shrink-0">
       {/* Left Cluster: Workspace + Git Branch + Dev Ports + Terminal Quick Launch */}
       <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
         <View

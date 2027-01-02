@@ -32,21 +32,24 @@ export function QuestionCard(props: {
   };
 
   return (
-    <View class="rounded-2xl bg-card border border-amber-500/40 p-4 flex-col gap-3">
-      <Scroll keyboardShouldPersistTaps="handled" class="max-h-60" contentClass="flex-col gap-3">
-        <View selectable>
+    <View class="rounded-r-xl bg-secondary border-l-2 border-primary px-4 py-3.5 flex-col gap-3">
+      <Scroll keyboardShouldPersistTaps="handled" class="max-h-60" contentClass="flex-col gap-1.5">
+        <View selectable class="pb-1">
           <Text class={`${desktop ? "text-sm leading-6" : "text-base leading-6"} font-medium text-foreground`}>
             {props.pending()?.question ?? ""}
           </Text>
         </View>
         <Each of={props.pending()?.options ?? []} key={(opt, i) => `${i}:${opt}`}>
-          {(opt) => (
+          {(opt, idx) => (
             <View
               role="button"
-              class={`${desktop ? "min-h-9 py-1.5" : "min-h-11 py-2.5"} px-3.5 rounded-xl border border-border hover:bg-muted active:bg-muted justify-center transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
+              class={`${desktop ? "min-h-9 py-1.5" : "min-h-11 py-2.5"} px-2.5 rounded-lg border-b border-border/50 hover:bg-muted active:bg-muted flex-row items-center gap-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
               onPress={() => reply(opt())}
             >
-              <Text class="text-sm text-foreground">{opt()}</Text>
+              <View class="w-5 h-5 rounded bg-background border border-border items-center justify-center shrink-0">
+                <Text class="text-xs font-medium text-muted-foreground">{String(idx() + 1)}</Text>
+              </View>
+              <Text class="flex-1 text-sm text-foreground">{opt()}</Text>
             </View>
           )}
         </Each>
