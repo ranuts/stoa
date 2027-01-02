@@ -1550,5 +1550,18 @@
     "pausedPill": "已暂停",
     "aiActing": "AI 正在操作",
     "refreshDevices": "重新扫描设备"
+  },
+  "doctor": {
+    "sectionTitle": "环境健康诊断 (Doctor)",
+    "checking": "正在检测…",
+    "recheck": "重新检测",
+    "copyReport": "复制报告",
+    "copiedReport": "已复制脱敏诊断报告。"
+  },
+  "devPorts": {
+    "title": "本地开发服务",
+    "refresh": "刷新监听端口",
+    "openInSimulator": "在模拟器中预览",
+    "openedInSimulator": "已在模拟器中打开 localhost:{{port}}"
   }
 }

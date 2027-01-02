@@ -27,6 +27,12 @@ const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 15_000;
 /** A phone that watches says so again within this time; one that vanished does not keep the stream going. */
 const SCREEN_IDLE_MS = 180_000;
+/**
+ * Control-vs-Data backpressure isolation: if the relay WebSocket already has
+ * >256 KiB queued, skip non-forced heavy screen frames so control messages
+ * (`state`, `ack`, `pong`, approvals) are never starved on slow cellular links.
+ */
+const MAX_SCREEN_BACKPRESSURE_BYTES = 256 * 1024;
 
 function isSecureRelayOrigin(origin: string): boolean {
   if (!origin) return false;
@@ -90,10 +96,17 @@ let idleStopTimer: NodeJS.Timeout | undefined;
 let lastScreenHash = "";
 let lastScreenInputAt = 0;
 let unchangedStreak = 0;
+let congestedBackoff = false;
 let pendingForcedCapture = false;
 
 async function sendScreenFrame(force: boolean, coalesceIfBusy = false): Promise<void> {
-  if (!openSocket()) return;
+  const sock = openSocket();
+  if (!sock) return;
+  if (!force && sock.bufferedAmount > MAX_SCREEN_BACKPRESSURE_BYTES) {
+    congestedBackoff = true;
+    return;
+  }
+  congestedBackoff = false;
   const frame = await captureScreenFrame(force ? "" : lastScreenHash);
   if (!frame) {
     // Coalesce explicit snapshot / post-input captures when another capture is already in flight
@@ -107,7 +120,10 @@ async function sendScreenFrame(force: boolean, coalesceIfBusy = false): Promise<
     if (frame.hash) lastScreenHash = frame.hash;
     const { dataUrl, width, height, error, ts } = frame;
     const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
-    if (isScreenShared()) openSocket()?.send(JSON.stringify(enc));
+    const liveSock = openSocket();
+    if (isScreenShared() && liveSock && (force || liveSock.bufferedAmount <= MAX_SCREEN_BACKPRESSURE_BYTES)) {
+      liveSock.send(JSON.stringify(enc));
+    }
   }
   if (pendingForcedCapture && isScreenShared() && openSocket()) {
     pendingForcedCapture = false;
@@ -148,9 +164,11 @@ export function stopSharingScreen(): void {
 
 function scheduleNextFrame(run: number): void {
   if (run !== streamRun || !openSocket()) return;
-  // Adaptive FPS: ~3 FPS right after user input, 0.5 FPS when screen is static, 1.3 FPS normal
+  // Adaptive FPS: ~3 FPS right after user input, 0.5 FPS when screen is static, 1.3 FPS normal;
+  // back off when the WebSocket send buffer is congested to protect control-plane latency.
   const sinceInput = Date.now() - lastScreenInputAt;
-  const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
+  const baseMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
+  const intervalMs = congestedBackoff ? Math.min(2500, Math.round(baseMs * 1.6)) : baseMs;
   frameTimer = setTimeout(
     () =>
       void sendScreenFrame(false)

@@ -9,6 +9,7 @@ import {
   isMissed,
   markAllNotificationsRead,
   markNotificationRead,
+  markSeenOnFocus,
   notifyUser,
   pushAppNotification,
   unreadNotificationCount,
@@ -132,5 +133,25 @@ describe("Cross-platform Notification Center", () => {
     expect(formatNotificationRelativeTime(now - 5_000, "zh")).toBe("刚刚");
     expect(formatNotificationRelativeTime(now - 120_000, "en")).toBe("2m ago");
     expect(formatNotificationRelativeTime(now - 120_000, "zh")).toBe("2 分钟前");
+  });
+
+  test("markSeenOnFocus settles routine replies while keeping approvals and errors unread until visited", () => {
+    clearAllNotifications();
+    const reply = pushAppNotification({ category: "reply", title: "Done", body: "ok", sessionId: "s-focus" });
+    const err = pushAppNotification({ category: "error", title: "Failed", body: "boom", sessionId: "s-focus" });
+    const appr = pushAppNotification({ category: "approval", title: "Approve", body: "cmd", sessionId: "s-focus" });
+    expect(unreadNotificationCount()).toBe(3);
+
+    markSeenOnFocus("s-focus");
+    const afterSeen = appNotifications();
+    expect(afterSeen.find((n) => n.id === reply.id)?.read).toBe(true);
+    expect(afterSeen.find((n) => n.id === err.id)?.read).toBe(false);
+    expect(afterSeen.find((n) => n.id === appr.id)?.read).toBe(false);
+    expect(unreadNotificationCount()).toBe(2);
+
+    markNotificationRead(err.id);
+    expect(appNotifications().find((n) => n.id === err.id)?.visited).toBe(true);
+    expect(unreadNotificationCount()).toBe(1);
+    clearAllNotifications();
   });
 });

@@ -4,8 +4,10 @@ import os from "os";
 import { batch, Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { listLocalDevPorts, type LocalDevPort } from "../dev-ports";
 import { resolveToolPath } from "../harness";
 import { detectPlatform, isDesktopPlatform, openInSystemApp, safeHomedir } from "../platform";
+import { launchOnSimulator } from "../simulator";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace-files";
@@ -72,6 +74,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   });
 
   const wideDock = signal(false);
+  const devPorts = signal<LocalDevPort[]>([]);
+
+  const refreshDevPorts = () => {
+    if (!isDesktopPlatform()) return;
+    void listLocalDevPorts().then((list) => devPorts.set(list)).catch(() => undefined);
+  };
+
+  effect(() => {
+    if (props.activeTab() === "files") refreshDevPorts();
+  });
 
   const openArtifactInBrowser = async () => {
     const art = props.artifact();
@@ -555,6 +567,63 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </Scroll>
               </View>
             </If>
+          </If>
+
+          {/* Zero-probe Local Dev Servers Strip (isolated origin: opens in Browser or Simulator) */}
+          <If when={isDesktopPlatform() && devPorts().length > 0}>
+            <View class="px-3 py-2 border-t border-sidebar-border bg-sidebar flex-col gap-1.5">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-muted-foreground">{L("devPorts.title")}</Text>
+                <View
+                  role="button"
+                  accessibilityLabel={L("devPorts.refresh")}
+                  class="w-5 h-5 rounded-md hover:bg-muted items-center justify-center active:scale-95"
+                  onPress={refreshDevPorts}
+                >
+                  <Icon name="rotate-ccw" size={10} tone="muted" />
+                </View>
+              </View>
+              <View class="flex-row flex-wrap items-center gap-1.5">
+                <Each of={devPorts().slice(0, 6)} key={(p) => String(p.port)}>
+                  {(portItem) => (
+                    <View class="rounded-lg bg-card border border-border/80 flex-row items-center overflow-hidden">
+                      <View
+                        role="button"
+                        class="px-2 py-1 hover:bg-muted flex-row items-center gap-1.5 active:scale-95"
+                        onPress={() => openInSystemApp("browser", portItem().url)}
+                      >
+                        <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        <Text class="text-xs font-medium text-foreground">
+                          {`${portItem().process}:${portItem().port}`}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        accessibilityLabel={L("devPorts.openInSimulator")}
+                        class="px-1.5 py-1 border-l border-border/70 hover:bg-muted items-center justify-center active:scale-95"
+                        onPress={() => {
+                          props.onSelectTab("simulator");
+                          void launchOnSimulator({ url: portItem().url, source: "user" })
+                            .then(() =>
+                              props.onNotice(
+                                L("devPorts.openedInSimulator", { port: portItem().port }),
+                              ),
+                            )
+                            .catch((err) =>
+                              props.onNotice(
+                                err instanceof Error ? err.message : String(err),
+                                true,
+                              ),
+                            );
+                        }}
+                      >
+                        <Icon name="monitor" size={11} tone="muted" />
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
           </If>
         </View>
       </If>

@@ -74,7 +74,9 @@ test("only the reply's files are committed; what else changed or is staged stays
   const { commits } = withGitHub();
   await sh(dir, "echo mine > b.txt && echo s > staged.txt && git add staged.txt && echo A > app/a.txt && echo n > 'app/new one.txt'");
   const offer = await commits.offer(`${dir}/app`, ["a.txt", `${dir}/app/new one.txt`, "gone.txt", "/etc/hosts", "../b.txt"]);
-  expect(offer).toEqual({ files: ["app/a.txt", "app/new one.txt"], branch: "main", isMain: true, canOpenPr: false });
+  expect(offer).toMatchObject({ files: ["app/a.txt", "app/new one.txt"], branch: "main", isMain: true, canOpenPr: false });
+  expect(typeof offer?.indexToken).toBe("string");
+  expect((offer?.indexToken ?? "").length).toBeGreaterThanOrEqual(8);
   if (!offer) return;
   const done = await commits.commit(`${dir}/app`, offer, "Fix a\n\nmore", false);
   expect(done.branch).toBe("main");
@@ -143,4 +145,29 @@ test("from the main branch a pull request gets a branch of its own, and an open 
 test("a branch name comes from the message, or stands alone", () => {
   expect(branchNameFor("修复按钮")).toMatch(/^stoa\/[0-9a-f]{6}$/);
   expect(branchNameFor(`${"a".repeat(39)} b`)).toMatch(/^stoa\/a{39}-[0-9a-f]{6}$/);
+});
+
+test("atomic indexToken rejects commit when external git add mutates staged index, and serializes concurrent commits", async () => {
+  const dir = await newProject();
+  const { commits } = withGitHub();
+  await sh(dir, "echo A > app/a.txt");
+  const offer = await commits.offer(dir, ["app/a.txt"]);
+  if (!offer) throw new Error("expected offer");
+  // External terminal stages another file after review: indexToken must catch the drift
+  await sh(dir, "echo ext > ext.txt && git add ext.txt");
+  await expect(commits.commit(dir, offer, "Should fail on drift", false)).rejects.toThrow(/index|changed/i);
+
+  // Fresh offer after acknowledging staged state commits cleanly, and parallel calls serialize without index.lock failure
+  await sh(dir, "git reset --quiet ext.txt && rm -f ext.txt && echo B > b.txt");
+  const offer1 = await commits.offer(dir, ["app/a.txt"]);
+  const offer2 = await commits.offer(dir, ["b.txt"]);
+  if (!offer1 || !offer2) throw new Error("expected offers");
+  // Concurrent commits serialize cleanly through the per-repo write queue without .git/index.lock collisions
+  const [res1, res2] = await Promise.all([
+    commits.commit(dir, { ...offer1, indexToken: undefined }, "Commit one", false),
+    commits.commit(dir, { ...offer2, indexToken: undefined }, "Commit two", false),
+  ]);
+  expect(res1.hash).toBeTruthy();
+  expect(res2.hash).toBeTruthy();
+  expect(res1.hash).not.toBe(res2.hash);
 });

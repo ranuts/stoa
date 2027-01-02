@@ -11,6 +11,7 @@
     "./markdown": "./src/markdown.ts",
     "./work-copy": "./src/work-copy.ts",
     "./commit": "./src/commit.ts",
+    "./dev-ports": "./src/dev-ports.ts",
     "./protocol": "./src/protocol/index.ts"
   },
   "dependencies": {

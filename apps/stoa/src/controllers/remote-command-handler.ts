@@ -41,6 +41,15 @@ export interface RemoteCommandContext {
 const MAX_REPORTS = 8;
 
 const takenPrompts = createPromptMemory();
+const takenWriteRequests = createPromptMemory();
+
+function claimWriteRequest(type: string, requestId?: string): boolean {
+  if (!requestId) return true;
+  const key = `${type}:${requestId}`;
+  if (takenWriteRequests.has(key)) return false;
+  takenWriteRequests.add(key);
+  return true;
+}
 
 /** Nothing was asked in it yet, so its folder can still be chosen. */
 const isBlank = (s: Session) => s.messagesLoaded !== false && s.messages.length === 0 && !s.workCopy;
@@ -179,6 +188,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
     }
     case "undo_work":
     case "commit_work": {
+      if (!claimWriteRequest(cmd.type, cmd.requestId)) return;
       const { sessionId, messageId } = cmd;
       if (isReadonlyLocked(store)) {
         report(messageId, refused());
@@ -199,6 +209,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
     }
     case "merge_copy":
     case "discard_copy": {
+      if (!claimWriteRequest(cmd.type, cmd.requestId)) return;
       const { sessionId } = cmd;
       const run = cmd.type === "merge_copy" ? ctx.mergeCopy : ctx.discardCopy;
       report(sessionId, isReadonlyLocked(store) ? refused() : lastSaid((say) => run(sessionId, say)));

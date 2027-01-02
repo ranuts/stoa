@@ -168,6 +168,8 @@ export interface CommitOffer {
   /** It is the project's main branch, so a pull request needs another one. */
   isMain: boolean;
   canOpenPr: boolean;
+  /** Snapshot digest of HEAD + staged index + in-progress git state, verified atomically before commit. */
+  indexToken?: string;
 }
 
 /** What can be done with the changes of one reply. */
@@ -303,9 +305,10 @@ export type RemoteIncomingCommand =
       approvalId: string;
       decision: "allow-once" | "allow-session" | "deny";
       feedback?: string;
+      requestId?: string;
     }
   /** With `sessionId` it was typed as a message, and is one for that thread when the question is gone. */
-  | { type: "answer"; questionId: string; text: string; sessionId?: string }
+  | { type: "answer"; questionId: string; text: string; sessionId?: string; requestId?: string }
   | { type: "abort"; sessionId?: string }
   | { type: "steer_queued"; sessionId: string }
   | { type: "remove_queued"; id: string }
@@ -315,11 +318,19 @@ export type RemoteIncomingCommand =
   | { type: "list_terminal_sessions" }
   | { type: "open_terminal_session"; sessionId: string }
   /** Without a path everything the reply changed. */
-  | { type: "undo_work"; sessionId: string; messageId: string; path?: string }
-  | { type: "merge_copy"; sessionId: string }
-  | { type: "discard_copy"; sessionId: string }
+  | { type: "undo_work"; sessionId: string; messageId: string; path?: string; requestId?: string }
+  | { type: "merge_copy"; sessionId: string; requestId?: string }
+  | { type: "discard_copy"; sessionId: string; requestId?: string }
   /** `branch` is the one the user agreed to. */
-  | { type: "commit_work"; sessionId: string; messageId: string; message: string; branch: string; opensPr: boolean }
+  | {
+      type: "commit_work";
+      sessionId: string;
+      messageId: string;
+      message: string;
+      branch: string;
+      opensPr: boolean;
+      requestId?: string;
+    }
   | { type: "select_model"; modelId: string }
   | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }

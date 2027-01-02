@@ -13,6 +13,7 @@ import {
   type RuntimeDepStatus,
   type RuntimeEnvironment,
 } from "../../runtime-installer";
+import { DoctorCard } from "./DoctorCard";
 import { StorageCard } from "./StorageCard";
 import {
   CTX_LABELS,
@@ -118,6 +119,10 @@ export function AdvancedTab(props: SettingsModalProps) {
           />
         </View>
       </View>
+
+      <If when={props.desktop}>
+        <DoctorCard locale={props.locale} onNotice={props.onNotice} />
+      </If>
 
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">

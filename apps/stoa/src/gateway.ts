@@ -473,6 +473,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           approvalId: ev.approvalId,
           decision: ev.decision,
           feedback: ev.feedback,
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "abort") {
         opts.onRemoteCommand?.({ type: "abort", sessionId: ev.sessionId });
@@ -486,6 +487,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           questionId: ev.questionId,
           text: ev.text,
           ...(ev.sessionId ? { sessionId: ev.sessionId } : {}),
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "load_session" && ev.sessionId) {
         opts.onRemoteCommand?.({ type: "load_session", sessionId: ev.sessionId });
@@ -501,13 +503,18 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       } else if (ev.__stoa_remote === "open_terminal_session" && ev.sessionId) {
         opts.onRemoteCommand?.({ type: "open_terminal_session", sessionId: ev.sessionId });
       } else if ((ev.__stoa_remote === "merge_copy" || ev.__stoa_remote === "discard_copy") && ev.sessionId) {
-        opts.onRemoteCommand?.({ type: ev.__stoa_remote, sessionId: ev.sessionId });
+        opts.onRemoteCommand?.({
+          type: ev.__stoa_remote,
+          sessionId: ev.sessionId,
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
+        });
       } else if (ev.__stoa_remote === "undo_work" && ev.sessionId && ev.messageId) {
         opts.onRemoteCommand?.({
           type: "undo_work",
           sessionId: ev.sessionId,
           messageId: ev.messageId,
           ...(ev.path ? { path: ev.path } : {}),
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "commit_work" && ev.sessionId && ev.messageId && ev.text && ev.branch) {
         opts.onRemoteCommand?.({
@@ -517,6 +524,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           message: ev.text,
           branch: ev.branch,
           opensPr: ev.opensPr === true,
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });

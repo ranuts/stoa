@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleAnthropicMessages, handleCountTokens } from "./anthropic-api.ts";
 import { handleChatCompletions, handleModels } from "./chat-api.ts";
+import { discoverGatewayDevPorts } from "./dev-ports.ts";
 import { handleMcp } from "./mcp.ts";
 import { handlePhoneRequest } from "./phone-api.ts";
 import { handlePairPin } from "./pin.ts";
@@ -85,6 +86,11 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
     return;
   }
   if (url === "/v1/models" && req.method === "GET") return handleModels(res);
+  if (url === "/v1/dev-ports" && req.method === "GET") {
+    const ports = await discoverGatewayDevPorts();
+    sendJson(res, 200, { ok: true, ports }, { "Cache-Control": "no-store" });
+    return;
+  }
   if (url.startsWith("/v1/chat/completions") && req.method === "POST") return handleChatCompletions(req, res);
   if (url === "/v1/messages" && req.method === "POST") return handleAnthropicMessages(req, res);
   if (url === "/v1/messages/count_tokens" && req.method === "POST") return handleCountTokens(req, res);

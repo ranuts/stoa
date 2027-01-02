@@ -1,4 +1,5 @@
 import { batch, cleanup, effect, lifecycle, untracked } from "nsh";
+import { isNewerStateVersion } from "@stoa/core/protocol";
 import { approvalQuestion } from "../components/task/approval-text";
 import type { RemoteDesktopSnapshot } from "../gateway";
 import type { PendingApprovalState, PendingAskUserState } from "../harness/approvals";
@@ -412,12 +413,14 @@ export function registerPhoneSync(
         if (cancelled || gen !== pollGen || ac.signal.aborted) return;
         inFlightAbort = null;
         consecutiveFailures = 0;
-        if (res.state) stateVersion = res.version ?? "";
+        if (res.state && isNewerStateVersion(res.version, stateVersion)) {
+          stateVersion = res.version ?? "";
+          applySnapshot(res.state);
+        }
         store.remoteConnected.set(true);
         store.remoteLastError.set("");
         if (res.rttMs) store.remoteRttMs.set(res.rttMs);
         if (res.capabilities) store.remoteHostCapabilities.set(res.capabilities);
-        applySnapshot(res.state);
         if (res.state) {
           nextDelay = store.isGenerating() ? 60 : 120;
         } else if (wantLongPoll && elapsedMs >= 2000) {

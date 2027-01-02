@@ -29,6 +29,9 @@
   ],
   "private": true,
   "type": "module",
+  "bin": {
+    "stoa": "scripts/stoa-cli.ts"
+  },
   "workspaces": [
     "packages/*",
     "apps/stoa",
@@ -43,6 +46,7 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "verify:all": "bun scripts/verify-all.ts",
     "verify": "bun scripts/verify-quality.ts",
+    "stoa": "bun scripts/stoa-cli.ts",
     "typecheck:scripts": "bunx tsc -p scripts/tsconfig.json",
     "typecheck:packages": "bunx tsc -p packages/core/tsconfig.json && bunx tsc -p packages/inference/tsconfig.json",
     "typecheck:apps": "(cd apps/gateway && bun run typecheck) && (cd apps/relay && bun run typecheck) && (cd apps/site && bun run typecheck)",

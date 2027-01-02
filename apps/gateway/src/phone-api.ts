@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CommandAnswer, E2eeEnvelope } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
 import { stateFor, stateVersion, waitForStateChange } from "./desktop-state.ts";
+import { discoverGatewayDevPorts } from "./dev-ports.ts";
 import { openCommand, seal } from "./envelope.ts";
 import { getLanIp } from "./net.ts";
 import { isRevoked, sawLanPeer } from "./peers.ts";
@@ -74,6 +75,14 @@ export async function handlePhoneRequest(
     }
     const frame = captured ?? { dataUrl: "", width: 0, height: 0, ts: Date.now() };
     send(200, await seal(frame, "screen_frame"));
+  } else if (url === "/stoa/v1/dev-ports" && req.method === "GET") {
+    const lanIp = getLanIp() || null;
+    const ports = (await discoverGatewayDevPorts()).map((p) => ({
+      ...p,
+      // Only expose direct LAN preview URL for wildcard listeners; never proxy through Gateway origin
+      lanUrl: lanIp && p.scope === "wildcard" ? `http://${lanIp}:${p.port}` : null,
+    }));
+    send(200, { ok: true, lanIp, ports });
   } else if (url === "/stoa/v1/command" && req.method === "POST") {
     await handleCommand(req, send);
   } else {

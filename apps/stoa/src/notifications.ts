@@ -21,6 +21,8 @@ export interface AppNotificationItem {
   body: string;
   createdAt: number;
   read: boolean;
+  /** True only when the user explicitly visited/handled this item (approvals & errors require visit). */
+  visited?: boolean;
   sessionId?: string;
 }
 
@@ -288,8 +290,8 @@ async function showOsAlert(item: AppNotificationItem): Promise<void> {
 export function notifyUser(settings: AlertSettings, input: AlertInput): AppNotificationItem {
   const view = { inFront: isAppInFront(), onScreen: input.onScreen };
   const category = input.kind !== "done" ? "approval" : input.failed ? "error" : "reply";
-  // A request stays unread until it is answered; a result the user is looking at is read already
-  const read = input.kind === "done" && view.inFront && view.onScreen;
+  // Requests and failures stay unread until explicitly visited/handled; successful replies seen on screen settle immediately
+  const read = input.kind === "done" && !input.failed && view.inFront && view.onScreen;
   const item = addEntry({ ...input, category }, read);
   if (wantsOsAlert(input.kind, settings, view)) {
     void showOsAlert(item);
@@ -302,13 +304,31 @@ export function notifyUser(settings: AlertSettings, input: AlertInput): AppNotif
 
 export function markNotificationRead(id: string): void {
   const prev = appNotifications();
-  if (!prev.some((n) => n.id === id && !n.read)) return;
-  const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+  if (!prev.some((n) => n.id === id && (!n.read || !n.visited))) return;
+  const next = prev.map((n) => (n.id === id ? { ...n, read: true, visited: true } : n));
   saveList(next);
   closeOsAlert(id);
 }
 
-/** Opening a conversation settles its results; a request there stays until it is answered. */
+/**
+ * Passive foreground glance (`seen`): settles routine results/system notices in
+ * the active thread without silently clearing actionable `approval` or `error` alerts.
+ */
+export function markSeenOnFocus(sessionId: string): void {
+  const prev = appNotifications();
+  let changed = false;
+  const next = prev.map((n) => {
+    if (n.sessionId === sessionId && !n.read && n.category !== "approval" && n.category !== "error") {
+      changed = true;
+      closeOsAlert(n.id);
+      return { ...n, read: true };
+    }
+    return n;
+  });
+  if (changed) saveList(next);
+}
+
+/** Explicitly opening/visiting a conversation settles its results and errors; approvals stay until answered. */
 export function markResultsRead(sessionId: string): void {
   for (const n of appNotifications()) {
     if (n.sessionId === sessionId && n.category !== "approval") markNotificationRead(n.id);

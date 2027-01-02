@@ -1550,5 +1550,18 @@
     "pausedPill": "Paused",
     "aiActing": "AI is interacting",
     "refreshDevices": "Rescan devices"
+  },
+  "doctor": {
+    "sectionTitle": "Environment health (Doctor)",
+    "checking": "Checking…",
+    "recheck": "Re-run",
+    "copyReport": "Copy report",
+    "copiedReport": "Diagnostic report copied (secrets redacted)."
+  },
+  "devPorts": {
+    "title": "Local dev servers",
+    "refresh": "Refresh local ports",
+    "openInSimulator": "Preview in local simulator",
+    "openedInSimulator": "Opened localhost:{{port}} in simulator"
   }
 }

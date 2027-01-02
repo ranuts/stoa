@@ -2,7 +2,7 @@
 
 export const EMBEDDED_GATEWAY_SCRIPT = `// apps/gateway/src/main.ts
 import http from "node:http";
-import process4 from "node:process";
+import process5 from "node:process";
 
 // apps/gateway/src/desktop-state.ts
 import crypto2 from "node:crypto";
@@ -87,6 +87,8 @@ async function decryptE2eeJson(envelope, keyB64Url, kind, opts) {
     return null;
   }
 }
+// packages/core/src/protocol/osc-status.ts
+var VALID_STATES = new Set(["waiting", "running", "done", "error", "clear"]);
 // packages/core/src/protocol/prompt-repeats.ts
 var REPEAT_WINDOW_MS = 30 * 60000;
 var MAX_REMEMBERED_PROMPTS = 200;
@@ -243,7 +245,7 @@ function textSince(text, held) {
   };
 }
 // apps/gateway/src/platform/host-adapter.ts
-import process from "node:process";
+import process2 from "node:process";
 var macOsAdapter = {
   capabilities: {
     screenCapture: true,
@@ -265,7 +267,7 @@ function createUnsupportedAdapter(platform) {
 var cachedAdapter = null;
 function getDesktopHostAdapter() {
   if (!cachedAdapter) {
-    cachedAdapter = process.platform === "darwin" ? macOsAdapter : createUnsupportedAdapter(process.platform);
+    cachedAdapter = process2.platform === "darwin" ? macOsAdapter : createUnsupportedAdapter(process2.platform);
   }
   return cachedAdapter;
 }
@@ -354,9 +356,9 @@ var latestWireState = () => latestWire;
 var stateVersion = () => \`\${stateEpoch}-\${count}\`;
 
 // apps/gateway/src/host.ts
-import process2 from "node:process";
+import process3 from "node:process";
 import readline from "node:readline";
-var rl = readline.createInterface({ input: process2.stdin, crlfDelay: Infinity });
+var rl = readline.createInterface({ input: process3.stdin, crlfDelay: Infinity });
 var shutdownCleanups = new Set;
 function onShutdown(cleanup) {
   shutdownCleanups.add(cleanup);
@@ -368,11 +370,11 @@ var cleanExit = () => {
       cleanup();
     } catch {}
   }
-  process2.exit(0);
+  process3.exit(0);
 };
 rl.on("close", cleanExit);
-process2.on("SIGTERM", cleanExit);
-process2.on("SIGINT", cleanExit);
+process3.on("SIGTERM", cleanExit);
+process3.on("SIGINT", cleanExit);
 var receive = null;
 var early = [];
 function onHostMessage(handler) {
@@ -676,10 +678,21 @@ function toRemoteEvent(cmd) {
   }
   return "unsupported";
 }
-var passedPrompts = createPromptMemory();
+var IDEMPOTENT_WRITE_TYPES = new Set([
+  "prompt",
+  "answer",
+  "approval",
+  "undo_work",
+  "commit_work",
+  "merge_copy",
+  "discard_copy"
+]);
+var passedRequests = createPromptMemory();
 function forwardCommand(cmd) {
-  const requestId = cmd.type === "prompt" ? clippedId(cmd.requestId, 64) : "";
-  if (requestId && passedPrompts.has(requestId))
+  const cmdType = typeof cmd.type === "string" ? cmd.type : "";
+  const requestId = IDEMPOTENT_WRITE_TYPES.has(cmdType) ? clippedId(cmd.requestId, 64) : "";
+  const dedupKey = requestId ? \`\${cmdType}:\${requestId}\` : "";
+  if (dedupKey && passedRequests.has(dedupKey))
     return { ok: true };
   const event = toRemoteEvent(cmd);
   if (!event)
@@ -687,8 +700,8 @@ function forwardCommand(cmd) {
   if (typeof event === "string")
     return { ok: false, code: event, error: REFUSAL_ERRORS[event] };
   tellHost(requestId ? { ...event, requestId } : event);
-  if (requestId)
-    passedPrompts.add(requestId);
+  if (dedupKey)
+    passedRequests.add(dedupKey);
   return { ok: true };
 }
 
@@ -779,7 +792,7 @@ import crypto5 from "node:crypto";
 import fs from "node:fs/promises";
 import os2 from "node:os";
 import path from "node:path";
-import process3 from "node:process";
+import process4 from "node:process";
 import { promisify } from "node:util";
 
 // apps/gateway/src/black-frame.ts
@@ -2039,7 +2052,7 @@ function parseMacPort5900Listeners(netstatOut) {
   return listeners;
 }
 async function verifyMacScreenSharingOwner() {
-  if (process3.platform !== "darwin")
+  if (process4.platform !== "darwin")
     return false;
   if (Date.now() - rfbOwnerVerifiedAt < 5000)
     return true;
@@ -2088,10 +2101,10 @@ async function writeBmpZeroCopy(filePath, width, height, bgra) {
 }
 var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
-  if (!config.keepAwake || process3.platform !== "darwin")
+  if (!config.keepAwake || process4.platform !== "darwin")
     return;
   try {
-    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process3.pid)], {
+    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process4.pid)], {
       stdio: "ignore",
       detached: false
     });
@@ -2111,7 +2124,7 @@ var cachedDisplay = { idx: 1, x: 0, y: 0, w: 1440, h: 900, at: 0 };
 var lastCapturedDisplay = null;
 var lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds) {
-  if (process3.platform !== "darwin")
+  if (process4.platform !== "darwin")
     return;
   const now = Date.now();
   if (now - lastDisplayWakeAt < 8000)
@@ -2126,7 +2139,7 @@ function wakeMacDisplay(seconds) {
   } catch {}
 }
 async function isMacDisplayAsleep() {
-  if (process3.platform !== "darwin")
+  if (process4.platform !== "darwin")
     return false;
   try {
     const { stdout } = await execFileAsync("/usr/bin/osascript", [
@@ -2184,7 +2197,7 @@ async function getActiveMacDisplay(forceRefresh = false) {
   if (!forceRefresh && Date.now() - cachedDisplay.at < 1500 && cachedDisplay.w > 0) {
     return cachedDisplay;
   }
-  if (process3.platform !== "darwin")
+  if (process4.platform !== "darwin")
     return cachedDisplay;
   try {
     const jxa = [
@@ -2255,7 +2268,7 @@ async function capture(previousHash) {
   if (captureInFlight)
     return null;
   captureInFlight = true;
-  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process3.pid}\`);
+  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process4.pid}\`);
   const randHex = crypto5.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, \`frame-\${++frameSeq}-\${randHex}.jpg\`);
   const bmpFile = path.join(screenDir, \`frame-\${frameSeq}-\${randHex}.bmp\`);
@@ -2421,7 +2434,7 @@ var MAC_ANSI_CHAR_KEY_CODES = {
   n: 45,
   m: 46
 };
-var UTF8_CLIPBOARD_ENV = { ...process3.env, LANG: "en_US.UTF-8", LC_CTYPE: "UTF-8" };
+var UTF8_CLIPBOARD_ENV = { ...process4.env, LANG: "en_US.UTF-8", LC_CTYPE: "UTF-8" };
 var screenInputQueue = Promise.resolve();
 async function runPbcopy(text) {
   await new Promise((resolve, reject) => {
@@ -2627,7 +2640,7 @@ if (act === "right_click") {
 }
 \`;
       await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
-        env: { ...process3.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
+        env: { ...process4.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
         timeout: 4000
       });
       return { ok: true };
@@ -2646,7 +2659,7 @@ const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 1, dy
 $.CGEventPost($.kCGHIDEventTap, ev);
 \`;
       await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
-        env: { ...process3.env, STOA_DY: String(dy) },
+        env: { ...process4.env, STOA_DY: String(dy) },
         timeout: 4000
       });
       return { ok: true };
@@ -2711,6 +2724,7 @@ var FIRST_DROP_RETRY_MS = 250;
 var MIN_BACKOFF_MS = 1000;
 var MAX_BACKOFF_MS = 15000;
 var SCREEN_IDLE_MS = 180000;
+var MAX_SCREEN_BACKPRESSURE_BYTES = 256 * 1024;
 function isSecureRelayOrigin(origin) {
   if (!origin)
     return false;
@@ -2763,10 +2777,17 @@ var idleStopTimer;
 var lastScreenHash = "";
 var lastScreenInputAt = 0;
 var unchangedStreak = 0;
+var congestedBackoff = false;
 var pendingForcedCapture = false;
 async function sendScreenFrame(force, coalesceIfBusy = false) {
-  if (!openSocket())
+  const sock = openSocket();
+  if (!sock)
     return;
+  if (!force && sock.bufferedAmount > MAX_SCREEN_BACKPRESSURE_BYTES) {
+    congestedBackoff = true;
+    return;
+  }
+  congestedBackoff = false;
   const frame = await captureScreenFrame(force ? "" : lastScreenHash);
   if (!frame) {
     if (coalesceIfBusy && isScreenShared())
@@ -2781,8 +2802,10 @@ async function sendScreenFrame(force, coalesceIfBusy = false) {
       lastScreenHash = frame.hash;
     const { dataUrl, width, height, error, ts } = frame;
     const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
-    if (isScreenShared())
-      openSocket()?.send(JSON.stringify(enc));
+    const liveSock = openSocket();
+    if (isScreenShared() && liveSock && (force || liveSock.bufferedAmount <= MAX_SCREEN_BACKPRESSURE_BYTES)) {
+      liveSock.send(JSON.stringify(enc));
+    }
   }
   if (pendingForcedCapture && isScreenShared() && openSocket()) {
     pendingForcedCapture = false;
@@ -2814,7 +2837,8 @@ function scheduleNextFrame(run) {
   if (run !== streamRun || !openSocket())
     return;
   const sinceInput = Date.now() - lastScreenInputAt;
-  const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
+  const baseMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
+  const intervalMs = congestedBackoff ? Math.min(2500, Math.round(baseMs * 1.6)) : baseMs;
   frameTimer = setTimeout(() => void sendScreenFrame(false).catch(() => {}).finally(() => scheduleNextFrame(run)), intervalMs);
 }
 function awaitLastViewer() {
@@ -4618,6 +4642,195 @@ async function handleChatCompletions(req, res) {
     sendJson(res, 502, { error: { message: \`Stoa gateway upstream error: \${errorText(lastErr)}\` } });
 }
 
+// apps/gateway/src/dev-ports.ts
+import { execFile as execFile2 } from "node:child_process";
+
+// packages/core/src/dev-ports.ts
+var EXCLUDED_PORTS = new Set([22, 53, 88, 445, 631, 5000, 5037, 5900, 7000, 8080, 9222, 11435]);
+var EXCLUDED_PROCS = new Set([
+  "controlce",
+  "rapportd",
+  "sharingd",
+  "airplayxp",
+  "mdnsresponder",
+  "launchd",
+  "systemd-r",
+  "cupsd",
+  "sshd",
+  "llama-server",
+  "whisper-server",
+  "adb",
+  "wechat",
+  "qq",
+  "feishu",
+  "lark",
+  "slack",
+  "spotify",
+  "clash-verge",
+  "cloudflared",
+  "google chrome",
+  "chrome",
+  "gemini",
+  "agy"
+]);
+function isExcluded(port, proc) {
+  if (port < 1024 || port >= 49152)
+    return true;
+  if (EXCLUDED_PORTS.has(port))
+    return true;
+  const lower = proc.toLowerCase();
+  return EXCLUDED_PROCS.has(lower);
+}
+function classifyBindHost(host) {
+  const h = host.replace(/^\\[|\\]$/g, "").trim().toLowerCase();
+  if (h === "127.0.0.1" || h === "::1" || h === "localhost")
+    return "loopback";
+  if (h === "*" || h === "0.0.0.0" || h === "::")
+    return "wildcard";
+  return null;
+}
+function dedupeAndSort(entries, maxItems) {
+  const byPort = new Map;
+  for (const item of entries) {
+    const existing = byPort.get(item.port);
+    if (!existing || existing.scope === "loopback" && item.scope === "wildcard") {
+      byPort.set(item.port, item);
+    }
+  }
+  return [...byPort.values()].sort((a, b) => a.port - b.port).slice(0, maxItems);
+}
+function parseLsofListeningPorts(stdout, opts) {
+  const out = [];
+  let curPid = 0;
+  let curProc = "";
+  for (const rawLine of stdout.split(/\\r?\\n/)) {
+    if (!rawLine)
+      continue;
+    const tag = rawLine[0];
+    const val = rawLine.slice(1);
+    if (tag === "p") {
+      curPid = Number(val) || 0;
+      curProc = "";
+    } else if (tag === "c") {
+      curProc = val.trim();
+    } else if (tag === "n") {
+      const colonAt = val.lastIndexOf(":");
+      if (colonAt <= 0)
+        continue;
+      const host = val.slice(0, colonAt);
+      const port = Number(val.slice(colonAt + 1));
+      if (!Number.isInteger(port) || port <= 0)
+        continue;
+      const scope = classifyBindHost(host);
+      if (!scope)
+        continue;
+      if (!opts?.includeSystem && isExcluded(port, curProc))
+        continue;
+      out.push({
+        port,
+        pid: curPid,
+        process: curProc || "server",
+        scope,
+        url: \`http://127.0.0.1:\${port}\`
+      });
+    }
+  }
+  return dedupeAndSort(out, opts?.maxItems ?? 24);
+}
+function parseSsListeningPorts(stdout, opts) {
+  const out = [];
+  for (const rawLine of stdout.split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line)
+      continue;
+    const cols = line.split(/\\s+/);
+    const localAddr = cols[3] ?? "";
+    const colonAt = localAddr.lastIndexOf(":");
+    if (colonAt <= 0)
+      continue;
+    const host = localAddr.slice(0, colonAt);
+    const port = Number(localAddr.slice(colonAt + 1));
+    if (!Number.isInteger(port) || port <= 0)
+      continue;
+    const scope = classifyBindHost(host);
+    if (!scope)
+      continue;
+    const procMatch = /users:\\(\\("([^"]+)",pid=(\\d+)/.exec(line);
+    const proc = procMatch?.[1] ?? "server";
+    const pid = Number(procMatch?.[2] ?? 0) || 0;
+    if (!opts?.includeSystem && isExcluded(port, proc))
+      continue;
+    out.push({
+      port,
+      pid,
+      process: proc,
+      scope,
+      url: \`http://127.0.0.1:\${port}\`
+    });
+  }
+  return dedupeAndSort(out, opts?.maxItems ?? 24);
+}
+function parseNetstatListeningPorts(stdout, opts) {
+  const out = [];
+  for (const rawLine of stdout.split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("TCP"))
+      continue;
+    const cols = line.split(/\\s+/);
+    if (cols.length < 5 || cols[3] !== "LISTENING")
+      continue;
+    const localAddr = cols[1] ?? "";
+    const colonAt = localAddr.lastIndexOf(":");
+    if (colonAt <= 0)
+      continue;
+    const host = localAddr.slice(0, colonAt);
+    const port = Number(localAddr.slice(colonAt + 1));
+    const pid = Number(cols[4]) || 0;
+    if (!Number.isInteger(port) || port <= 0)
+      continue;
+    const scope = classifyBindHost(host);
+    if (!scope)
+      continue;
+    if (!opts?.includeSystem && isExcluded(port, "tcp"))
+      continue;
+    out.push({
+      port,
+      pid,
+      process: \`pid:\${pid}\`,
+      scope,
+      url: \`http://127.0.0.1:\${port}\`
+    });
+  }
+  return dedupeAndSort(out, opts?.maxItems ?? 24);
+}
+
+// apps/gateway/src/dev-ports.ts
+function runExec(cmd, args, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    execFile2(cmd, args, { timeout: timeoutMs, maxBuffer: 512 * 1024 }, (err, stdout) => {
+      if (err)
+        resolve(null);
+      else
+        resolve(String(stdout ?? ""));
+    });
+  });
+}
+async function discoverGatewayDevPorts() {
+  if (process.platform === "win32") {
+    const out = await runExec("netstat.exe", ["-ano", "-p", "TCP"]);
+    return out ? parseNetstatListeningPorts(out) : [];
+  }
+  const lsof = await runExec("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]) ?? await runExec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]);
+  if (lsof)
+    return parseLsofListeningPorts(lsof);
+  if (process.platform === "linux") {
+    const ss = await runExec("ss", ["-tlnpH"]);
+    if (ss)
+      return parseSsListeningPorts(ss);
+  }
+  return [];
+}
+
 // apps/gateway/src/mcp.ts
 import crypto7 from "node:crypto";
 import fs2 from "node:fs/promises";
@@ -4786,6 +4999,13 @@ async function handlePhoneRequest(req, res, url, ip) {
     }
     const frame = captured ?? { dataUrl: "", width: 0, height: 0, ts: Date.now() };
     send(200, await seal(frame, "screen_frame"));
+  } else if (url === "/stoa/v1/dev-ports" && req.method === "GET") {
+    const lanIp = getLanIp() || null;
+    const ports = (await discoverGatewayDevPorts()).map((p) => ({
+      ...p,
+      lanUrl: lanIp && p.scope === "wildcard" ? \`http://\${lanIp}:\${p.port}\` : null
+    }));
+    send(200, { ok: true, lanIp, ports });
   } else if (url === "/stoa/v1/command" && req.method === "POST") {
     await handleCommand(req, send);
   } else {
@@ -5064,6 +5284,11 @@ async function handleRequest(req, res) {
   }
   if (url === "/v1/models" && req.method === "GET")
     return handleModels(res);
+  if (url === "/v1/dev-ports" && req.method === "GET") {
+    const ports = await discoverGatewayDevPorts();
+    sendJson(res, 200, { ok: true, ports }, { "Cache-Control": "no-store" });
+    return;
+  }
   if (url.startsWith("/v1/chat/completions") && req.method === "POST")
     return handleChatCompletions(req, res);
   if (url === "/v1/messages" && req.method === "POST")
@@ -5078,7 +5303,7 @@ async function handleRequest(req, res) {
 // apps/gateway/src/main.ts
 function fail(message) {
   tellHost({ __stoa_error: message });
-  process4.exit(1);
+  process5.exit(1);
 }
 if (isRelayConfigured && typeof globalThis.WebSocket !== "function") {
   fail("phone access through a relay needs Bun, or Node.js 22 or newer");

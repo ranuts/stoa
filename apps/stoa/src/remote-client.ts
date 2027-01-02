@@ -1231,7 +1231,13 @@ export async function sendRemoteApproval(
   decision: "allow-once" | "allow-session" | "deny",
   feedback?: string,
 ): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "approval", approvalId, decision, feedback });
+  await sendRemoteCommand(cfg, {
+    type: "approval",
+    approvalId,
+    decision,
+    feedback,
+    requestId: `appr-${approvalId}`,
+  });
 }
 
 export async function sendRemoteAnswer(
@@ -1241,7 +1247,13 @@ export async function sendRemoteAnswer(
   /** The thread it was typed as a message in. */
   sessionId?: string,
 ): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "answer", questionId, text, ...(sessionId ? { sessionId } : {}) });
+  await sendRemoteCommand(cfg, {
+    type: "answer",
+    questionId,
+    text,
+    ...(sessionId ? { sessionId } : {}),
+    requestId: `ans-${questionId}`,
+  });
 }
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig, sessionId: string): Promise<void> {
@@ -1296,7 +1308,16 @@ export async function askComputer(
     }
   >,
 ): Promise<void> {
-  await sendRemoteCommand(cfg, command);
+  const isMutating =
+    command.type === "undo_work" ||
+    command.type === "merge_copy" ||
+    command.type === "discard_copy" ||
+    command.type === "commit_work";
+  const withId =
+    isMutating && !("requestId" in command && command.requestId)
+      ? { ...command, requestId: randomHex(16) }
+      : command;
+  await sendRemoteCommand(cfg, withId);
 }
 
 export async function selectRemoteDesktopModel(

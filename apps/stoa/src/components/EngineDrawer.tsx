@@ -103,6 +103,7 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "privacy", section: "permissions.title", os: "macos", titleEn: "macOS permissions", titleZh: "macOS 权限", keywords: "系统权限 自动化 macos tcc full disk access chrome files automation privacy" },
   { tab: "network", section: "settings.sectionDevApi", titleEn: "API for other apps", titleZh: "给其他程序用的接口", keywords: "网关 gateway 11435 anthropic claude code token bearer" },
   { tab: "network", section: "settings.sectionMobileSync", titleEn: "Connect a phone", titleZh: "连接手机", keywords: "中继 配对 手机 mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
+  { tab: "advanced", section: "doctor.sectionTitle", isDesktopOnly: true, titleEn: "Environment health check (Doctor)", titleZh: "环境健康诊断 (Doctor)", keywords: "doctor 诊断 健康 检查 排错 权限 端口 模拟器 diagnostics health check" },
   { tab: "advanced", section: "runtime.sectionTitle", titleEn: "Needed programs (llama-server, Bun, ffmpeg, whisper)", titleZh: "需要的程序（llama-server、Bun、ffmpeg、whisper）", keywords: "运行时 依赖 安装 runtime dependency install llama-server bun node ffmpeg whisper voice" },
   { tab: "advanced", section: "advanced.sectionEngine", titleEn: "Engine and conversation length", titleZh: "引擎与对话长度", keywords: "推理 上下文 backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
   { tab: "advanced", section: "advanced.proTuningTitle", titleEn: "Rarely used engine options", titleZh: "不常用的引擎选项", keywords: "省电 eco battery strict json gbnf kv slot endpoint url" },

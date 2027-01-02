@@ -150,16 +150,27 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
   return "unsupported";
 }
 
-const passedPrompts = createPromptMemory();
+const IDEMPOTENT_WRITE_TYPES = new Set([
+  "prompt",
+  "answer",
+  "approval",
+  "undo_work",
+  "commit_work",
+  "merge_copy",
+  "discard_copy",
+]);
+const passedRequests = createPromptMemory();
 
-/** Passes a phone command on to the desktop app. */
+/** Passes a phone command on to the desktop app with universal write-command idempotency. */
 export function forwardCommand(cmd: PhoneCommand): CommandAnswer {
-  const requestId = cmd.type === "prompt" ? clippedId(cmd.requestId, 64) : "";
-  if (requestId && passedPrompts.has(requestId)) return { ok: true };
+  const cmdType = typeof cmd.type === "string" ? cmd.type : "";
+  const requestId = IDEMPOTENT_WRITE_TYPES.has(cmdType) ? clippedId(cmd.requestId, 64) : "";
+  const dedupKey = requestId ? `${cmdType}:${requestId}` : "";
+  if (dedupKey && passedRequests.has(dedupKey)) return { ok: true };
   const event = toRemoteEvent(cmd);
   if (!event) return { ok: false, error: "Command not allowed" };
   if (typeof event === "string") return { ok: false, code: event, error: REFUSAL_ERRORS[event] };
   tellHost(requestId ? { ...event, requestId } : event);
-  if (requestId) passedPrompts.add(requestId);
+  if (dedupKey) passedRequests.add(dedupKey);
   return { ok: true };
 }
