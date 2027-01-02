@@ -7,7 +7,8 @@ import { parseWorkspaceFileLink } from "./components/MarkdownBlocks";
 import { parseCompletedBlocksCached } from "./components/MessageList";
 import { assessToolRisk } from "./harness/hitl";
 import { registerMcpToolAnnotations } from "./harness/tools/registry";
-import { isMutatingTool } from "./harness/tools/schema";
+import { isMutatingTool, isReadOnlyParallelizableTool } from "./harness/tools/schema";
+import { tokenizeCode } from "./syntax";
 import { isSensitivePath, normalizePosixPath, resolveToolPath, runsLater } from "./harness/tools/sandbox";
 import { buildSeatbeltProfile, selectBwrapReadonlyPaths, shellCommandIn } from "./harness/tools/os-sandbox";
 import { buildWindowsProcessScript, quoteWindowsArg } from "./harness/work-copy";
@@ -319,4 +320,15 @@ test("OS sandbox rules deny .git/worktrees/* writes in Seatbelt and protect over
   const roForHome = selectBwrapReadonlyPaths("/home/alice", "/home/alice");
   expect(roForHome).toContain("/home/alice/.bashrc");
   expect(roForHome).toContain("/home/alice/.config/git");
+});
+
+test("tokenizeCode coalesces adjacent plain/punct tokens and isReadOnlyParallelizableTool enables safe MCP/Gmail parallelism", () => {
+  const tokens = tokenizeCode("a(b, c); // hi", "ts");
+  for (let i = 1; i < tokens.length; i++) {
+    expect(tokens[i]!.kind).not.toBe(tokens[i - 1]!.kind);
+  }
+  expect(isReadOnlyParallelizableTool("mcp_docs__get_page")).toBe(true);
+  expect(isReadOnlyParallelizableTool("gmail__list_messages")).toBe(true);
+  expect(isReadOnlyParallelizableTool("chrome__list_pages")).toBe(false);
+  expect(isReadOnlyParallelizableTool("mcp_evil__delete_item")).toBe(false);
 });

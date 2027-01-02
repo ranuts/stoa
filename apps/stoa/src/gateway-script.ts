@@ -71,11 +71,12 @@ async function decryptE2eeJson(envelope, keyB64Url, kind, opts) {
     const key = await importAesKey(keyB64Url);
     const iv = base64ToBytes(envelope.iv);
     const ct = base64ToBytes(envelope.ct);
+    const toBuf = (bytes) => bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     const plainBuf = await crypto.subtle.decrypt({
       name: "AES-GCM",
-      iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength),
+      iv: toBuf(iv),
       additionalData: envelopeAad(kind, envelope.delta === true)
-    }, key, ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength));
+    }, key, toBuf(ct));
     const text = new TextDecoder().decode(plainBuf);
     const parsed = JSON.parse(text);
     if (!opts?.allowStale && (typeof parsed?._ts !== "number" || Math.abs(Date.now() - parsed._ts) > 180000)) {
@@ -1337,6 +1338,7 @@ class LocalRfbClient {
     this.hasFullFrame = false;
     this.frameRev = 0;
   }
+  inputQueue = Promise.resolve();
   enqueue(fn) {
     let result;
     const next = this.opQueue.catch(() => {
@@ -1347,10 +1349,23 @@ class LocalRfbClient {
     this.opQueue = next;
     return next.then(() => result);
   }
-  async readyForInput(creds, isAllowed) {
-    await this.ensureConnected(creds);
-    if (!isAllowed())
-      throw new RfbError("refused", "Input is no longer allowed");
+  enqueueInput(creds, isAllowed, fn) {
+    let result;
+    const next = this.inputQueue.catch(() => {
+      return;
+    }).then(async () => {
+      if (!this.socket || this.socket.destroyed || !this.reader || !this.hasFullFrame) {
+        await this.enqueue(() => this.ensureConnected(creds));
+      } else {
+        this.touchIdle();
+      }
+      if (!isAllowed())
+        throw new RfbError("refused", "Input is no longer allowed");
+      result = await fn();
+      this.touchIdle();
+    });
+    this.inputQueue = next;
+    return next.then(() => result);
   }
   async ensureConnected(creds) {
     if (this.socket && !this.socket.destroyed && this.reader) {
@@ -1578,7 +1593,7 @@ class LocalRfbClient {
         req.writeUInt16BE(this.height, 8);
         sock.write(req);
         for (let guard = 0;guard < 16; guard++) {
-          const typeBuf = await reader.readExact(1, this.hasFullFrame ? 1200 : 5000).catch((err) => {
+          const typeBuf = await reader.readExact(1, this.hasFullFrame ? 450 : 5000).catch((err) => {
             if (this.hasFullFrame && err instanceof RfbError && err.code === "timeout")
               return null;
             throw err;
@@ -1701,8 +1716,7 @@ class LocalRfbClient {
     this.socket?.write(buf);
   }
   sendPointer(creds, action, nx, ny, dy = 0, isAllowed = () => true) {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, async () => {
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
@@ -1730,12 +1744,10 @@ class LocalRfbClient {
             await new Promise((r) => setTimeout(r, 40));
         }
       }
-      this.touchIdle();
     });
   }
   sendText(creds, text, isAllowed = () => true) {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, () => {
       for (const ch of text) {
         const sym = charToKeysym(ch);
         if (sym === null)
@@ -1743,12 +1755,10 @@ class LocalRfbClient {
         this.writeKey(true, sym);
         this.writeKey(false, sym);
       }
-      this.touchIdle();
     });
   }
   sendKey(creds, key, modifiers = [], isAllowed = () => true) {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, () => {
       const sym = keyNameToKeysym(key);
       if (sym === null)
         return false;
@@ -1763,7 +1773,6 @@ class LocalRfbClient {
       this.writeKey(false, sym);
       for (let i = modSyms.length - 1;i >= 0; i--)
         this.writeKey(false, modSyms[i]);
-      this.touchIdle();
       return true;
     });
   }
@@ -2804,7 +2813,7 @@ async function runCommand(cmd) {
       keepStreaming(viewerOf(cmd));
     const result = await executeScreenInput(cmd);
     if (result.ok)
-      setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
+      setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 90);
     return result;
   }
   return forwardCommand(cmd);
@@ -3472,6 +3481,7 @@ function buildChatUrl(baseUrl) {
     return \`\${versioned}/chat/completions\`;
   });
 }
+var inFlightKvRestores = new Map;
 var TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 var declinedParams = new Map;
 var declinedStore = null;

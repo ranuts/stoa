@@ -1,5 +1,5 @@
 import { wholeRequest } from "../../harness/rag";
-import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, keymap, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../../harness/agent-runner";
 import { commandInError } from "../../harness/error-help";
@@ -192,6 +192,19 @@ export function TurnView(props: TurnViewProps) {
   const retry = () => props.actions.onRegenerate(reply()?.id ?? "");
   const canGoOn = computed(() => props.isLast() && Boolean(content() || reply()?.toolCalls?.length));
 
+  // Intercept Escape before the global shortcut handler so Esc exits inline edit instead of aborting a run
+  effect(() => {
+    if (editDraft() === null) return;
+    const off = keymap.bind(
+      "escape",
+      () => {
+        editDraft.set(null);
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(off);
+  });
+
   const openMore = (at?: { x: number; y: number }) => {
     const r = reply();
     if (!r) return;
@@ -291,8 +304,28 @@ export function TurnView(props: TurnViewProps) {
         </View>
       </If>
       <If when={Boolean(user()?.content) && editDraft() === null}>
-        <View selectable class="mb-5 self-end max-w-lg px-4 py-2.5 rounded-2xl bg-accent/10">
-          <Text class="text-sm leading-6 text-foreground">{user()?.content ?? ""}</Text>
+        <View class="group mb-5 self-end max-w-lg flex-row items-center gap-1.5">
+          <View class="shrink-0 flex-row items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+            <QuietButton
+              icon="copy"
+              label={L("common.copy")}
+              onPress={() => {
+                const txt = user()?.content ?? "";
+                if (!txt) return;
+                void Clipboard.writeText(txt).then(() => props.actions.onNotice(L("common.copied")));
+              }}
+            />
+            <If when={!props.busy()}>
+              <QuietButton
+                icon="pen-line"
+                label={L("task.editRequest")}
+                onPress={startEdit}
+              />
+            </If>
+          </View>
+          <View selectable class="px-4 py-2.5 rounded-2xl bg-accent/10">
+            <Text class="text-sm leading-6 text-foreground">{user()?.content ?? ""}</Text>
+          </View>
         </View>
       </If>
 
@@ -331,18 +364,6 @@ export function TurnView(props: TurnViewProps) {
           onOpenArtifact={props.actions.onOpenArtifact}
           onCopied={props.actions.onNotice}
         />
-        <ChangedFiles
-          locale={props.locale}
-          reply={reply}
-          folder={props.folder}
-          isNew={wasRunning}
-          onOpenFile={props.actions.onOpenFile}
-          onNotice={props.actions.onNotice}
-          request={() => props.turn().user?.content}
-          onLook={() => props.actions.onLookAtWork?.(reply()?.id ?? "")}
-          workActions={() => props.actions.workActions?.(reply()?.id ?? "") ?? null}
-          onCommit={(wanted) => props.actions.onCommit?.(reply()?.id ?? "", wanted) ?? Promise.resolve()}
-        />
       </If>
 
       <Each of={reply()?.supplements ?? []} key={(s) => s.id}>
@@ -363,6 +384,24 @@ export function TurnView(props: TurnViewProps) {
           onOpenWorkspaceFile={props.actions.onOpenFile}
         />
       </View>
+
+      {/* Placed below streamed prose (matching Mobile) so settling never shoves text downward */}
+      <If when={settled()}>
+        <View class="mt-3">
+          <ChangedFiles
+            locale={props.locale}
+            reply={reply}
+            folder={props.folder}
+            isNew={wasRunning}
+            onOpenFile={props.actions.onOpenFile}
+            onNotice={props.actions.onNotice}
+            request={() => props.turn().user?.content}
+            onLook={() => props.actions.onLookAtWork?.(reply()?.id ?? "")}
+            workActions={() => props.actions.workActions?.(reply()?.id ?? "") ?? null}
+            onCommit={(wanted) => props.actions.onCommit?.(reply()?.id ?? "", wanted) ?? Promise.resolve()}
+          />
+        </View>
+      </If>
 
       <Each of={reply()?.artifacts ?? []} key={(a) => a.id ?? `${a.title}:${a.lang}`}>
         {(art) => (

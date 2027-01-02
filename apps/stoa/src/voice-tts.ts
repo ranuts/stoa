@@ -432,19 +432,26 @@ export function speakText(
   const gen = speakGeneration;
   const detected =
     opts?.lang && opts.lang !== "auto" ? opts.lang : detectSpeechLanguage(rawMarkdown);
-  const clean = cleanTextForSpeech(rawMarkdown, detected);
-  if (!clean) {
-    opts?.onEnd?.();
-    return false;
-  }
   if (!cloudVoiceEnabled || detectPlatform() !== "macos") {
+    const clean = cleanTextForSpeech(rawMarkdown, detected);
+    if (!clean) {
+      opts?.onEnd?.();
+      return false;
+    }
     speakingActive = true;
     speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
     return true;
   }
 
+  // Mask and clean once for cloud TTS instead of parsing Markdown twice
+  const maskedClean = cleanTextForSpeech(maskSecretsForCloud(rawMarkdown).text, detected);
+  const chunks = splitSpeechSentences(maskSecretsForCloud(maskedClean).text);
+  if (chunks.length === 0) {
+    opts?.onEnd?.();
+    return false;
+  }
+  const clean = maskedClean;
   speakingActive = true;
-  const chunks = prepareCloudSpeechChunks(rawMarkdown, detected);
   void (async () => {
     try {
       const runtimeBin = await findJsRuntime();

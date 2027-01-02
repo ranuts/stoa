@@ -155,6 +155,21 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     return q ? list : list.slice(0, 10);
   });
 
+  const modelKeyIdx = signal(0);
+  const modelKeyActive = signal(false);
+  const flatModelEntries = computed(() => {
+    const locals = props.desktop ? quickLocalModels().map((m) => ({ kind: "local" as const, model: m })) : [];
+    const clouds = configuredCloudModels().map((c) => ({ kind: "cloud" as const, item: c }));
+    return [...locals, ...clouds];
+  });
+  const selectModelEntry = (idx: number) => {
+    const entry = flatModelEntries()[idx];
+    if (!entry) return;
+    props.onClosePopover();
+    if (entry.kind === "local") props.onSelectLocalModel(entry.model);
+    else props.onActivateCloudModel(entry.item.providerId, entry.item.model);
+  };
+
   /** A finger needs a taller row than a mouse. */
   const tall = props.desktop ? "" : "min-h-11 ";
 
@@ -332,23 +347,30 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               class={`w-full ${props.desktop ? "h-8" : "h-11"} px-2.5 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
               placeholder={L("composer.filterModelsPlaceholder")}
               value={modelFilter()}
-              onChange={(e) => modelFilter.set(e.value)}
+              onChange={(e) => {
+                modelFilter.set(e.value);
+                modelKeyIdx.set(0);
+                modelKeyActive.set(Boolean(e.value.trim()));
+              }}
               onSubmit={() => {
-                // With nothing typed, the first one is not what anybody chose
-                if (!modelFilter().trim()) return;
-                const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
-                const firstCloud = configuredCloudModels()[0];
-                if (firstLocal) {
-                  props.onClosePopover();
-                  props.onSelectLocalModel(firstLocal);
-                } else if (firstCloud) {
-                  props.onClosePopover();
-                  props.onActivateCloudModel(firstCloud.providerId, firstCloud.model);
-                }
+                // With nothing typed and no arrow navigation, Enter should not pick blindly
+                if (!modelFilter().trim() && !modelKeyActive()) return;
+                const total = flatModelEntries().length;
+                if (total > 0) selectModelEntry(modelKeyIdx() % total);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   props.onClosePopover();
+                  return;
+                }
+                const total = flatModelEntries().length;
+                if (total === 0) return;
+                if (e.key === "ArrowDown") {
+                  modelKeyActive.set(true);
+                  modelKeyIdx.set((modelKeyIdx() + 1) % total);
+                } else if (e.key === "ArrowUp") {
+                  modelKeyActive.set(true);
+                  modelKeyIdx.set((modelKeyIdx() - 1 + total) % total);
                 }
               }}
             />
@@ -361,10 +383,11 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   {L("composer.localModelsHeader")}
                 </Text>
                 <Each of={quickLocalModels()} key={(m) => m.id}>
-                {(m) => {
+                {(m, localIdx) => {
                   const isRun = () =>
                     props.routeTarget() === "local" && props.runningModelId() === m().id;
                   const isCached = () => Boolean(props.cachedModels()[m().id]);
+                  const isKeyHighlighted = () => modelKeyActive() && modelKeyIdx() === localIdx();
                   return (
                     <View
                       role="button"
@@ -376,7 +399,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                             : L("composer.needDownload", { size: m().sizeLabel })
                       })`}
                       class={`${tall}px-2.5 py-2 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
-                        isRun() ? "bg-muted" : "hover:bg-muted/70"
+                        isKeyHighlighted() ? "bg-accent/15 ring-1 ring-ring" : isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
                         props.onClosePopover();
@@ -457,16 +480,18 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 }
               >
                 <Each of={configuredCloudModels()} key={(item) => `${item.providerId}:${item.model}`}>
-                  {(item) => {
+                  {(item, cloudIdx) => {
                     const isSelected = () =>
                       props.routeTarget() === "cloud" &&
                       activeCloudProviderId() === item().providerId &&
                       props.cloudConfig().model === item().model;
+                    const flatIdx = () => (props.desktop ? quickLocalModels().length : 0) + cloudIdx();
+                    const isKeyHighlighted = () => modelKeyActive() && modelKeyIdx() === flatIdx();
                     return (
                       <View
                         role="button"
                         class={`${tall}px-2.5 py-1.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
-                          isSelected() ? "bg-muted" : "hover:bg-muted/70"
+                          isKeyHighlighted() ? "bg-accent/15 ring-1 ring-ring" : isSelected() ? "bg-muted" : "hover:bg-muted/70"
                         }`}
                         onPress={() => {
                           props.onClosePopover();

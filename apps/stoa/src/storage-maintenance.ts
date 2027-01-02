@@ -787,16 +787,18 @@ export async function cleanupOrphanAttachments(
   const attachments = await scanFlatDir(`${dataDir}/attachments`, (name) => attachmentOfFile(name) !== null);
   if (attachments.files.length === 0) return { freedBytes: 0, removedFiles: 0 };
 
+  // Filter by grace period FIRST so startups with no stale attachments skip reading every thread JSONL
+  const now = opts?.now ?? Date.now();
+  const graceMs = opts?.graceMs ?? 24 * 60 * 60_000;
+  const cutoff = now - graceMs;
+  const stale = attachments.files.filter((f) => f.mtimeMs < cutoff);
+  if (stale.length === 0) return { freedBytes: 0, removedFiles: 0 };
+
   // Without knowing what is in use nothing may go
   const referenced = await referencedAttachments(dataDir).catch(() => null);
   if (!referenced || (await isSavedByNewerVersion(dataDir).catch(() => true))) return { freedBytes: 0, removedFiles: 0 };
 
-  const now = opts?.now ?? Date.now();
-  const graceMs = opts?.graceMs ?? 24 * 60 * 60_000;
-  const cutoff = now - graceMs;
-  const orphans = attachments.files.filter(
-    (f) => !referenced.has(attachmentOfFile(f.name) ?? "") && f.mtimeMs < cutoff,
-  );
+  const orphans = stale.filter((f) => !referenced.has(attachmentOfFile(f.name) ?? ""));
   return unlinkScannedFiles(orphans);
 }
 
@@ -813,11 +815,14 @@ export async function cleanupUnusedThreadParts(
   if (!dataDir) return nothing;
   const parts = await scanFlatDir(`${dataDir}/threads`, isThreadPartOrLeftover);
   if (parts.files.length === 0) return nothing;
+  // Filter by grace period FIRST so startups with no old parts skip scanning every thread file
+  const cutoff = (opts?.now ?? Date.now()) - (opts?.graceMs ?? 24 * 60 * 60_000);
+  const stale = parts.files.filter((f) => f.mtimeMs < cutoff);
+  if (stale.length === 0) return nothing;
   // Without knowing what is in use nothing may go
   const named = await namedThreadParts(`${dataDir}/threads`).catch(() => null);
   if (!named || (await isSavedByNewerVersion(dataDir).catch(() => true))) return nothing;
-  const cutoff = (opts?.now ?? Date.now()) - (opts?.graceMs ?? 24 * 60 * 60_000);
-  return unlinkScannedFiles(parts.files.filter((f) => !named.has(f.name) && f.mtimeMs < cutoff));
+  return unlinkScannedFiles(stale.filter((f) => !named.has(f.name)));
 }
 
 const KEPT_SESSION_SLOTS = 3;

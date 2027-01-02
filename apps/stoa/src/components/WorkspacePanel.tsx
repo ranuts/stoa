@@ -153,11 +153,20 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     });
   };
 
+  const MAX_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB cap so huge logs/bundles never freeze or OOM preview
+
   const openFilePreview = async (entry: DirEntry) => {
     const seq = ++previewSeq;
     previewName.set(entry.name);
     previewNote.set("");
     try {
+      const st = await fs.stat(entry.fullPath).catch(() => null);
+      if (seq !== previewSeq) return;
+      if (st && st.size > MAX_PREVIEW_BYTES) {
+        previewText.set(L("workspace.binaryPreview"));
+        previewNote.set(`${(st.size / (1024 * 1024)).toFixed(1)} MB`);
+        return;
+      }
       const raw = await fs.readFile(entry.fullPath, "utf8");
       if (seq !== previewSeq) return;
       const part = filePart(raw);
@@ -217,6 +226,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     previewName.set(targetLine ? `${baseName}:${targetLine}` : baseName);
     previewNote.set("");
     try {
+      const st = await fs.stat(resolved).catch(() => null);
+      if (seq !== previewSeq) return;
+      if (st && st.size > MAX_PREVIEW_BYTES) {
+        previewText.set(L("workspace.binaryPreview"));
+        previewNote.set(`${(st.size / (1024 * 1024)).toFixed(1)} MB`);
+        return;
+      }
       const raw = await fs.readFile(resolved, "utf8");
       if (seq !== previewSeq) return;
       const part = filePart(raw, targetLine ? targetLine - 7 : 1);
@@ -229,6 +245,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       if (seq === previewSeq) previewText.set(L("workspace.binaryPreview"));
     }
   };
+
+  const previewLang = computed(() => {
+    const name = previewName().replace(/:\d+$/, "");
+    const ext = name.includes(".") ? name.split(".").pop()?.toLowerCase() ?? "" : "";
+    return ext || "text";
+  });
+  const previewTokens = computed(() => {
+    if (props.activeTab() !== "files" || !previewText()) return [];
+    return tokenizeCode(previewText(), previewLang());
+  });
 
   const artifactTokens = computed(() => {
     if (props.activeTab() !== "artifact" || artifactMode() !== "code") return [];
@@ -492,10 +518,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   <Scroll horizontal>
                     <View selectable>
                       <Text
-                        class="text-xs leading-4 text-muted-foreground"
+                        class="text-xs leading-4 text-foreground"
                         style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                       >
-                        {previewText()}
+                        <Each of={previewTokens()} key="index">
+                          {(tok) => (
+                            <Text style={{ color: syntaxColor(tok().kind, colorScheme() === "dark") }}>
+                              {tok().text}
+                            </Text>
+                          )}
+                        </Each>
                       </Text>
                     </View>
                   </Scroll>

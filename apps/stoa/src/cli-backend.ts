@@ -782,10 +782,10 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const results = await Promise.all(
     drivers.map(async (driver): Promise<DetectedCliAgent> => {
       const def = driver.definition;
-      const [cliLookup, acpLookup] = await Promise.all([
-        lookUpCliBinary(def.binaryName),
-        lookUpAcpBinary(def.acp),
-      ]);
+      const sameBinaryAsAcp =
+        def.acp && def.acp.binaries.length === 1 && def.acp.binaries[0] === def.binaryName;
+      const cliLookup = await lookUpCliBinary(def.binaryName);
+      const acpLookup = sameBinaryAsAcp ? cliLookup : await lookUpAcpBinary(def.acp);
       const [bin, acpBin] = [cliLookup.path, acpLookup.path];
       if (!bin && !acpBin) {
         return {

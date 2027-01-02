@@ -5,6 +5,7 @@ import { otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";
 import { shortTime } from "../../short-time";
 import { groupTasks, type TaskActivity } from "../../task-state";
+import type { DownloadProgress } from "../../inference/engine";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
 
@@ -25,6 +26,8 @@ export interface TaskSidebarProps {
   onMenu: (s: Session, at?: { x: number; y: number }) => void;
   onOpenScheduled: () => void;
   onOpenSettings: () => void;
+  onOpenModels?: () => void;
+  downloadProgress?: () => DownloadProgress | null;
   onApplyUpdate?: () => void;
   /** Conversations ticked for deletion, or null outside that mode. */
   marked: () => string[] | null;
@@ -276,6 +279,29 @@ export function TaskSidebar(props: TaskSidebarProps) {
         }
       >
         <View class="px-2.5 py-2 border-t border-sidebar-border flex-col">
+          <If when={Boolean(props.downloadProgress?.())}>
+            <View
+              role="button"
+              accessibilityLabel={props.downloadProgress?.()?.modelId ?? ""}
+              class="mb-1.5 px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/70 flex-col gap-1.5 hover:bg-sidebar-accent/70"
+              onPress={() => props.onOpenModels?.()}
+            >
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="flex-1 min-w-0 text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                  {props.downloadProgress?.()?.detail || props.downloadProgress?.()?.modelId || ""}
+                </Text>
+                <Text class="shrink-0 text-xs text-accent font-medium">
+                  {`${Math.round(props.downloadProgress?.()?.percent ?? 0)}%`}
+                </Text>
+              </View>
+              <View class="h-1 w-full rounded-full bg-muted overflow-hidden">
+                <View
+                  class="h-full rounded-full bg-accent"
+                  style={{ width: `${Math.min(100, Math.max(2, Math.round(props.downloadProgress?.()?.percent ?? 0)))}%` }}
+                />
+              </View>
+            </View>
+          </If>
           <If when={otaState() === "ready" && Boolean(otaReadyInfo()) && Boolean(props.onApplyUpdate)}>
             <View
               role="button"

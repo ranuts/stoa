@@ -1,5 +1,5 @@
 import type { ShowNotice } from "../notice-duration";
-import { Clipboard, Scroll, Text, View, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../harness/hitl";
 import { getToolDescriptor } from "../harness/tools/registry";
 import { isExternalTool, toolDisplayName } from "../harness/tools/schema";
@@ -191,9 +191,9 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
         >
           <Each of={props.tools()} key={(tc) => tc.id}>
             {(tc) => {
-              const open = () => Boolean(expandedTools()[tc().id]);
-              const desc = () => describeToolCall(tc(), props.locale());
-              const statusTone = () => {
+              const open = computed(() => Boolean(expandedTools()[tc().id]));
+              const desc = computed(() => describeToolCall(tc(), props.locale()));
+              const statusTone = computed(() => {
                 const explicit = tc().status;
                 if (explicit === "error") return "error";
                 if (explicit === "running") return props.running() ? "running" : "done";
@@ -202,8 +202,8 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                 if (!res && props.running()) return "running";
                 if (/^(Error:|Tool .* timed out|\[Denied|\[Aborted)/i.test(res.trim())) return "error";
                 return "done";
-              };
-              const formattedArgs = () => {
+              });
+              const formattedArgs = computed(() => {
                 const raw = (tc().args ?? "").trim();
                 if (!raw || raw === "{}") return isCommandTitle(tc().name) ? tc().name : "";
                 try {
@@ -215,7 +215,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                 } catch {
                   return raw.slice(0, 600);
                 }
-              };
+              });
               return (
                 <View class="flex-col">
                   <View class={`px-2 ${isDesktopPlatform() ? "py-1" : "min-h-11 py-2"} rounded-md hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors`}>

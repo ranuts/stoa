@@ -64,6 +64,7 @@ interface ParsedPart {
 }
 interface StreamSlot {
   lastSplitPrefix: string;
+  lastPart: ParsedPart | null;
   prefixBlockCache: Map<string, ParsedPart>;
 }
 const MAX_STREAM_SLOTS = 8;
@@ -82,7 +83,7 @@ function getOrCreateSlot(cacheKey: string): StreamSlot {
     const oldest = streamSlots.keys().next().value;
     if (oldest !== undefined) streamSlots.delete(oldest);
   }
-  const created: StreamSlot = { lastSplitPrefix: "", prefixBlockCache: new Map() };
+  const created: StreamSlot = { lastSplitPrefix: "", lastPart: null, prefixBlockCache: new Map() };
   streamSlots.set(cacheKey, created);
   return created;
 }
@@ -143,43 +144,50 @@ function lastBlockEnd(text: string, from: number): number {
 
 export function parseStreamingBlocksCached(raw: string, cacheKey = "default"): ContentBlock[] {
   if (!raw) return [];
-  const healed = remendStreamingMarkdown(raw);
   const slot = getOrCreateSlot(cacheKey);
 
-  // Locate the last top-level `\n\n` boundary outside fenced code blocks, continuing from the
-  // previous boundary when this is the same message grown longer
+  // Locate the last top-level `\n\n` boundary outside fenced code blocks on raw text first,
+  // so `remendStreamingMarkdown` only ever runs on the small active open tail instead of O(N) full text.
   const known =
-    slot.lastSplitPrefix && healed.startsWith(slot.lastSplitPrefix) ? slot.lastSplitPrefix.length : 0;
-  const splitIdx = Math.max(known, lastBlockEnd(healed, known));
+    slot.lastSplitPrefix && raw.startsWith(slot.lastSplitPrefix) ? slot.lastSplitPrefix.length : 0;
+  const splitIdx = Math.max(known, lastBlockEnd(raw, known));
 
   if (splitIdx <= 0) {
-    return parseContentPart(healed).blocks;
+    return parseContentPart(remendStreamingMarkdown(raw)).blocks;
   }
 
-  const completedPrefix = healed.slice(0, splitIdx);
-  const openTail = healed.slice(splitIdx);
-  const prevPrefix = slot.lastSplitPrefix;
-  slot.lastSplitPrefix = completedPrefix;
+  let prefix: ParsedPart | undefined;
+  if (splitIdx === known && slot.lastPart) {
+    // Fast path: prefix unchanged since last tick — zero slice/Map hash overhead
+    prefix = slot.lastPart;
+  } else {
+    const completedPrefix = raw.slice(0, splitIdx);
+    const prevPrefix = slot.lastSplitPrefix;
+    const prevPart = slot.lastPart;
+    slot.lastSplitPrefix = completedPrefix;
 
-  let prefix = slot.prefixBlockCache.get(completedPrefix);
-  if (!prefix) {
-    const before =
-      prevPrefix && completedPrefix.startsWith(prevPrefix)
-        ? slot.prefixBlockCache.get(prevPrefix)
-        : undefined;
-    if (before) {
-      const added = parseContentPart(completedPrefix.slice(prevPrefix.length), before.lists);
-      prefix = { blocks: [...before.blocks, ...added.blocks], lists: added.lists };
-    } else {
-      prefix = parseContentPart(completedPrefix);
+    prefix = slot.prefixBlockCache.get(completedPrefix);
+    if (!prefix) {
+      const before =
+        prevPrefix && completedPrefix.startsWith(prevPrefix)
+          ? (prevPart ?? slot.prefixBlockCache.get(prevPrefix))
+          : undefined;
+      if (before) {
+        const added = parseContentPart(completedPrefix.slice(prevPrefix.length), before.lists);
+        prefix = { blocks: [...before.blocks, ...added.blocks], lists: added.lists };
+      } else {
+        prefix = parseContentPart(completedPrefix);
+      }
+      if (slot.prefixBlockCache.size >= MAX_PREFIXES_PER_SLOT) {
+        const firstKey = slot.prefixBlockCache.keys().next().value;
+        if (firstKey !== undefined) slot.prefixBlockCache.delete(firstKey);
+      }
+      slot.prefixBlockCache.set(completedPrefix, prefix);
     }
-    if (slot.prefixBlockCache.size >= MAX_PREFIXES_PER_SLOT) {
-      const firstKey = slot.prefixBlockCache.keys().next().value;
-      if (firstKey !== undefined) slot.prefixBlockCache.delete(firstKey);
-    }
-    slot.prefixBlockCache.set(completedPrefix, prefix);
+    slot.lastPart = prefix;
   }
 
+  const openTail = remendStreamingMarkdown(raw.slice(splitIdx));
   if (!openTail.trim()) return prefix.blocks;
   return [...prefix.blocks, ...parseContentPart(openTail, prefix.lists).blocks];
 }
@@ -190,14 +198,44 @@ export interface StreamPacer {
   stop: () => void;
 }
 
-/** Follows how long the block being written has become. */
+/** Follows how long the block being written has become, scanning only new lines incrementally. */
 function createOpenBlock(): { add: (delta: string) => void; chars: () => number } {
   let open = "";
+  let scannedAt = 0;
+  let fence = "";
+  let isAfterBlank = false;
   return {
     add(delta) {
       open += delta;
-      const end = open.includes("\n\n") ? lastBlockEnd(open, 0) : -1;
-      if (end > 0) open = open.slice(end);
+      let end = -1;
+      // Only scan complete lines (`\n`-terminated) so partial trailing lines are re-checked once completed
+      while (scannedAt < open.length) {
+        const nl = open.indexOf("\n", scannedAt);
+        if (nl < 0) break;
+        const line = open.slice(scannedAt, nl);
+        if (fence) {
+          const marks = line.trim();
+          const isClosing =
+            fence === "$$"
+              ? marks.endsWith("$$")
+              : marks.length >= fence.length && marks === fence[0].repeat(marks.length);
+          if (isClosing) fence = "";
+          isAfterBlank = false;
+        } else if (!line) {
+          isAfterBlank = true;
+        } else {
+          if (isAfterBlank && !NEEDS_LIST_ABOVE.test(line)) end = scannedAt;
+          isAfterBlank = false;
+          const opening = line.trimStart();
+          const isFormula = opening.startsWith("$$") && !opening.includes("$$", 2);
+          fence = isFormula ? "$$" : (FENCE_LINE.exec(line)?.[1] ?? "");
+        }
+        scannedAt = nl + 1;
+      }
+      if (end > 0) {
+        open = open.slice(end);
+        scannedAt = Math.max(0, scannedAt - end);
+      }
     },
     chars: () => open.length,
   };
@@ -208,21 +246,20 @@ const FULL_PACE_CHARS = 4000;
 const MAX_COMMIT_GAP_MS = 200;
 
 /**
- * Adaptive EMA-rate token pacer with a 120ms target buffer cushion and ~40ms
+ * Adaptive EMA-rate token pacer with instant first-token emission and ~40ms
  * commit cadence: absorbs irregular local N-gram bursts so the UI never freezes
- * between bursts, and drains cleanly. A long open block is drawn anew with every commit, so its
- * commits come less often, each with more text.
+ * between bursts, while keeping fast cloud/Apple Silicon models responsive.
  */
 export function createStreamPacer(
   onEmit: (contentDelta: string, reasoningDelta: string) => void,
   commitMs = 40,
 ): StreamPacer {
-  const TARGET_BUFFER_MS = 120;
-  const MIN_CPS = 20;
-  const MAX_CPS = 95;
-  const EMA_ALPHA = 0.2;
+  const TARGET_BUFFER_MS = 90;
+  const MIN_CPS = 24;
+  const MAX_CPS = 450;
+  const EMA_ALPHA = 0.25;
   // Whatever has piled up is shown within this time, however fast the model writes
-  const MAX_LAG_SEC = 0.5;
+  const MAX_LAG_SEC = 0.25;
 
   let contentBuf = "";
   let reasoningBuf = "";
@@ -314,6 +351,14 @@ export function createStreamPacer(
         emaCps = emaCps * (1 - EMA_ALPHA) + instantCps * EMA_ALPHA;
       }
       lastPushAt = now;
+      // Preserve true TTFT: emit the very first chunk immediately when small instead of waiting 40ms
+      if (lastEmitAt === 0 && !contentBuf && !reasoningBuf && added <= 160) {
+        lastEmitAt = now;
+        if (content) openContent.add(content);
+        if (reasoning) openReasoning.add(reasoning);
+        onEmit(content, reasoning);
+        return;
+      }
       if (content) contentBuf += content;
       if (reasoning) reasoningBuf += reasoning;
       if (timer === null) {
@@ -323,6 +368,7 @@ export function createStreamPacer(
     flushAll() {
       stopTimer();
       carryChars = 0;
+      lastEmitAt = Date.now();
       if (contentBuf || reasoningBuf) {
         const c = contentBuf;
         const r = reasoningBuf;

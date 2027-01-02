@@ -306,7 +306,7 @@ async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
     unchangedStreak = 0;
     if (viewers.has(viewerOf(cmd))) keepStreaming(viewerOf(cmd));
     const result = await executeScreenInput(cmd);
-    if (result.ok) setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
+    if (result.ok) setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 90);
     return result;
   }
   return forwardCommand(cmd);

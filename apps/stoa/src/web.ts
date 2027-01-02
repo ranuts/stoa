@@ -168,6 +168,16 @@ export async function rewriteSearchQuery(opts: {
   if (isAnthropicEndpoint(opts.baseUrl)) {
     return maskSecretsForCloud(t).text;
   }
+  // Standalone queries without conversation history or anaphora do not need a slow LLM rewrite round-trip
+  const needsContextResolution =
+    opts.recentTurns.length > 0 &&
+    (isShortFollowUp ||
+      /(它|他|她|这[个些里次]|那[个些里次]|上面|刚才|刚刚|前面|继续|再查|同上|\b(it|its|they|them|this|that|these|those|above|earlier|previous|same)\b)/i.test(
+        t,
+      ));
+  if (!needsContextResolution && t.length <= 120) {
+    return maskSecretsForCloud(t).text;
+  }
 
   try {
     const safeText = (s: string) => (opts.route === "cloud" ? maskSecretsForCloud(s).text : s);
@@ -192,8 +202,9 @@ export async function rewriteSearchQuery(opts: {
       messages: [{ role: "user", content: prompt }],
       stream: false,
     };
-    // Reasoning models refuse these two, or spend so few tokens on thinking alone
+    // Keep auxiliary local rewrite out of slot-0 KV cache so the thread's prefix is never evicted
     if (opts.route !== "cloud") {
+      bodyPayload.cache_prompt = false;
       bodyPayload.max_tokens = 48;
       bodyPayload.temperature = 0;
       bodyPayload.chat_template_kwargs = { enable_thinking: false };
@@ -205,7 +216,7 @@ export async function rewriteSearchQuery(opts: {
         headers,
         body: JSON.stringify(bodyPayload),
       },
-      4500,
+      opts.route === "cloud" ? 2500 : 4500,
       MAX_BODY_BYTES,
       opts.signal,
     );

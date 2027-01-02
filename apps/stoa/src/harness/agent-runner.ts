@@ -96,6 +96,32 @@ import { rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
 const providerLabel = (id: string) => CLOUD_PROVIDERS.find((p) => p.id === id)?.label ?? id;
 
+/**
+ * Bounded LRU preserving the exact wire prompt (including `<system-reminder>`)
+ * sent for recent user turns, so turn N+1 replays the exact prefix that turn N
+ * cached in local `llama-server` KV slots and cloud prompt caches without
+ * polluting persisted JSONL or UI bubbles. Invalidates automatically if edited.
+ */
+const MAX_SENT_TURN_PROMPTS = 200;
+const sentTurnPrompts = new Map<string, { raw: string; sent: string }>();
+
+function rememberSentTurnPrompt(msgId: string, raw: string, sent: string): void {
+  if (!msgId || sent === raw) return;
+  if (sentTurnPrompts.has(msgId)) sentTurnPrompts.delete(msgId);
+  sentTurnPrompts.set(msgId, { raw, sent });
+  if (sentTurnPrompts.size > MAX_SENT_TURN_PROMPTS) {
+    const oldest = sentTurnPrompts.keys().next().value;
+    if (oldest !== undefined) sentTurnPrompts.delete(oldest);
+  }
+}
+
+function replayCachedTurnPrompt(m: ChatMessage): ChatMessage {
+  if (m.role !== "user" || !m.id) return m;
+  const cached = sentTurnPrompts.get(m.id);
+  if (!cached || cached.raw !== m.content) return m;
+  return { ...m, content: cached.sent };
+}
+
 const ROUTE_REASONS: Record<RouteKind, I18nKey> = {
   vision: "notices.routeVision",
   long: "notices.routeCloud",
@@ -564,9 +590,13 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     historyCharBudget(contextTokens, otherTokens, past),
   );
   let messagesForApi: ChatMessage[] = [
-    ...dropOldPictures(history.slice(0, -1)),
+    ...dropOldPictures(history.slice(0, -1)).map(replayCachedTurnPrompt),
     { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
+  const latestUserMsg = history[history.length - 1];
+  if (latestUserMsg?.role === "user" && latestUserMsg.id) {
+    rememberSentTurnPrompt(latestUserMsg.id, latestUserMsg.content, finalUserPrompt);
+  }
 
   /** The files right in front of the question instead of before the conversation. */
   const withDocsInQuestion = (hist: ChatMessage[]): ChatMessage[] => {
@@ -579,12 +609,22 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   let streamedContent = "";
   let streamedReasoning = "";
   let lastStrippedContent = "";
+  let sawLeakedTag = false;
+  let tagScanTail = "";
   ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
 
   const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
     if (contentDelta) {
       streamedContent += contentDelta;
-      lastStrippedContent = stripLeakedToolCalls(streamedContent);
+      if (!sawLeakedTag) {
+        const probe = tagScanTail + contentDelta;
+        if (/<\/?(?:tool_call|function)/i.test(probe)) {
+          sawLeakedTag = true;
+        } else {
+          tagScanTail = probe.slice(-16);
+        }
+      }
+      lastStrippedContent = sawLeakedTag ? stripLeakedToolCalls(streamedContent) : streamedContent.trim();
     }
     streamedReasoning += reasoningDelta;
     ctx.setStreamingOverlay({

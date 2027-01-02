@@ -384,6 +384,8 @@ export class LocalRfbClient {
     this.frameRev = 0;
   }
 
+  private inputQueue: Promise<void> = Promise.resolve();
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     let result!: T;
     const next = this.opQueue
@@ -395,10 +397,27 @@ export class LocalRfbClient {
     return next.then(() => result);
   }
 
-  /** Connecting can take seconds, so `isAllowed` is asked again right before the input is written. */
-  private async readyForInput(creds: RfbCredentials, isAllowed: () => boolean): Promise<void> {
-    await this.ensureConnected(creds);
-    if (!isAllowed()) throw new RfbError("refused", "Input is no longer allowed");
+  /**
+   * RFB TCP is full-duplex: once connected, client->server PointerEvent/KeyEvent
+   * writes do not need to queue behind `captureFrame()`'s server->client read wait
+   * (eliminating up to 1.2s of head-of-line blocking on static screens).
+   */
+  private enqueueInput<T>(creds: RfbCredentials, isAllowed: () => boolean, fn: () => Promise<T> | T): Promise<T> {
+    let result!: T;
+    const next = this.inputQueue
+      .catch(() => undefined)
+      .then(async () => {
+        if (!this.socket || this.socket.destroyed || !this.reader || !this.hasFullFrame) {
+          await this.enqueue(() => this.ensureConnected(creds));
+        } else {
+          this.touchIdle();
+        }
+        if (!isAllowed()) throw new RfbError("refused", "Input is no longer allowed");
+        result = await fn();
+        this.touchIdle();
+      });
+    this.inputQueue = next;
+    return next.then(() => result);
   }
 
   private async ensureConnected(creds: RfbCredentials): Promise<void> {
@@ -651,7 +670,7 @@ export class LocalRfbClient {
 
         // Read server messages until we get a FramebufferUpdate (type 0)
         for (let guard = 0; guard < 16; guard++) {
-          const typeBuf = await reader.readExact(1, this.hasFullFrame ? 1200 : 5000).catch((err: unknown) => {
+          const typeBuf = await reader.readExact(1, this.hasFullFrame ? 450 : 5000).catch((err: unknown) => {
             // Incremental update with no screen change can legitimately time out -> reuse current framebuffer
             if (this.hasFullFrame && err instanceof RfbError && err.code === "timeout") return null;
             throw err;
@@ -789,8 +808,7 @@ export class LocalRfbClient {
     dy = 0,
     isAllowed: () => boolean = () => true,
   ): Promise<void> {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, async () => {
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
@@ -815,20 +833,17 @@ export class LocalRfbClient {
           if (i + 1 < clicks) await new Promise((r) => setTimeout(r, 40));
         }
       }
-      this.touchIdle();
     });
   }
 
   sendText(creds: RfbCredentials, text: string, isAllowed: () => boolean = () => true): Promise<void> {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, () => {
       for (const ch of text) {
         const sym = charToKeysym(ch);
         if (sym === null) continue;
         this.writeKey(true, sym);
         this.writeKey(false, sym);
       }
-      this.touchIdle();
     });
   }
 
@@ -838,8 +853,7 @@ export class LocalRfbClient {
     modifiers: string[] = [],
     isAllowed: () => boolean = () => true,
   ): Promise<boolean> {
-    return this.enqueue(async () => {
-      await this.readyForInput(creds, isAllowed);
+    return this.enqueueInput(creds, isAllowed, () => {
       const sym = keyNameToKeysym(key);
       if (sym === null) return false;
       const modSyms: number[] = [];
@@ -850,7 +864,6 @@ export class LocalRfbClient {
       this.writeKey(true, sym);
       this.writeKey(false, sym);
       for (let i = modSyms.length - 1; i >= 0; i--) this.writeKey(false, modSyms[i]);
-      this.touchIdle();
       return true;
     });
   }

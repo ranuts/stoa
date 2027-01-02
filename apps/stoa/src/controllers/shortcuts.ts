@@ -1,4 +1,5 @@
 import { Clipboard, keymap } from "nsh";
+import { stripLeakedToolCalls } from "../harness/turn-prompts";
 import { closeActionMenu, isActionMenuOpen } from "../components/ui/ActionMenu";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
@@ -200,7 +201,7 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
       const msgs = store.activeSession().messages;
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "assistant" && msgs[i].content.trim()) {
-          void Clipboard.writeText(msgs[i].content).then(() => {
+          void Clipboard.writeText(stripLeakedToolCalls(msgs[i].content)).then(() => {
             ctx.showNotice(tr(store.locale(), "notices.copiedLastReply"));
           });
           return;

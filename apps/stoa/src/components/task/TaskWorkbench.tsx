@@ -107,7 +107,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   };
   const state = () => taskStateOf(session().id, activity());
   const isScheduledPage = () => store.mainView() === "scheduled";
-  const isBlank = () => store.isEmptyThread() && state() === "done";
+  const isBlank = () =>
+    store.isEmptyThread() && state() === "done" && !store.startingIds().includes(session().id);
   const hasDraft = computed(() => Boolean(store.draft().trim()));
   const ofThis = <T extends { sessionId: string }>(ask: T | null) => (ask?.sessionId === session().id ? ask : null);
   const isCovered = () =>
@@ -274,6 +275,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           onMenu={openItemMenu}
           onOpenScheduled={() => store.mainView.set("scheduled")}
           onOpenSettings={props.onOpenSettings}
+          onOpenModels={props.onOpenModels}
+          downloadProgress={store.downloadProgress}
           onApplyUpdate={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
           marked={selectedIds}
           onMark={(ids) => selectedIds.set(ids)}
@@ -456,6 +459,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           processView={store.processView}
                           jumpTo={() => store.jumpTargetIn(session().id)}
                           onJumped={() => store.jumpToMessage.set(null)}
+                          starting={() => store.startingIds().includes(session().id)}
+                          engineLog={store.engineLog}
                           actions={props.turnActions}
                         />
                       )}

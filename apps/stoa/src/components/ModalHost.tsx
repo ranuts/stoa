@@ -142,88 +142,96 @@ export function ModalHost(props: ModalHostProps) {
         <WebSetupModal locale={store.locale} pending={store.pendingWebSetup} />
       </If>
 
-      <CompareModal
-        open={() => store.compareModalPrompt() !== null}
-        locale={store.locale}
-        initialPrompt={() => store.compareModalPrompt() ?? ""}
-        systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
-        options={() => {
-          const list: CompareModelOption[] = [];
-          if (desktop && (store.status().state === "online" || Boolean(store.runningModelId()))) {
-            const activeLocalId = store.runningModelId() || store.lastModelId();
-            const localName =
-              store.allModels().find((m) => m.id === activeLocalId)?.name ??
-              tr(store.locale(), "common.local");
-            list.push({
-              id: "local-active",
-              label: `${tr(store.locale(), "common.local")} · ${localName}`,
-              route: "local",
-              baseUrl: store.baseUrl(),
-            });
-          }
-          const keys = store.cloudProviderKeys();
-          const urls = store.cloudProviderUrls();
-          const models = store.cloudProviderModels();
-          for (const prov of CLOUD_PROVIDERS) {
-            const key = (keys[prov.id] ?? "").trim();
-            const customUrl = (urls[prov.id] ?? "").trim();
-            const url = (customUrl || prov.baseUrl).trim();
-            if (!key && !prov.isCustom && !(prov.allowEmptyKey && customUrl)) continue;
-            if (!url || url.toLowerCase().startsWith("cli://")) continue;
-            const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
-            for (const m of provModels.slice(0, 2)) {
+      <If when={store.compareModalPrompt() !== null}>
+        <CompareModal
+          open={() => store.compareModalPrompt() !== null}
+          locale={store.locale}
+          initialPrompt={() => store.compareModalPrompt() ?? ""}
+          systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
+          options={() => {
+            const list: CompareModelOption[] = [];
+            if (desktop && (store.status().state === "online" || Boolean(store.runningModelId()))) {
+              const activeLocalId = store.runningModelId() || store.lastModelId();
+              const localName =
+                store.allModels().find((m) => m.id === activeLocalId)?.name ??
+                tr(store.locale(), "common.local");
               list.push({
-                id: `${prov.id}:${m}`,
-                label: `${prov.label} · ${m}`,
-                route: "cloud",
-                baseUrl: url,
-                apiKey: key || undefined,
-                modelId: m,
-                protocol: prov.capabilities.protocol,
+                id: "local-active",
+                label: `${tr(store.locale(), "common.local")} · ${localName}`,
+                route: "local",
+                baseUrl: store.baseUrl(),
               });
             }
-          }
-          return list;
-        }}
-        onAdopt={(prompt, content, modelLabel) => {
-          const active = store.activeSession();
-          const userMsg: ChatMessage = { id: nextId("msg"), role: "user", content: prompt };
-          const assistantMsg: ChatMessage = {
-            id: nextId("msg"),
-            role: "assistant",
-            content,
-            modelName: modelLabel,
-          };
-          updateSession(active.id, (s) => ({
-            ...s,
-            updatedAt: Date.now(),
-            messages: [...s.messages, userMsg, assistantMsg],
-          }));
-          showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
-        }}
-        onClose={() => store.compareModalPrompt.set(null)}
-      />
+            const keys = store.cloudProviderKeys();
+            const urls = store.cloudProviderUrls();
+            const models = store.cloudProviderModels();
+            for (const prov of CLOUD_PROVIDERS) {
+              const key = (keys[prov.id] ?? "").trim();
+              const customUrl = (urls[prov.id] ?? "").trim();
+              const url = (customUrl || prov.baseUrl).trim();
+              if (!key && !prov.isCustom && !(prov.allowEmptyKey && customUrl)) continue;
+              if (!url || url.toLowerCase().startsWith("cli://")) continue;
+              const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
+              for (const m of provModels.slice(0, 2)) {
+                list.push({
+                  id: `${prov.id}:${m}`,
+                  label: `${prov.label} · ${m}`,
+                  route: "cloud",
+                  baseUrl: url,
+                  apiKey: key || undefined,
+                  modelId: m,
+                  protocol: prov.capabilities.protocol,
+                });
+              }
+            }
+            return list;
+          }}
+          onAdopt={(prompt, content, modelLabel) => {
+            const active = store.activeSession();
+            const userMsg: ChatMessage = { id: nextId("msg"), role: "user", content: prompt };
+            const assistantMsg: ChatMessage = {
+              id: nextId("msg"),
+              role: "assistant",
+              content,
+              modelName: modelLabel,
+            };
+            updateSession(active.id, (s) => ({
+              ...s,
+              updatedAt: Date.now(),
+              messages: [...s.messages, userMsg, assistantMsg],
+            }));
+            showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
+          }}
+          onClose={() => store.compareModalPrompt.set(null)}
+        />
+      </If>
 
-      <RemoteScreenModal
-        open={remoteBridge.remoteScreenOpen}
-        locale={store.locale}
-        remoteConfig={store.remoteDesktop}
-        remoteConnected={store.remoteConnected}
-        hostCapabilities={store.remoteHostCapabilities}
-        onClose={() => remoteBridge.remoteScreenOpen.set(false)}
-        onNotice={showNotice}
-      />
+      <If when={!desktop && remoteBridge.remoteScreenOpen()}>
+        <RemoteScreenModal
+          open={remoteBridge.remoteScreenOpen}
+          locale={store.locale}
+          remoteConfig={store.remoteDesktop}
+          remoteConnected={store.remoteConnected}
+          remoteRttMs={store.remoteRttMs}
+          hostCapabilities={store.remoteHostCapabilities}
+          onRetryConnection={remoteBridge.retryRemoteConnection}
+          onClose={() => remoteBridge.remoteScreenOpen.set(false)}
+          onNotice={showNotice}
+        />
+      </If>
 
-      <NotificationCenterModal
-        open={props.notificationsOpen}
-        desktop={desktop}
-        locale={store.locale}
-        onSelectSession={(id) => {
-          if (store.sessions().some((s) => s.id === id)) onSelectSession(id);
-        }}
-        onClose={() => props.setNotificationsOpen(false)}
-        onNotice={showNotice}
-      />
+      <If when={props.notificationsOpen()}>
+        <NotificationCenterModal
+          open={props.notificationsOpen}
+          desktop={desktop}
+          locale={store.locale}
+          onSelectSession={(id) => {
+            if (store.sessions().some((s) => s.id === id)) onSelectSession(id);
+          }}
+          onClose={() => props.setNotificationsOpen(false)}
+          onNotice={showNotice}
+        />
+      </If>
 
       <ActionMenuHost locale={store.locale} />
 

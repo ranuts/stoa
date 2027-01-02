@@ -820,6 +820,9 @@ export async function waitForEngineReady(opts: EngineReadinessOptions): Promise<
   const timeoutMs = opts.timeoutMs ?? START_TIMEOUT_MS;
   let bytes = await opts.downloadedBytes();
   let lastProgress = now();
+  // Fast initial probes sum to 1000ms (200 + 300 + 500) so fast starts detect in 200ms while preserving exact 1s timeout cadence
+  const initialPolls = [200, 300, 500];
+  let pollIdx = 0;
   while (now() - lastProgress < timeoutMs) {
     if (!opts.isAlive()) throw new Error(`${label} exited before becoming ready`);
     const status = await opts.probe();
@@ -837,7 +840,7 @@ export async function waitForEngineReady(opts: EngineReadinessOptions): Promise<
       bytes = current;
       lastProgress = now();
     }
-    await sleep(1000);
+    await sleep(initialPolls[pollIdx++] ?? 1000);
   }
   throw new Error(`Timed out waiting for ${label} /health`);
 }
@@ -857,6 +860,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   }
 
   let child: ChildProcess;
+  let isAlreadyCached = false;
 
   const effectiveBackend = resolveEffectiveBackend(opts.model, opts.backend, detectPlatform());
   const driver = BACKEND_DRIVERS[effectiveBackend];
@@ -889,6 +893,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     }
 
     const local = await findLocalModel(opts.model);
+    isAlreadyCached = local !== null;
     if (myGen !== launchGen) {
       throw new Error("Engine launch superseded by a newer request");
     }
@@ -961,7 +966,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
             : "llama-server",
       isAlive: () => !exited && activeChild === child && myGen === launchGen,
       probe: () => checkServerHealth(baseUrl),
-      downloadedBytes: () => measureDownloadedBytes(repos),
+      downloadedBytes: isAlreadyCached ? () => Promise.resolve(0) : () => measureDownloadedBytes(repos),
     });
   } catch (err) {
     if (exited) forgetLlamaServer();

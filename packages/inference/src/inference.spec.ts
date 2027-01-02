@@ -16,6 +16,7 @@ import {
   recommendRoute,
   resolveEffectiveBackend,
   resolveProviderCapabilities,
+  restoreKvSlot,
   streamChat,
   versionedApiBase,
 } from "./index";
@@ -417,6 +418,70 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
       expect(sentBody).not.toBeNull();
       expect(sentBody!["thinking"]).toBeUndefined();
       expect(sentBody!["output_config"]).toBeUndefined();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("restoreKvSlot coalesces concurrent identical calls and OpenRouter Anthropic marks rolling cache breakpoint on tool rounds", async () => {
+    const origFetch = globalThis.fetch;
+    let restoreCalls = 0;
+    let sentMessages: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/slots/0?action=restore")) {
+        restoreCalls++;
+        await new Promise((r) => setTimeout(r, 15));
+        return new Response("{}", { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<Record<string, unknown>> };
+      sentMessages = body.messages ?? [];
+      const sse = [
+        'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}',
+        "data: [DONE]",
+        "",
+      ].join("\n\n");
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+    try {
+      const [a, b] = await Promise.all([
+        restoreKvSlot("http://127.0.0.1:8080", "stoa-test.bin"),
+        restoreKvSlot("http://127.0.0.1:8080", "stoa-test.bin"),
+      ]);
+      expect(a).toBe(true);
+      expect(b).toBe(true);
+      expect(restoreCalls).toBe(1);
+
+      await streamChat({
+        route: "cloud",
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: "or-key",
+        modelId: "anthropic/claude-sonnet-4.5",
+        systemPrompt: "sys",
+        history: [{ id: "u1", role: "user", content: "check" }],
+        extraMessages: [
+          { role: "assistant", content: "calling tool" },
+          { role: "tool", tool_call_id: "c1", content: "tool output" },
+        ],
+        enableThinking: false,
+        cachePrompt: true,
+        maxTokens: 64,
+        signal: new AbortController().signal,
+        onDelta: () => {},
+      });
+      const lastMsg = sentMessages[sentMessages.length - 1];
+      expect(lastMsg).toBeDefined();
+      const content = lastMsg?.content;
+      expect(Array.isArray(content)).toBe(true);
+      if (Array.isArray(content)) {
+        expect((content[0] as Record<string, unknown>)?.cache_control).toEqual({ type: "ephemeral" });
+      }
     } finally {
       globalThis.fetch = origFetch;
     }

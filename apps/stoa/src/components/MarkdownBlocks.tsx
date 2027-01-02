@@ -327,10 +327,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const isActiveTailBlock = computed(
             () => props.isStreaming() && blockIdx() === blockCount() - 1,
           );
-          const isCodeBlock = computed(() => block().type === "code");
+          const blockType = computed(() => block().type);
+          const isCodeBlock = computed(() => blockType() === "code");
+          const listBlock = computed(() => {
+            const b = block();
+            return b.type === "list" ? b : null;
+          });
+          const listItems = computed(() => listBlock()?.items ?? []);
           /** Sub-lists are blocks of their own, but belong to the list they are in. */
           const continuesList = computed(() => {
-            if (block().type !== "list") return false;
+            if (blockType() !== "list") return false;
             const idx = blockIdx();
             return idx > 0 && props.blocks()[idx - 1]?.type === "list";
           });
@@ -372,73 +378,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
             return { headers: b.headers, rows: b.rows, headerRuns, rowRuns, colWidths, totalWidth, colCount: colWidths.length };
           });
-          const renderNonCode = () => {
+          const renderSimpleBlock = () => {
             const b = block();
-            if (b.type === "table") {
-              const tbl = tableLayout();
-              if (!tbl) return null;
-              return (
-                // As wide as its columns: any wider, it would end in an empty tinted area
-                <View
-                  class="relative self-start max-w-full rounded-2xl bg-secondary/65 overflow-hidden"
-                  style={{ width: tbl.totalWidth }}
-                >
-                  <TableCopyButton
-                    locale={() => props.locale?.() ?? "en"}
-                    isCopied={() => copiedBlockKey() === `tbl-${blockIdx()}`}
-                    onCopy={() =>
-                      triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(tbl.headers, tbl.rows))
-                    }
-                  />
-                  <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
-                    <View class="flex-col" style={{ width: tbl.totalWidth }}>
-                      <View class="flex-row bg-secondary border-b border-border">
-                        <Each of={tbl.headerRuns} key="index">
-                          {(runs, colIdx) => (
-                            <View
-                              class={`shrink-0 px-3 py-2 ${colIdx() === tbl.colCount - 1 ? "pr-11" : ""}`}
-                              style={{ width: tbl.colWidths[colIdx()] ?? 112 }}
-                            >
-                              {renderInlineRuns(
-                                runs(),
-                                "text-xs font-semibold text-foreground",
-                                false,
-                                props.onOpenWorkspaceFile,
-                              )}
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                      <Each of={tbl.rowRuns} key="index">
-                        {(row, rowIdx) => (
-                          <View
-                            class={`flex-row ${
-                              rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
-                            } ${rowIdx() < tbl.rowRuns.length - 1 ? "border-b border-border" : ""}`}
-                          >
-                            <Each of={row()} key="index">
-                              {(cellRuns, colIdx) => (
-                                <View
-                                  class="shrink-0 px-3 py-2"
-                                  style={{ width: tbl.colWidths[colIdx()] ?? 112 }}
-                                >
-                                  {renderInlineRuns(
-                                    cellRuns(),
-                                    "text-sm leading-5 text-foreground",
-                                    false,
-                                    props.onOpenWorkspaceFile,
-                                  )}
-                                </View>
-                              )}
-                            </Each>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </Scroll>
-                </View>
-              );
-            }
             if (b.type === "math") {
               return (
                 <View class="rounded-xl bg-secondary/70 border border-border px-4 py-3">
@@ -472,29 +413,6 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 </View>
               );
             }
-            if (b.type === "list") {
-              return (
-                <View class="flex-col gap-1.5 pl-1">
-                  <Each of={b.items} key="index">
-                    {(item, idx) => (
-                      <View class="flex-row items-start gap-2.5">
-                        <Text class="shrink-0 text-base leading-6 text-muted-foreground min-w-5">
-                          {listMarker(b, idx())}
-                        </Text>
-                        <View class="flex-1 min-w-0">
-                          {renderInlineRuns(
-                            item(),
-                            "text-base leading-6 text-foreground",
-                            false,
-                            props.onOpenWorkspaceFile,
-                          )}
-                        </View>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              );
-            }
             return renderInlineRuns(
               b.type === "text" ? (b.runs ?? parseInlineRuns(b.content)) : parseInlineRuns(""),
               props.compact
@@ -509,7 +427,92 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
               class={continuesList() ? "-mt-1.5" : ""}
               style={{ marginLeft: Math.min(block().depth ?? 0, MAX_LEVELS) * LEVEL_INDENT }}
             >
-            <If when={isCodeBlock()} else={<View>{renderNonCode()}</View>}>
+            <If when={blockType() === "table"}>
+              <View
+                class="relative self-start max-w-full rounded-2xl bg-secondary/65 overflow-hidden"
+                style={{ width: tableLayout()?.totalWidth ?? 0 }}
+              >
+                <TableCopyButton
+                  locale={() => props.locale?.() ?? "en"}
+                  isCopied={() => copiedBlockKey() === `tbl-${blockIdx()}`}
+                  onCopy={() => {
+                    const tbl = tableLayout();
+                    if (tbl) triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(tbl.headers, tbl.rows));
+                  }}
+                />
+                <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
+                  <View class="flex-col" style={{ width: tableLayout()?.totalWidth ?? 0 }}>
+                    <View class="flex-row bg-secondary border-b border-border">
+                      <Each of={tableLayout()?.headerRuns ?? []} key="index">
+                        {(runs, colIdx) => (
+                          <View
+                            class={`shrink-0 px-3 py-2 ${colIdx() === (tableLayout()?.colCount ?? 0) - 1 ? "pr-11" : ""}`}
+                            style={{ width: tableLayout()?.colWidths[colIdx()] ?? 112 }}
+                          >
+                            {renderInlineRuns(
+                              runs(),
+                              "text-xs font-semibold text-foreground",
+                              false,
+                              props.onOpenWorkspaceFile,
+                            )}
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                    <Each of={tableLayout()?.rowRuns ?? []} key="index">
+                      {(row, rowIdx) => (
+                        <View
+                          class={`flex-row ${
+                            rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
+                          } ${rowIdx() < (tableLayout()?.rowRuns.length ?? 0) - 1 ? "border-b border-border" : ""}`}
+                        >
+                          <Each of={row()} key="index">
+                            {(cellRuns, colIdx) => (
+                              <View
+                                class="shrink-0 px-3 py-2"
+                                style={{ width: tableLayout()?.colWidths[colIdx()] ?? 112 }}
+                              >
+                                {renderInlineRuns(
+                                  cellRuns(),
+                                  "text-sm leading-5 text-foreground",
+                                  false,
+                                  props.onOpenWorkspaceFile,
+                                )}
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </Scroll>
+              </View>
+            </If>
+            <If when={blockType() === "list"}>
+              <View class="flex-col gap-1.5 pl-1">
+                <Each of={listItems()} key="index">
+                  {(item, idx) => (
+                    <View class="flex-row items-start gap-2.5">
+                      <Text class="shrink-0 text-base leading-6 text-muted-foreground min-w-5">
+                        {listBlock() ? listMarker(listBlock()!, idx()) : ""}
+                      </Text>
+                      <View class="flex-1 min-w-0">
+                        {renderInlineRuns(
+                          item(),
+                          "text-base leading-6 text-foreground",
+                          false,
+                          props.onOpenWorkspaceFile,
+                        )}
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+            <If when={!isCodeBlock() && blockType() !== "table" && blockType() !== "list"}>
+              <View>{renderSimpleBlock()}</View>
+            </If>
+            <If when={isCodeBlock()}>
               <View class="group rounded-2xl bg-secondary/80 border border-border/70 overflow-hidden">
                 <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between gap-2">
                   <Text

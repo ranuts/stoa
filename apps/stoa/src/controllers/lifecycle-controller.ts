@@ -173,6 +173,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         });
         store.hydrated.set(true);
       });
+      // Start local engine health & cached model scan immediately in parallel with keychain reads
+      const desktopEarlyScans = desktop
+        ? Promise.all([hooks.refreshHealth(), hooks.refreshModelsAndGgufs()])
+        : null;
+      desktopEarlyScans?.catch(() => undefined);
       const [searchKey] = await Promise.all([searchKeyRead, keysRead]);
       if (disposed) return;
       cloudKeys.applyAtLaunch();
@@ -223,8 +228,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         // A service that is offline or still downloads takes up to a minute; nothing below needs one
         void hooks.loadMcpRegistry().catch(() => undefined);
         await Promise.all([
-          hooks.refreshHealth(),
-          hooks.refreshModelsAndGgufs(),
+          desktopEarlyScans ?? Promise.all([hooks.refreshHealth(), hooks.refreshModelsAndGgufs()]),
           loadUserDiskSkills()
             .then((diskSkills) => {
               if (disposed) return;
@@ -442,17 +446,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cleanup(() => clearInterval(id));
   });
 
-  // 4. Animated progress dots while generating
-  effect(() => {
-    if (!store.isGenerating()) {
-      store.progressStep.set(0);
-      return;
-    }
-    const id = setInterval(() => store.progressStep.update((n) => (n + 1) % 3), 360);
-    cleanup(() => clearInterval(id));
-  });
-
-  // 5. Scheduled tasks
+  // 4. Scheduled tasks (dead 360ms progressStep timer removed — progressDots is unused)
   if (desktop) runScheduler(store, hooks.sendPrompt);
 
   // 6. Live RSS memory monitor while local engine is running

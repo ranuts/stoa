@@ -184,9 +184,6 @@ export function getGatewayAuthToken(): string | null {
   return activeGatewayToken;
 }
 
-export { EMBEDDED_GATEWAY_SCRIPT } from "./gateway-script";
-import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway-script";
-
 export function isGatewayRunning(): boolean {
   return gatewayChild !== null;
 }
@@ -288,6 +285,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   // The room is named after the secret, so one is worth nothing without the other
   const relayRoomId = relayOrigin && desktopSecret ? (opts.relayRoomId ?? "") : "";
 
+  const { EMBEDDED_GATEWAY_SCRIPT } = await import("./gateway-script");
   const child = await spawnJsRuntime(EMBEDDED_GATEWAY_SCRIPT);
   if (myGen !== gatewayGen) {
     try {

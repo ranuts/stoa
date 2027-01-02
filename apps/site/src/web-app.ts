@@ -554,7 +554,48 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
   // Sent meanwhile: that answer paints itself
   if (live) return;
   const isReadingEnd = isNearBottom();
-  renderKeepingInput();
+  // Patch finished assistant message in place when possible to preserve `<details>` state, selection, and avoid re-animating all rows
+  const bodyEl = document.getElementById(`msg-body-${msg.id}`);
+  const rowEl = bodyEl?.closest(".msg-row.assistant") as HTMLElement | null;
+  if (bodyEl && rowEl && thread.id === activeThreadId && !msg.error && !msg.incomplete && !msg.isPreview) {
+    const dict = COPY[lang];
+    const blocksHost = bodyEl.querySelector(":scope > .md-stream-blocks") as HTMLElement | null;
+    if (blocksHost && msg.content) {
+      // Finalize tail block without caret and with full syntax highlighting
+      const finalBlocks = renderMarkdownBlocks(msg.content, dict.copy, false);
+      const lastSlot = blocksHost.lastElementChild as HTMLElement | null;
+      if (lastSlot && finalBlocks.length === blocksHost.children.length) {
+        const finalTail = finalBlocks[finalBlocks.length - 1] ?? "";
+        renderedStreamHtml.set(lastSlot, finalTail);
+        lastSlot.innerHTML = finalTail;
+      } else {
+        bodyEl.innerHTML = renderAssistantInnerHtml(msg, false);
+      }
+    } else {
+      bodyEl.querySelector(":scope > .stream-caret")?.remove();
+    }
+    const existingMeta = rowEl.querySelector(":scope > .msg-meta-bar");
+    if (!existingMeta) {
+      const meta = document.createElement("div");
+      meta.className = "msg-meta-bar";
+      meta.innerHTML = `<button type="button" class="msg-action-btn" data-copy-msg="${escapeHtml(msg.id)}">${ICONS.copy}<span>${escapeHtml(
+        dict.copy,
+      )}</span></button><button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
+        dict.regenerate,
+      )}</span></button>${msg.model ? `<span class="msg-model-tag">${escapeHtml(msg.model)}</span>` : ""}`;
+      rowEl.appendChild(meta);
+    }
+    const sendBtn = document.querySelector(".composer-send") as HTMLButtonElement | null;
+    if (sendBtn) {
+      sendBtn.setAttribute("data-action", "send");
+      sendBtn.setAttribute("aria-label", dict.send);
+      sendBtn.classList.remove("stop");
+      sendBtn.classList.toggle("ready", Boolean(getDraft().trim() || getAttachments().length > 0));
+      sendBtn.innerHTML = ICONS.arrowUp;
+    }
+  } else {
+    renderKeepingInput();
+  }
   if (isReadingEnd) scrollToBottom();
 }
 
@@ -623,7 +664,7 @@ function updateStreamingMessageDom(msg: WebMessage): void {
     container.appendChild(blocksHost);
   }
 
-  const htmlBlocks = msg.content ? renderMarkdownBlocks(msg.content, dict.copy) : [];
+  const htmlBlocks = msg.content ? renderMarkdownBlocks(msg.content, dict.copy, true) : [];
   const existing = blocksHost.children;
   for (let i = 0; i < htmlBlocks.length; i++) {
     const isTail = i === htmlBlocks.length - 1;
@@ -943,6 +984,13 @@ function render(): void {
       <main class="wb-scroll${isWelcome ? " is-welcome" : ""}" id="wb-scroll">
         ${isWelcome ? welcomeHtml : renderFeedHtml(thread)}
       </main>
+      ${
+        !isWelcome
+          ? `<button type="button" class="jump-bottom-btn" id="wb-jump-bottom" data-action="jump-bottom" aria-label="${escapeHtml(
+              lang === "zh" ? "滚动到底部" : "Scroll to bottom",
+            )}" hidden>↓</button>`
+          : ""
+      }
 
       ${
         !isWelcome
@@ -976,7 +1024,9 @@ function bindDynamicElements(): void {
       }
     });
     ta.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      // On touch/mobile keyboards, Return inserts a newline instead of accidentally submitting mid-thought
+      const isTouch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !isTouch) {
         e.preventDefault();
         void sendPrompt();
       }
@@ -1009,6 +1059,16 @@ function bindDynamicElements(): void {
     if (picker.files?.length) void handleFiles(picker.files);
     picker.value = "";
   });
+
+  const scroller = document.getElementById("wb-scroll");
+  const jumpBtn = document.getElementById("wb-jump-bottom");
+  if (scroller && jumpBtn) {
+    const syncJump = () => {
+      jumpBtn.toggleAttribute("hidden", isNearBottom());
+    };
+    scroller.addEventListener("scroll", syncJump, { passive: true });
+    syncJump();
+  }
 
   const keySession = document.getElementById("set-key-session") as HTMLInputElement | null;
   keySession?.addEventListener("change", () => {
@@ -1236,15 +1296,50 @@ document.addEventListener("click", (e) => {
 
 function runAction(act: string): void {
   switch (act) {
-    case "toggle-sidebar":
+    case "toggle-sidebar": {
       if (window.innerWidth <= 820) mobileSidebarOpen = !mobileSidebarOpen;
       else sidebarCollapsed = !sidebarCollapsed;
-      render();
+      const app = document.getElementById("app");
+      const aside = document.querySelector(".wb-sidebar");
+      if (app && aside) {
+        app.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+        app.classList.toggle("mobile-sidebar-open", mobileSidebarOpen);
+        const hidden = window.innerWidth <= 820 ? !mobileSidebarOpen : sidebarCollapsed;
+        aside.toggleAttribute("inert", hidden || settingsOpen || cmdOpen);
+        if (hidden || settingsOpen || cmdOpen) aside.setAttribute("aria-hidden", "true");
+        else aside.removeAttribute("aria-hidden");
+      } else {
+        render();
+      }
       break;
-    case "close-mobile-sidebar":
+    }
+    case "close-mobile-sidebar": {
       mobileSidebarOpen = false;
-      render();
+      const app = document.getElementById("app");
+      const aside = document.querySelector(".wb-sidebar");
+      if (app && aside) {
+        app.classList.remove("mobile-sidebar-open");
+        aside.setAttribute("aria-hidden", "true");
+        aside.setAttribute("inert", "");
+      } else {
+        render();
+      }
       break;
+    }
+    case "jump-bottom":
+      scrollToBottom();
+      document.getElementById("wb-jump-bottom")?.setAttribute("hidden", "");
+      break;
+    case "toggle-api-key-vis": {
+      const inp = document.getElementById("set-api-key") as HTMLInputElement | null;
+      const btn = document.querySelector('[data-action="toggle-api-key-vis"]');
+      if (inp && btn) {
+        const show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        btn.textContent = show ? (lang === "zh" ? "隐藏" : "Hide") : (lang === "zh" ? "显示" : "Show");
+      }
+      break;
+    }
     case "new-chat":
       newThread();
       break;

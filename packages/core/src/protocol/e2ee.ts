@@ -125,14 +125,18 @@ export async function decryptE2eeJson<T>(
     const key = await importAesKey(keyB64Url);
     const iv = base64ToBytes(envelope.iv);
     const ct = base64ToBytes(envelope.ct);
+    const toBuf = (bytes: Uint8Array): ArrayBuffer =>
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     const plainBuf = await crypto.subtle.decrypt(
       {
         name: "AES-GCM",
-        iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer,
+        iv: toBuf(iv),
         additionalData: envelopeAad(kind, envelope.delta === true),
       },
       key,
-      ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength) as ArrayBuffer,
+      toBuf(ct),
     );
     const text = new TextDecoder().decode(plainBuf);
     const parsed = JSON.parse(text) as Record<string, unknown>;

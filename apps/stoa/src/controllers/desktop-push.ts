@@ -1,4 +1,4 @@
-import { cleanup, effect } from "nsh";
+import { cleanup, computed, effect } from "nsh";
 import { cliDetectionDone, cliModelInfo, cliOwnModes, isOlderCliModel, parseCliBaseUrl, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
 import { relayMessageLimit, type RemoteAvailableModel, type RemoteDesktopSnapshot, type RemoteProviderHealth } from "../gateway";
 import { backupsRevision } from "../harness/hitl";
@@ -141,6 +141,11 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
       send(buildRemoteSnapshot());
     }, Math.max(0, wait));
   };
+  const cachedModelsSnap = computed(() => {
+    // Re-evaluate only when model catalogs, keys, route, CLI status, or provider health change (not every 180ms token tick)
+    providerHealthVersion();
+    return sentModels(store, Date.now());
+  });
   const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
     const rawSessions = store.sessions();
     const runningIds = store.runningIds();
@@ -181,7 +186,7 @@ export function registerDesktopPush(opts: { store: AppStore; send: (snapshot: Re
     }
     const nowMs = Date.now();
     const cli = store.cliPermission();
-    const { availableModels, providerHealth } = sentModels(store, nowMs);
+    const { availableModels, providerHealth } = cachedModelsSnap();
     const usage = getDailyUsageSummary(nowMs);
     // What the person waits for is shown at once: another thread, a question, what came of a request, the end of the reply
     const sessionsFor = JSON.stringify([openKey, answered, pending?.id, question?.id, store.phoneReports().at(-1)?.id]);

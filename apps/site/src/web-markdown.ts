@@ -105,12 +105,16 @@ function depthClass(depth?: number): string {
   return ` md-depth-${Math.min(MAX_DEPTH, depth)}`;
 }
 
-export function renderMarkdownNode(node: ReturnType<typeof parseContentBlocks>[number], copyLabel: string): string {
+export function renderMarkdownNode(
+  node: ReturnType<typeof parseContentBlocks>[number],
+  copyLabel: string,
+  skipHighlight = false,
+): string {
   const dc = depthClass(node.depth);
   switch (node.type) {
     case "code": {
       const lang = node.lang.trim().split(/\s+/)[0]?.replace(/[^\w.+#-]/g, "") || "text";
-      const highlighted = highlightCode(node.content, lang);
+      const highlighted = skipHighlight ? escapeHtml(node.content) : highlightCode(node.content, lang);
       return `<div class="md-code-wrap${dc}"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
         lang,
       )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
@@ -162,9 +166,10 @@ export function renderMarkdownNode(node: ReturnType<typeof parseContentBlocks>[n
   }
 }
 
-export function renderMarkdownBlocks(md: string, copyLabel: string): string[] {
+export function renderMarkdownBlocks(md: string, copyLabel: string, isStreaming = false): string[] {
   const ast = parseContentBlocks(md.replace(/\r\n/g, "\n"));
-  return ast.map((node) => renderMarkdownNode(node, copyLabel));
+  const lastIdx = ast.length - 1;
+  return ast.map((node, idx) => renderMarkdownNode(node, copyLabel, isStreaming && idx === lastIdx));
 }
 
 export function renderMarkdown(md: string, copyLabel: string): string {

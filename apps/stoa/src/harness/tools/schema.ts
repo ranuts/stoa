@@ -199,7 +199,12 @@ export function isSensitiveReadTool(name: string): boolean {
 }
 
 export function isReadOnlyParallelizableTool(name: string): boolean {
-  return Boolean(getToolDescriptor(name)?.parallelizable);
+  if (getToolDescriptor(name)?.parallelizable) return true;
+  // Safe read-only Gmail & MCP tools (chrome__* stays sequential because tabs share active state)
+  if ((name.startsWith("gmail__") || name.startsWith("mcp__") || name.startsWith("mcp_")) && !isMutatingTool(name)) {
+    return true;
+  }
+  return false;
 }
 
 export const WEB_TOOLS: OpenAIToolDef[] = [

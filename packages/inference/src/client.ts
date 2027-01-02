@@ -95,22 +95,30 @@ export async function saveKvSlot(baseUrl: string, filename: string): Promise<boo
   }
 }
 
-export async function restoreKvSlot(baseUrl: string, filename: string): Promise<boolean> {
+const inFlightKvRestores = new Map<string, Promise<boolean>>();
+
+export function restoreKvSlot(baseUrl: string, filename: string): Promise<boolean> {
   const url = normalizeBaseUrl(baseUrl);
-  try {
-    const res = await fetchWithTimeout(
-      `${url}/slots/0?action=restore`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename }),
-      },
-      10_000,
-    );
-    return res.ok;
-  } catch {
-    return false;
-  }
+  const key = `${url}\0${filename}`;
+  const existing = inFlightKvRestores.get(key);
+  if (existing) return existing;
+  const req = fetchWithTimeout(
+    `${url}/slots/0?action=restore`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename }),
+    },
+    10_000,
+  ).then(
+    (res) => res.ok,
+    () => false,
+  );
+  inFlightKvRestores.set(key, req);
+  void req.finally(() => {
+    if (inFlightKvRestores.get(key) === req) inFlightKvRestores.delete(key);
+  });
+  return req;
 }
 
 export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> {
@@ -1251,7 +1259,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     ...(system ? [marksCache ? withCacheMark(system) : system] : []),
     // Everything before the newest question is the same next time; the question itself is not
     ...past.map((m, i) => (marksCache && i === past.length - 2 ? withCacheMark(m) : m)),
-    ...rounds,
+    // Rolling cache breakpoint on the latest completed tool-loop round so multi-step agents stay cached
+    ...rounds.map((m, i) => (marksCache && i === rounds.length - 1 ? withCacheMark(m) : m)),
   ];
   const messages =
     params.route === "cloud" ? rawMessages.map(sanitizeCloudMessage) : rawMessages;

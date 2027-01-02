@@ -1,5 +1,6 @@
 import {
   cleanup,
+  computed,
   effect,
   Image,
   keymap,
@@ -178,7 +179,10 @@ export function Composer(props: ComposerProps) {
   });
 
   // Terminal-style ↑/↓ prompt history recall ONLY when composer is focused & empty (or actively recalling),
-  // so multiline arrow-key cursor navigation works natively whenever the user is editing text.
+  // using memoized booleans so keystrokes don't tear down & rebind keymaps on every character.
+  const isRecallingHistory = computed(() => historyCursor() >= 0 && props.draft() === historyRecallText());
+  const canRecallUp = computed(() => props.draft().length === 0 || isRecallingHistory());
+  const canRecallDown = computed(() => isRecallingHistory());
   effect(() => {
     if (!inputFocused() || props.isCovered?.()) return;
     const sLen = props.slashMatches().length;
@@ -186,19 +190,17 @@ export function Composer(props: ComposerProps) {
     if (sLen > 0 || mLen > 0) return;
     if (!props.promptHistory) return;
 
-    const curDraft = props.draft();
-    const isRecalling = historyCursor() >= 0 && curDraft === historyRecallText();
-    const canRecallUp = curDraft.length === 0 || isRecalling;
-    const canRecallDown = isRecalling;
-    if (!canRecallUp && !canRecallDown) {
-      if (historyCursor() >= 0) {
+    const up = canRecallUp();
+    const down = canRecallDown();
+    if (!up && !down) {
+      if (untracked(historyCursor) >= 0) {
         historyCursor.set(-1);
         historyRecallText.set("");
       }
       return;
     }
 
-    const offUp = canRecallUp
+    const offUp = up
       ? keymap.bind(
           "up",
           () => {
@@ -214,7 +216,7 @@ export function Composer(props: ComposerProps) {
           { when: "always", overFocused: true },
         )
       : undefined;
-    const offDown = canRecallDown
+    const offDown = down
       ? keymap.bind(
           "down",
           () => {
@@ -511,7 +513,7 @@ export function Composer(props: ComposerProps) {
       </If>
 
       {/* Secondary Stop button when user types or attaches images for a queued follow-up while generating */}
-      <If when={props.isGenerating() && (props.draft().trim().length > 0 || props.pendingImages().length > 0)}>
+      <If when={props.isGenerating() && props.canSend()}>
         <View
           role="button"
           accessibilityLabel={L("composer.stopGeneration")}
@@ -527,38 +529,38 @@ export function Composer(props: ComposerProps) {
       <View
         role="button"
         accessibilityLabel={
-          props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
+          props.isGenerating() && !props.canSend()
             ? L("composer.stopGeneration")
             : L("composer.sendMessage")
         }
         tooltip={
           props.desktop ? (
             <Tooltip>
-              {props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
+              {props.isGenerating() && !props.canSend()
                 ? L("composer.stopGeneration")
                 : L("composer.sendMessage")}
             </Tooltip>
           ) : undefined
         }
         class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
-          props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
+          props.isGenerating() && !props.canSend()
             ? "bg-foreground shadow-xs hover:opacity-85"
-            : props.canSend() || (props.isGenerating() && (props.draft().trim().length > 0 || props.pendingImages().length > 0))
+            : props.canSend()
               ? "bg-primary shadow-xs hover:opacity-90"
               : "bg-muted"
         }`}
         onPress={() => {
-          const hasInput = props.draft().trim().length > 0 || props.pendingImages().length > 0;
+          const hasInput = props.canSend();
           if (props.isGenerating() && !hasInput) {
             props.onStop();
-          } else if (props.canSend() || (props.isGenerating() && hasInput)) {
+          } else if (hasInput) {
             props.onSend();
           }
         }}
       >
         <Icon
-          name={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? "square" : "arrow-up"}
-          size={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? (props.desktop ? 11 : 15) : props.desktop ? 14 : 16}
+          name={props.isGenerating() && !props.canSend() ? "square" : "arrow-up"}
+          size={props.isGenerating() && !props.canSend() ? (props.desktop ? 11 : 15) : props.desktop ? 14 : 16}
           tone={
             props.isGenerating() || props.canSend()
               ? "primary-foreground"
@@ -734,10 +736,38 @@ export function Composer(props: ComposerProps) {
                 </View>
               }
             >
-              <View class="flex-row items-end gap-1">
-                {plusButton()}
-                {inputBox()}
-                {sendCluster()}
+              <View class="flex-col gap-1.5">
+                <If when={props.webSearchEnabled() || props.enableThinking()}>
+                  <View class="flex-row items-center gap-1.5 px-1 flex-wrap">
+                    <If when={props.webSearchEnabled()}>
+                      <View
+                        role="button"
+                        accessibilityLabel={L("composer.webSearch")}
+                        class="h-6 px-2 rounded-full bg-accent/15 flex-row items-center gap-1 active:opacity-80"
+                        onPress={props.onToggleWebSearch}
+                      >
+                        <Icon name="search" size={11} tone="accent" />
+                        <Text class="text-xs font-medium text-accent">{L("composer.webSearch")}</Text>
+                      </View>
+                    </If>
+                    <If when={props.enableThinking()}>
+                      <View
+                        role="button"
+                        accessibilityLabel={L("common.thinking")}
+                        class="h-6 px-2 rounded-full bg-accent/15 flex-row items-center gap-1 active:opacity-80"
+                        onPress={props.onToggleThinking}
+                      >
+                        <Icon name="sparkles" size={11} tone="accent" />
+                        <Text class="text-xs font-medium text-accent">{L("common.thinking")}</Text>
+                      </View>
+                    </If>
+                  </View>
+                </If>
+                <View class="flex-row items-end gap-1">
+                  {plusButton()}
+                  {inputBox()}
+                  {sendCluster()}
+                </View>
               </View>
             </If>
           }

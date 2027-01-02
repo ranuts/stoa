@@ -333,8 +333,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       store.runningModelId.set(model.id);
       store.lastModelId.set(model.id);
       onActivity();
-      await refreshHealth();
-      await refreshModelsAndGgufs();
+      // Refresh UI badges off the critical path so the first prompt starts immediately
+      void refreshHealth().catch(() => undefined);
+      void refreshModelsAndGgufs().catch(() => undefined);
       if (modelStartCancelled || store.runningModelId() !== model.id) {
         return tr(store.locale(), "notices.modelStartStopped");
       }

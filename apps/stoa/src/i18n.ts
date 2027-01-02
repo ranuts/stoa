@@ -55,10 +55,15 @@ function flattenCatalog(
   return out;
 }
 
-const FLAT_CATALOGS: Record<Locale, Record<string, string>> = {
-  en: flattenCatalog(enCatalog as unknown as Record<string, unknown>),
-  zh: flattenCatalog(zhCatalog as unknown as Record<string, unknown>),
-};
+const FLAT_CATALOGS: Partial<Record<Locale, Record<string, string>>> = {};
+
+function getFlatCatalog(locale: Locale): Record<string, string> {
+  const cached = FLAT_CATALOGS[locale];
+  if (cached) return cached;
+  const built = flattenCatalog(CATALOGS[locale] as unknown as Record<string, unknown>);
+  FLAT_CATALOGS[locale] = built;
+  return built;
+}
 
 export function normalizeLocale(raw?: string | null): Locale {
   const lower = (raw ?? "").trim().toLowerCase();
@@ -88,9 +93,9 @@ export function tr(
   key: I18nKey,
   params?: Record<string, string | number>,
 ): string {
-  const catalog = FLAT_CATALOGS[locale] ?? FLAT_CATALOGS.en;
+  const catalog = getFlatCatalog(locale in CATALOGS ? locale : "en");
   const one = params && Number(params.count) === 1 ? catalog[`${key}_one`] : undefined;
-  const raw = one ?? catalog[key] ?? FLAT_CATALOGS.en[key] ?? key;
+  const raw = one ?? catalog[key] ?? getFlatCatalog("en")[key] ?? key;
   if (!params) return raw;
   return raw.replace(/\{\{(\w+)\}\}|\{(\w+)\}/g, (match, k1: string | undefined, k2: string | undefined) => {
     const name = k1 ?? k2 ?? "";

@@ -628,12 +628,18 @@ function foldPath(p: string): string {
     .toLowerCase();
 }
 
+let cachedRawDataDir: string | undefined;
+let cachedFoldedDataDir = "";
+
 export function isSensitivePath(resolvedPath: string): boolean {
   if (hiddenCredentialPath(resolvedPath) !== null) return true;
   const lower = foldPath(resolvedPath);
   if (process.dataDir) {
-    const normDataDir = foldPath(process.dataDir);
-    if (normDataDir && (lower === normDataDir || lower.startsWith(`${normDataDir}/`))) {
+    if (process.dataDir !== cachedRawDataDir) {
+      cachedRawDataDir = process.dataDir;
+      cachedFoldedDataDir = foldPath(process.dataDir);
+    }
+    if (cachedFoldedDataDir && (lower === cachedFoldedDataDir || lower.startsWith(`${cachedFoldedDataDir}/`))) {
       return true;
     }
   }

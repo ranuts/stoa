@@ -43,7 +43,17 @@ export function renderAssistantInnerHtml(
   } else if (isLive) {
     parts.push(`<span class="stream-caret" aria-hidden="true"></span>`);
   }
-  if (msg.error) parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
+  if (msg.error) {
+    parts.push(
+      `<div class="msg-error"><div>${escapeHtml(msg.error)}</div><div class="msg-error-actions">${
+        isLastInActiveThread && !isLive
+          ? `<button type="button" class="btn-quiet-sm" data-action="regenerate">${escapeHtml(dict.regenerate)}</button>`
+          : ""
+      }<button type="button" class="btn-quiet-sm" data-action="open-settings-cloud">${escapeHtml(
+        dict.previewBtnKey,
+      )}</button></div></div>`,
+    );
+  }
   if (msg.incomplete && !isLive) {
     const canContinue = msg.incomplete === "cut-off" && !msg.isPreview && isLastInActiveThread;
     parts.push(
@@ -248,9 +258,14 @@ export function renderSettingsModalHtml(
       }
       <div>
         <label class="field-label" for="set-api-key">${escapeHtml(dict.apiKeyLabel)}</label>
-        <input id="set-api-key" class="field-input field-mono" type="password" autocomplete="off" placeholder="${escapeHtml(
-          preset.keyPlaceholder,
-        )}" value="${escapeHtml(currentKey)}" />
+        <div class="key-input-wrap">
+          <input id="set-api-key" class="field-input field-mono" type="password" autocomplete="off" placeholder="${escapeHtml(
+            preset.keyPlaceholder,
+          )}" value="${escapeHtml(currentKey)}" />
+          <button type="button" class="key-vis-btn" data-action="toggle-api-key-vis" aria-label="${escapeHtml(
+            lang === "zh" ? "显示或隐藏密钥" : "Show or hide key",
+          )}">${escapeHtml(lang === "zh" ? "显示" : "Show")}</button>
+        </div>
         <label class="check-row"><input id="set-key-session" type="checkbox"${
           settings.keyStorage === "session" ? " checked" : ""
         } /><span>${escapeHtml(dict.keySessionLabel)}</span></label>
@@ -430,7 +445,12 @@ export function renderFeedHtml(
                 .join("")}</div>`
             : "";
           const bubbleHtml = m.content ? `<div class="msg-user-bubble">${escapeHtml(m.content)}</div>` : "";
-          return `<div class="msg-row user">${attHtml}${bubbleHtml}</div>`;
+          const userMetaHtml = m.content
+            ? `<div class="msg-meta-bar"><button type="button" class="msg-action-btn" data-copy-msg="${escapeHtml(
+                m.id,
+              )}">${ICONS.copy}<span>${escapeHtml(dict.copy)}</span></button></div>`
+            : "";
+          return `<div class="msg-row user">${attHtml}${bubbleHtml}${userMetaHtml}</div>`;
         }
         const isLive = liveMsgId === m.id || isBeingWritten(m);
         const isLast = idx === thread.messages.length - 1;

@@ -1,4 +1,4 @@
-import { batch, computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, Clipboard, computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../inference/client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
@@ -6,6 +6,7 @@ import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import type { ProviderProtocol, TurnMetrics } from "../types";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import { openActionMenu } from "./ui/ActionMenu";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { Z_LAYER } from "./ui/layers";
 
@@ -112,7 +113,7 @@ export function CompareModal(props: CompareModalProps) {
           history: [{ id: "cmp-u", role: "user", content: prompt }],
           enableThinking: false,
           cachePrompt: true,
-          maxTokens: 1536,
+          maxTokens: 3072,
           temperature: 0.7,
           signal: sig,
           onDelta: (d) => {
@@ -178,15 +179,25 @@ export function CompareModal(props: CompareModalProps) {
           <View
             role="button"
             class={`shrink-0 px-2.5 rounded-md bg-muted hover:bg-muted/80 justify-center ${desktop ? "py-0.5" : "min-h-11"}`}
-            onPress={() => {
-              const len = Math.max(1, opts().length);
-              if (state().running || len === 1) return;
-              // The answer shown belongs to the model it came from
-              setter.set({
-                optionIdx: (state().optionIdx + 1) % len,
-                content: "",
-                running: false,
-                error: "",
+            onPress={(e) => {
+              const all = opts();
+              if (state().running || all.length <= 1) return;
+              openActionMenu({
+                anchor: e.pagePosition,
+                items: all.map((opt, idx) => ({
+                  id: opt.id,
+                  label: opt.label,
+                  checked: idx === state().optionIdx % all.length,
+                  onSelect: () => {
+                    if (idx === state().optionIdx % all.length) return;
+                    setter.set({
+                      optionIdx: idx,
+                      content: "",
+                      running: false,
+                      error: "",
+                    });
+                  },
+                })),
               });
             }}
           >
@@ -237,18 +248,29 @@ export function CompareModal(props: CompareModalProps) {
             </Text>
           </If>
           <If when={Boolean(state().content) && !state().running}>
-            <View
-              role="button"
-              class={`px-2.5 rounded-md bg-primary justify-center ${desktop ? "py-1" : "min-h-11"}`}
-              onPress={() => {
-                const prompt = (promptDraft() || props.initialPrompt()).trim();
-                props.onAdopt(prompt, state().content, currentOpt()?.label ?? title);
-                props.onClose();
-              }}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">
-                {L("compare.adoptReply")}
-              </Text>
+            <View class="flex-row items-center gap-1.5">
+              <View
+                role="button"
+                class={`px-2 rounded-md bg-muted hover:bg-muted/80 justify-center ${desktop ? "py-1" : "min-h-11"}`}
+                onPress={() => {
+                  void Clipboard.writeText(state().content);
+                }}
+              >
+                <Text class="text-xs text-foreground">{L("common.copy")}</Text>
+              </View>
+              <View
+                role="button"
+                class={`px-2.5 rounded-md bg-primary justify-center ${desktop ? "py-1" : "min-h-11"}`}
+                onPress={() => {
+                  const prompt = (promptDraft() || props.initialPrompt()).trim();
+                  props.onAdopt(prompt, state().content, currentOpt()?.label ?? title);
+                  props.onClose();
+                }}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {L("compare.adoptReply")}
+                </Text>
+              </View>
             </View>
           </If>
         </View>

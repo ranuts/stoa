@@ -160,10 +160,15 @@ export function MessageList(props: MessageListProps) {
     }
     prevLoaded = loaded;
     if (loaded && count > prevMsgCount) {
-      const t = setTimeout(() => {
-        listRef?.scrollToEnd({ animated: true });
-      }, 25);
-      cleanup(() => clearTimeout(t));
+      const latest = props.messages()[count - 1];
+      // Never yank the viewport down when the user scrolled up to read earlier messages,
+      // except when the user themselves just sent a new prompt.
+      if (!untracked(showJumpBottom) || latest?.role === "user") {
+        const t = setTimeout(() => {
+          listRef?.scrollToEnd({ animated: true });
+        }, 25);
+        cleanup(() => clearTimeout(t));
+      }
     }
     prevMsgCount = count;
   });
@@ -1085,13 +1090,16 @@ export function MessageList(props: MessageListProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.scrollToLatestMessage")}
-            class={`${isPhone ? "w-11 h-11" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
+            class={`relative ${isPhone ? "w-11 h-11" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);
             }}
           >
             <Icon name="chevron-down" size={17} tone="foreground" />
+            <If when={props.isGenerating()}>
+              <View class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent border-2 border-card" />
+            </If>
           </View>
         </View>
       </If>

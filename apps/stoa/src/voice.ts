@@ -263,14 +263,28 @@ export function buildRecorderArgs(
   return ["-y", "-f", "alsa", "-i", "default", "-ar", "16000", "-ac", "1", wavPath];
 }
 
+let cachedWinDshow: { bin: string; device: string; at: number } | null = null;
+const WIN_DSHOW_CACHE_TTL_MS = 5 * 60_000;
+
 async function probeWindowsDshowAudioDevice(recorderBin: string): Promise<string> {
+  if (
+    cachedWinDshow &&
+    cachedWinDshow.bin === recorderBin &&
+    Date.now() - cachedWinDshow.at < WIN_DSHOW_CACHE_TTL_MS
+  ) {
+    return cachedWinDshow.device;
+  }
   try {
     const command = toSpawnCommand(recorderBin, ["-list_devices", "true", "-f", "dshow", "-i", "dummy"]);
     const res = await run(command.cmd, command.args, { timeoutMs: 2500 });
     const text = `${res.stderr}\n${res.stdout}`;
     for (const line of splitLines(text)) {
       const m = /"([^"]+)"\s*\(audio\)/i.exec(line);
-      if (m?.[1]?.trim()) return m[1].trim();
+      if (m?.[1]?.trim()) {
+        const device = m[1].trim();
+        cachedWinDshow = { bin: recorderBin, device, at: Date.now() };
+        return device;
+      }
     }
   } catch {
     // fallback to default Microphone name
@@ -527,9 +541,12 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       });
       touchWarmWhisperIdleTimer();
 
-      // Wait briefly until HTTP endpoint responds (usually ~400-800ms on Apple Metal)
-      for (let i = 0; i < 16; i++) {
-        await new Promise((r) => setTimeout(r, 120));
+      // Wait until HTTP endpoint responds (fast ~400ms on Apple Metal, up to ~12s for large-v3-turbo on CPU)
+      const deadline = Date.now() + 12_000;
+      let pollMs = 80;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, pollMs));
+        pollMs = Math.min(250, Math.round(pollMs * 1.35));
         if (childExited || warmWhisperServer !== child) return false;
         try {
           const ctrl = new AbortController();
@@ -665,7 +682,8 @@ export async function transcribeAudioFile(
       );
       if (res.code === 0 && res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout) as { text?: string };
-        if (typeof parsed.text === "string" && parsed.text.trim()) {
+        // Return even on silence/empty text — never fall back to cold-spawning whisper-cli to confirm silence
+        if (typeof parsed.text === "string") {
           return spokenText(parsed.text);
         }
       }

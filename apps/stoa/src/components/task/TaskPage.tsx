@@ -18,6 +18,7 @@ const FAR_FROM_END = 140;
 
 type Row =
   | { id: "earlier"; kind: "earlier" }
+  | { id: "starting"; kind: "starting" }
   | { id: "queued"; kind: "queued" }
   | { id: string; kind: "turn"; turn: TaskTurn };
 
@@ -39,6 +40,9 @@ export interface TaskPageProps {
   /** A message to bring into view, once its conversation is read. */
   jumpTo: () => string | null;
   onJumped: () => void;
+  /** True while preparing a workspace copy or cold-starting a local model before messages append. */
+  starting?: () => boolean;
+  engineLog?: () => string;
   actions: TurnActions;
 }
 
@@ -64,6 +68,7 @@ export function TaskPage(props: TaskPageProps) {
     ...turns()
       .slice(hidden())
       .map((turn) => ({ id: turn.id, kind: "turn", turn }) as const),
+    ...(props.starting?.() ? [{ id: "starting", kind: "starting" } as const] : []),
     ...(props.state() === "queued" ? [{ id: "queued", kind: "queued" } as const] : []),
   ]);
 
@@ -78,7 +83,8 @@ export function TaskPage(props: TaskPageProps) {
     seenTurns = count;
     seenAsk = ask;
     if (isNew) {
-      const timer = setTimeout(() => list?.scrollToEnd({ animated: true }), 40);
+      const delay = ask ? 120 : 40;
+      const timer = setTimeout(() => list?.scrollToEnd({ animated: true }), delay);
       cleanup(() => clearTimeout(timer));
     }
   });
@@ -137,12 +143,12 @@ export function TaskPage(props: TaskPageProps) {
               <If when={row().kind === "earlier"}>
                 <View
                   role="button"
-                  class="mb-6 -ml-2 self-start h-7 px-2 rounded-lg hover:bg-muted justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                  class="mb-6 self-start h-7 px-3 rounded-full bg-secondary/70 border border-border/70 hover:bg-muted justify-center focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={() =>
                     hidden() > 0 ? earlierShown.update((n) => n + EARLIER_PAGE) : earlierShown.set(0)
                   }
                 >
-                  <Text class="text-xs text-muted-foreground">
+                  <Text class="text-xs font-medium text-muted-foreground">
                     {hidden() > 0 ? L("task.earlier", { count: hidden() }) : L("task.hideEarlier")}
                   </Text>
                 </View>
@@ -172,6 +178,14 @@ export function TaskPage(props: TaskPageProps) {
                   />
                 </View>
               </If>
+              <If when={row().kind === "starting"}>
+                <View class="py-3 px-4 rounded-2xl bg-secondary/60 border border-border/70 flex-row items-center gap-2.5">
+                  <View class="w-2 h-2 rounded-full bg-accent" />
+                  <Text class="flex-1 min-w-0 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                    {props.engineLog?.() || L("common.starting")}
+                  </Text>
+                </View>
+              </If>
               <If when={row().kind === "queued"}>
                 <View class="flex-col gap-2">
                   <If when={queuedBlank()}>
@@ -188,14 +202,17 @@ export function TaskPage(props: TaskPageProps) {
       </List>
       <If when={isFarFromEnd()}>
         <View class="absolute bottom-4 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-          <View
-            role="button"
-            accessibilityLabel={L("a11y.scrollToLatestMessage")}
-            class="w-9 h-9 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => list?.scrollToEnd({ animated: true })}
-          >
-            <Icon name="chevron-down" size={16} tone="foreground" />
-          </View>
+            <View
+              role="button"
+              accessibilityLabel={L("a11y.scrollToLatestMessage")}
+              class="relative w-9 h-9 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => list?.scrollToEnd({ animated: true })}
+            >
+              <Icon name="chevron-down" size={16} tone="foreground" />
+              <If when={props.state() === "running"}>
+                <View class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent border-2 border-card" />
+              </If>
+            </View>
         </View>
       </If>
       </View>

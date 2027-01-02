@@ -13,6 +13,7 @@ import {
   Text,
   untracked,
   View,
+  type InputRef,
 } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import type { PressEvent } from "nsh";
@@ -38,7 +39,9 @@ export interface RemoteScreenModalProps {
   locale: () => Locale;
   remoteConfig: () => RemoteDesktopConfig | null;
   remoteConnected?: () => boolean;
+  remoteRttMs?: () => number | null;
   hostCapabilities?: () => DesktopHostCapabilities | null;
+  onRetryConnection?: () => void;
   onClose: () => void;
   onNotice: ShowNotice;
 }
@@ -75,13 +78,17 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const hasDecodedOnce = signal(false);
   const imageError = signal<string | null>(null);
   const liveMode = signal(true);
-  const zoomed = signal(false);
+  const zoomScale = signal<1 | 1.5 | 2 | 3>(1);
+  const zoomed = computed(() => zoomScale() > 1);
   const passwordMode = signal(false);
   const textDraft = signal("");
   const viewportSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
   const inlineNotice = signal<{ text: string; isFailure: boolean } | null>(null);
+  const recentFps = signal<number | null>(null);
+  const frameTimestamps: number[] = [];
+  let remoteInputRef: InputRef | null = null;
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
@@ -173,7 +180,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       imageError.set(null);
       if (resetModes) {
         liveMode.set(true);
-        zoomed.set(false);
+        zoomScale.set(1);
+        recentFps.set(null);
+        frameTimestamps.length = 0;
         inlineNotice.set(null);
         // Out of password mode the field would show it
         if (passwordMode()) textDraft.set("");
@@ -199,6 +208,15 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     }
     batch(() => {
       if (next.dataUrl) {
+        const now = Date.now();
+        frameTimestamps.push(now);
+        while (frameTimestamps.length > 0 && now - frameTimestamps[0] > 5000) {
+          frameTimestamps.shift();
+        }
+        if (frameTimestamps.length >= 2) {
+          const spanSec = Math.max(0.5, (now - frameTimestamps[0]) / 1000);
+          recentFps.set(Math.round(((frameTimestamps.length - 1) / spanSec) * 10) / 10);
+        }
         imageError.set(null);
         if (!hasDecodedOnce()) {
           // First frame goes straight into slot 0 and becomes visible as soon as it loads
@@ -382,7 +400,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 if (props.open() && (next.dataUrl || next.error)) applyFrame(next);
               })
               .catch(() => undefined);
-          }, 260);
+          }, 100);
         }
         return true;
       })
@@ -418,19 +436,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     lastTapAt = now;
     lastTapPos = { x: lx, y: ly };
     showTapFeedback(lx, ly, false);
-    if (isDouble) {
-      if (pendingClickTimer) {
-        clearTimeout(pendingClickTimer);
-        pendingClickTimer = null;
-      }
-      triggerInput({ action: "double_click", x: nx, y: ny });
-    } else {
-      if (pendingClickTimer) clearTimeout(pendingClickTimer);
-      pendingClickTimer = setTimeout(() => {
-        pendingClickTimer = null;
-        triggerInput({ action: "click", x: nx, y: ny });
-      }, 220);
+    // Send taps immediately (0ms delay) instead of imposing a 220ms wait on every single click;
+    // a quick second tap in place naturally dispatches double-click.
+    if (pendingClickTimer) {
+      clearTimeout(pendingClickTimer);
+      pendingClickTimer = null;
     }
+    triggerInput({ action: isDouble ? "double_click" : "click", x: nx, y: ny });
   };
 
   const handleScreenLongPress = (e: PressEvent) => {
@@ -491,7 +503,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const nowTick = signal(Date.now());
   effect(() => {
-    if (!props.open() || liveMode()) return;
+    if (!props.open()) return;
     const t = setInterval(() => nowTick.set(Date.now()), 1000);
     cleanup(() => clearInterval(t));
   });
@@ -499,10 +511,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const frameStatusText = () => {
     const f = frame();
     if (!f?.dataUrl) return L("remote.connectingShort");
-    if (liveMode()) return L("remote.liveMode");
+    const rtt = props.remoteRttMs?.();
+    const rttPart = typeof rtt === "number" && rtt > 0 ? ` · ${Math.round(rtt)}ms` : "";
     const ageSec = Math.max(0, Math.floor((nowTick() - f.ts) / 1000));
-    if (ageSec <= 4) return L("remote.onDemandMode");
-    return `${L("remote.onDemandMode")} · ${ageSec}s`;
+    if (liveMode()) {
+      const fps = recentFps();
+      const fpsPart = fps && fps >= 0.3 && ageSec <= 5 ? ` · ${fps.toFixed(1)} fps` : ageSec > 5 ? ` · ${ageSec}s` : "";
+      return `${L("remote.liveMode")}${rttPart}${fpsPart}`;
+    }
+    if (ageSec <= 4) return `${L("remote.onDemandMode")}${rttPart}`;
+    return `${L("remote.onDemandMode")} · ${ageSec}s${rttPart}`;
   };
 
   const fitBoxStyle = computed(() => {
@@ -524,9 +542,15 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const ratio = f?.width && f?.height ? f.width / f.height : 16 / 10;
     const fit = fitBoxStyle();
     const baseW = "width" in fit && typeof fit.width === "number" ? fit.width : 480;
-    const width = Math.max(640, Math.min(1440, Math.round(baseW * 2)));
+    const width = Math.max(520, Math.min(2160, Math.round(baseW * zoomScale())));
     return { width, height: Math.round(width / ratio) };
   });
+
+  const cycleZoom = () => {
+    const cur = zoomScale();
+    const next: 1 | 1.5 | 2 | 3 = cur === 1 ? 1.5 : cur === 1.5 ? 2 : cur === 2 ? 3 : 1;
+    zoomScale.set(next);
+  };
 
   const quickKeys = computed(() => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd"));
 
@@ -577,6 +601,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           <View class="flex-row items-center gap-1.5 shrink-0">
             <View
               role="button"
+              accessibilityLabel={`${zoomScale()}x`}
+              class={`h-11 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
+                zoomed() ? "bg-sky-700" : "bg-zinc-800"
+              }`}
+              onPress={cycleZoom}
+            >
+              <Text class="text-xs font-medium text-zinc-100">{`${zoomScale()}×`}</Text>
+            </View>
+            <View
+              role="button"
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 liveMode() ? "bg-emerald-700" : "bg-zinc-800"
               }`}
@@ -595,6 +629,25 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
           </View>
         </View>
+
+        <If when={Boolean(props.remoteConnected && !props.remoteConnected())}>
+          <View class="px-3 pt-2">
+            <View class="px-3 py-2 rounded-xl bg-amber-950/80 border border-amber-700/60 flex-row items-center justify-between gap-2">
+              <Text class="flex-1 text-xs text-amber-200" style={{ numberOfLines: 1 }}>
+                {L("remote.connecting")}
+              </Text>
+              <If when={Boolean(props.onRetryConnection)}>
+                <View
+                  role="button"
+                  class="min-h-8 px-3 rounded-lg bg-amber-600 items-center justify-center active:scale-95"
+                  onPress={() => props.onRetryConnection?.()}
+                >
+                  <Text class="text-xs font-medium text-white">{L("task.retry")}</Text>
+                </View>
+              </If>
+            </View>
+          </View>
+        </If>
 
         <If when={Boolean(inlineNotice())}>
           <View
@@ -667,8 +720,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   onPress={handleScreenPress}
                   onLongPress={handleScreenLongPress}
                   onPinchEnd={(e) => {
-                    if (e.scale > 1.15 && !zoomed()) {
-                      zoomed.set(true);
+                    if (e.scale > 1.15) {
+                      zoomScale.set(e.scale > 1.8 ? 2 : 1.5);
                     }
                   }}
                 >
@@ -733,8 +786,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     onPress={handleScreenPress}
                     onLongPress={handleScreenLongPress}
                     onPinchEnd={(e) => {
-                      if (e.scale < 0.88 && zoomed()) {
-                        zoomed.set(false);
+                      if (e.scale < 0.88) {
+                        zoomScale.set(zoomScale() >= 3 ? 2 : 1);
+                      } else if (e.scale > 1.2) {
+                        zoomScale.set(zoomScale() < 2 ? 2 : 3);
                       }
                     }}
                   >
@@ -803,10 +858,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     ? "bg-sky-700 border-sky-600"
                     : "bg-zinc-800 border-zinc-700/80"
                 }`}
-                onPress={() => zoomed.update((v) => !v)}
+                onPress={cycleZoom}
               >
                 <Text class="text-xs font-medium text-zinc-100">
-                  {zoomed() ? "2×" : "1×"}
+                  {`${zoomScale()}×`}
                 </Text>
               </View>
               <View
@@ -879,6 +934,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               <Icon name="lock" size={15} tone={passwordMode() ? "foreground" : "muted"} />
             </View>
             <Input
+              ref={(el: InputRef) => {
+                remoteInputRef = el;
+              }}
               accessibilityLabel={
                 passwordMode() ? L("remote.passwordPlaceholder") : L("remote.typePlaceholder")
               }
@@ -891,6 +949,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               onChange={(e) => textDraft.set(e.value)}
               onSubmit={sendTypedText}
             />
+            <If when={keyboardFrame().height > 0}>
+              <View
+                role="button"
+                accessibilityLabel={L("common.close")}
+                class="w-11 h-11 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95 shrink-0"
+                onPress={() => remoteInputRef?.blur()}
+              >
+                <Icon name="chevron-down" size={16} tone="foreground" />
+              </View>
+            </If>
             <View
               role="button"
               class={`h-11 px-3.5 rounded-lg items-center justify-center active:scale-95 shrink-0 ${

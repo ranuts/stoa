@@ -676,6 +676,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
         ? store.sessions().find((s) => s.id === targetSessionId)
         : store.activeSession();
       takeComposerInput();
+      // Grace window when resuming from background: wait briefly for WS/LAN probe before rejecting send
+      if (!store.remoteConnected()) {
+        const graceUntil = Date.now() + 3500;
+        while (
+          !store.remoteConnected() &&
+          store.remoteDesktop()?.url === remoteCfg.url &&
+          Date.now() < graceUntil
+        ) {
+          await new Promise<void>((r) => setTimeout(r, 120));
+        }
+      }
       const problem = target
         ? await sendToComputer(remoteCfg, target, text, pendingImgs)
         : tr(store.locale(), "notices.threadGone");

@@ -375,8 +375,7 @@ export class StoaRoom {
     return Date.now() - this.lastDesktopSignAt() <= DESKTOP_SILENT_AFTER_MS;
   }
 
-  private broadcastToMobiles(payload: unknown): void {
-    const raw = JSON.stringify(payload);
+  private broadcastRawToMobiles(raw: string): void {
     for (const ws of this.ctx.getWebSockets("mobile")) {
       try {
         ws.send(raw);
@@ -384,6 +383,10 @@ export class StoaRoom {
         // closed socket will be cleaned up by runtime
       }
     }
+  }
+
+  private broadcastToMobiles(payload: unknown): void {
+    this.broadcastRawToMobiles(JSON.stringify(payload));
   }
 
   private sendToDesktop(payload: unknown): void {
@@ -617,7 +620,12 @@ export class StoaRoom {
         if (!envelope.delta) this.latestState = envelope;
         this.broadcastToMobiles({ type: "status", ok: true, state: envelope });
       } else if (envelope?.kind === "screen_frame" || envelope?.kind === "ack") {
-        this.broadcastToMobiles(envelope);
+        // Forward validated raw envelope string directly when no extra keys need stripping, avoiding 200KB-2MB re-stringify
+        if (Object.keys(parsed).length === Object.keys(envelope).length) {
+          this.broadcastRawToMobiles(message);
+        } else {
+          this.broadcastToMobiles(envelope);
+        }
       } else if (parsed.type === "notify" && (parsed.event === "approval" || parsed.event === "reply")) {
         this.ctx.waitUntil(this.notifyPhones(parsed.event));
       } else if (parsed.type === "notify_cancel") {

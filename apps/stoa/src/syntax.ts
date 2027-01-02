@@ -52,10 +52,18 @@ export function tokenizeCode(code: string, lang: string): SyntaxToken[] {
     tokenCache.set(cacheKey, cached);
     return cached;
   }
-  const tokens = ranTokenizeCode(code, lower).map((t) => ({
-    kind: t.kind === "punct" ? "plain" : t.kind,
-    text: t.text,
-  }));
+  const rawTokens = ranTokenizeCode(code, lower);
+  const tokens: SyntaxToken[] = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const t = rawTokens[i];
+    const kind: SyntaxTokenKind = t.kind === "punct" ? "plain" : t.kind;
+    const prev = tokens[tokens.length - 1];
+    if (prev && prev.kind === kind) {
+      prev.text += t.text;
+    } else {
+      tokens.push({ kind, text: t.text });
+    }
+  }
   if (tokenCache.size >= TOKEN_CACHE_MAX) {
     const oldest = tokenCache.keys().next().value;
     if (oldest !== undefined) tokenCache.delete(oldest);

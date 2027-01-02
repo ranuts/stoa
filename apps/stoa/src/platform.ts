@@ -318,11 +318,19 @@ const thisHost = (): RuntimeHost => ({
   exists: (path) => fs.exists(path).catch(() => false),
 });
 
+const JS_RUNTIME_CACHE_TTL_MS = 5 * 60_000;
+let cachedJsRuntime: { bin: string; at: number } | null = null;
+
 /** Bun or Node: one already on this computer, else the Bun that Stoa installed. */
-export async function findJsRuntime(host = thisHost()): Promise<string | null> {
-  const isWindows = host.platform === "windows";
+export async function findJsRuntime(host?: ReturnType<typeof thisHost>): Promise<string | null> {
+  const useCache = host === undefined;
+  if (useCache && cachedJsRuntime && Date.now() - cachedJsRuntime.at < JS_RUNTIME_CACHE_TTL_MS) {
+    return cachedJsRuntime.bin;
+  }
+  const activeHost = host ?? thisHost();
+  const isWindows = activeHost.platform === "windows";
   // Only the home and data folders can be looked into; the others show by answering
-  const granted = grantedRuntimes(host.platform);
+  const granted = grantedRuntimes(activeHost.platform);
   const home = safeHomedir();
   const candidates = [
     ...granted.filter(isBun),
@@ -332,9 +340,16 @@ export async function findJsRuntime(host = thisHost()): Promise<string | null> {
     `${getRuntimeBinDir()}/bun${isWindows ? ".exe" : ""}`,
   ];
   for (const bin of candidates) {
-    if (await (granted.includes(bin) ? host.answers(bin) : host.exists(bin))) return bin;
+    if (await (granted.includes(bin) ? activeHost.answers(bin) : activeHost.exists(bin))) {
+      if (useCache) cachedJsRuntime = { bin, at: Date.now() };
+      return bin;
+    }
   }
   return null;
+}
+
+export function invalidateJsRuntimeCache(): void {
+  cachedJsRuntime = null;
 }
 
 let describeMissingRuntime = () => "Bun is not installed. Install it in Settings, under Engine.";

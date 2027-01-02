@@ -124,13 +124,29 @@ function toggleTheme(): void {
 
 let copyTimer: number | null = null;
 async function copyInstallCmd(): Promise<void> {
+  let ok = false;
   try {
     await navigator.clipboard.writeText(INSTALL_CMD);
+    ok = true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = INSTALL_CMD;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch {
+      ok = false;
+    }
+  }
+  if (ok) {
     setCopied(true);
     if (copyTimer !== null) window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => setCopied(false), 1800);
-  } catch {
-    // fallback if clipboard API unavailable
   }
 }
 
@@ -475,8 +491,16 @@ if (appRoot) {
                 Div()
                   .class("cta-row")
                   .children(
+                    Show({
+                      when: () => !hasPackage(detected),
+                      children: () =>
+                        View("a")
+                          .class("btn-primary")
+                          .attr("href", "/")
+                          .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
+                    }),
                     View("a")
-                      .class("btn-primary")
+                      .class(() => (hasPackage(detected) ? "btn-primary" : "btn-secondary"))
                       .attr("href", () => assetDownloadUrl(detected))
                       .children(
                         Span().unsafeHtml(OS_SVG[detected.id]),
@@ -503,10 +527,14 @@ if (appRoot) {
                             }),
                           ),
                     }),
-                    View("a")
-                      .class("btn-secondary")
-                      .attr("href", "/")
-                      .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
+                    Show({
+                      when: () => hasPackage(detected),
+                      children: () =>
+                        View("a")
+                          .class("btn-secondary")
+                          .attr("href", "/")
+                          .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
+                    }),
                   ),
                 Show({
                   when: () => detected.id === "macos",
@@ -522,6 +550,7 @@ if (appRoot) {
                             View("button")
                               .class(() => (copied() ? "cli-copy-btn is-copied" : "cli-copy-btn"))
                               .attr("type", "button")
+                              .attr("aria-live", "polite")
                               .on("click", () => {
                                 void copyInstallCmd();
                               })
