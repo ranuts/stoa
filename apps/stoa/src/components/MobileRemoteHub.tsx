@@ -183,7 +183,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   );
 
   const renderPairingForm = (closable = false) => (
-    <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-2">
+    <View class="w-full rounded-2xl bg-secondary border border-border/60 p-5 flex-col gap-2">
       <If when={closable}>
         <View
           role="button"
@@ -236,7 +236,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         <If when={props.waitingTitle() !== null}>
           <View
             role="button"
-            class="w-full min-h-12 rounded-2xl bg-amber-500/10 px-4 py-3 flex-row items-center gap-3 active:opacity-85"
+            class="w-full min-h-12 rounded-r-xl bg-secondary border-l-2 border-amber-500 px-4 py-3 flex-row items-center gap-3 active:opacity-85"
             onPress={() => props.onShowWaiting()}
           >
             <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
@@ -252,8 +252,8 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
             renderPairingForm(false)
           }
         >
-          {/* The computer in use */}
-          <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-4">
+          {/* The computer in use (single flat surface, zero nested inner cards) */}
+          <View class="w-full rounded-2xl bg-secondary border border-border/60 p-4 flex-col gap-4">
             <View class="flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-3 flex-1 min-w-0">
                 <View
@@ -312,7 +312,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
             <If
               when={props.connected()}
               else={
-                <View class="w-full rounded-2xl bg-secondary/70 px-4 py-3.5 flex-col gap-3">
+                <View class="w-full border-t border-border/60 pt-3.5 flex-col gap-3">
                   <If when={Boolean(props.lastError?.())}>
                     <Text class="text-xs text-muted-foreground leading-5">{props.lastError?.() ?? ""}</Text>
                   </If>
@@ -320,7 +320,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     <If when={Boolean(props.onRetryConnection)}>
                       <View
                         role="button"
-                        class="flex-1 h-11 rounded-full bg-primary items-center justify-center active:opacity-85"
+                        class="flex-1 h-11 rounded-xl bg-primary items-center justify-center active:opacity-85"
                         onPress={() => props.onRetryConnection?.()}
                       >
                         <Text class="text-sm font-semibold text-primary-foreground">
@@ -330,7 +330,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     </If>
                     <View
                       role="button"
-                      class="flex-1 h-11 rounded-full bg-card border border-border items-center justify-center active:bg-muted"
+                      class="flex-1 h-11 rounded-xl bg-background border border-border items-center justify-center active:bg-muted"
                       onPress={() => showAddForm.update((v) => !v)}
                     >
                       <Text class="text-sm font-medium text-foreground">
@@ -341,8 +341,8 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                 </View>
               }
             >
-              <View class="flex-col gap-3">
-                <View class="rounded-2xl bg-secondary/60 overflow-hidden">
+              <View class="flex-col gap-3 border-t border-border/60 pt-1">
+                <View class="flex-col">
                   {renderRow(
                     L("mobileHub.cardModel"),
                     () =>
@@ -365,7 +365,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                 <If when={props.screenSupported ? props.screenSupported() : true}>
                   <View
                     role="button"
-                    class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
+                    class="w-full h-12 rounded-xl bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-colors"
                     onPress={() => props.onOpenRemoteScreen()}
                   >
                     <Icon name="monitor" size={16} tone="primary-foreground" />
@@ -385,7 +385,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
               <Text class="px-2 text-xs font-medium text-muted-foreground">
                 {L("mobileNav.pairedDevicesLabel")}
               </Text>
-              <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+              <View class="rounded-2xl bg-secondary border border-border/60 overflow-hidden">
                 <Each of={otherDevices()} key={(d) => d.id}>
                   {(dev, idx) => {
                     const info = () => formatDisplayRemoteHost(dev().url);

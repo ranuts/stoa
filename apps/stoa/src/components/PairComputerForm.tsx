@@ -15,9 +15,9 @@ export interface PairComputerFormProps {
 }
 
 const INPUT_CLASS =
-  "w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground";
+  "w-full h-12 px-4 rounded-xl bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground";
 const SECONDARY_CLASS =
-  "w-full h-12 rounded-full bg-secondary border border-border/70 items-center justify-center active:bg-muted transition-all";
+  "w-full h-12 rounded-xl bg-secondary border border-border items-center justify-center active:bg-muted transition-colors";
 
 /** Connects this phone to a computer: by scanning its QR code first, everything else behind "other ways". */
 export function PairComputerForm(props: PairComputerFormProps) {
@@ -164,6 +164,28 @@ export function PairComputerForm(props: PairComputerFormProps) {
               }}
               onSubmit={() => pinInputRef?.focus()}
             />
+            {/* Tactile 6-digit PIN slot visualizer synced with numeric input */}
+            <View class="flex-row items-center gap-1.5">
+              {[0, 1, 2, 3, 4, 5].map((slot) => {
+                const digit = () => pinInput()[slot] ?? "";
+                const activeSlot = () => pinInput().length === slot;
+                return (
+                  <View
+                    class={`flex-1 h-12 rounded-xl border items-center justify-center ${
+                      digit()
+                        ? "bg-secondary border-foreground/40"
+                        : activeSlot()
+                          ? "bg-background border-accent"
+                          : "bg-background border-border"
+                    }`}
+                  >
+                    <Text class="text-base font-semibold text-foreground">
+                      {digit() || "·"}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
             <Input
               ref={(el: InputRef) => {
                 pinInputRef = el;

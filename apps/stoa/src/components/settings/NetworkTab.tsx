@@ -23,6 +23,7 @@ import { getMonoFontFamily } from "../../theme";
 import {
   ConfirmActionButton,
   SectionLabel,
+  SettingsGroup,
   SettingsPageHeader,
   type SettingsModalProps,
 } from "./shared";
@@ -225,9 +226,9 @@ export function NetworkTab(props: SettingsModalProps) {
         <If when={props.desktop}>
           <SectionLabel id="settings.sectionMobileSync" title={L("settings.sectionMobileSync")} />
         </If>
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <If when={props.desktop}>
-            <View class="p-4 flex-col gap-4">
+            <View class="py-3 flex-col gap-4">
               <View class="flex-row items-center justify-between gap-3">
                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
                   <View class="flex-1 min-w-0">
@@ -833,16 +834,16 @@ export function NetworkTab(props: SettingsModalProps) {
               </If>
             </View>
           </If>
-        </View>
+        </SettingsGroup>
       </View>
 
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <SectionLabel id="settings.sectionDevApi" title={L("settings.sectionDevApi")} />
-          <View class="rounded-2xl bg-secondary overflow-hidden">
+          <SettingsGroup>
             <View
               role="button"
-              class="px-4 py-3.5 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
+              class="py-3.5 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               onPress={() => devApiExpanded.update((v) => !v)}
             >
               <View class="flex-1 min-w-0">
@@ -989,7 +990,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </View>
             </If>
-          </View>
+          </SettingsGroup>
         </View>
       </If>
     </View>

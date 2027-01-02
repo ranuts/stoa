@@ -42,7 +42,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
 
   return (
     <If when={props.configuredProviderCount() >= 1}>
-      <View class="rounded-2xl bg-secondary p-3.5 flex-col gap-2.5">
+      <View class="py-3 border-b border-border flex-col gap-2.5">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="flex-1 min-w-0 text-xs font-medium text-foreground">
             {props.configuredProviderCount() >= 2
@@ -52,7 +52,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
           <Text class="shrink-0 text-xs text-muted-foreground">{L("models.failoverAutoTag")}</Text>
         </View>
         <View class="flex-col gap-1.5">
-          <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
+          <View class="px-3 py-2 rounded-r-lg bg-secondary border-l-2 border-accent flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
               <Text class="text-xs font-semibold text-accent dark:text-foreground">{L("models.primaryBadge")}</Text>
               <Text class="shrink min-w-0 text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
@@ -75,7 +75,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                 return getProviderHealth(cand().providerId).lastLatencyMs;
               };
               return (
-                <View class="px-2.5 py-1.5 rounded-lg bg-background flex-row items-center justify-between gap-2">
+                <View class="px-1 py-2 border-t border-border/60 flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
                       class={`w-1.5 h-1.5 rounded-full shrink-0 ${

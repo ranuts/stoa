@@ -23,7 +23,7 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, desktopShellClass, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "./ui/glass";
+import { desktopShellClass, glassCanvasCardClass, titleBarInsets } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -256,14 +256,9 @@ export function EngineDrawer(props: SettingsModalProps) {
       <View
         role="button"
         accessibilityState={{ selected: selected() }}
-        class={`px-2.5 h-8 rounded-xl flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-          selected()
-            ? props.isMac
-              ? "bg-background/35 border border-white/50 dark:border-white/15 shadow-xs"
-              : "bg-background/85 shadow-xs border border-border/50"
-            : "border border-transparent hover:bg-background/30"
+        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+          selected() ? "bg-muted" : "hover:bg-muted/60"
         }`}
-        style={selected() && props.isMac ? GLASS_PILL_STYLE : undefined}
         onPress={() => {
           setSearchQuery("");
           props.onSelectTab(item().id);
@@ -339,7 +334,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                   <If when={!paired()} else={<GeneralTab {...props} />}>
                   {/* Group 1: Cloud Models */}
                   <View class="flex-col gap-1.5">
-                    <View class="rounded-2xl bg-secondary overflow-hidden">
+                    <View class="rounded-2xl bg-secondary border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PRIMARY_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
@@ -377,7 +372,7 @@ export function EngineDrawer(props: SettingsModalProps) {
 
                   {/* Group 2: Preferences, Memory & Privacy */}
                   <View class="flex-col gap-1.5">
-                    <View class="rounded-2xl bg-secondary overflow-hidden">
+                    <View class="rounded-2xl bg-secondary border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PREFS_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
@@ -415,7 +410,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                   </If>
 
                   {/* Storage and app updates */}
-                  <View class="rounded-2xl bg-secondary overflow-hidden">
+                  <View class="rounded-2xl bg-secondary border border-border/60 overflow-hidden">
                     <View
                       role="button"
                       class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70 border-b border-border/50"
@@ -490,8 +485,8 @@ export function EngineDrawer(props: SettingsModalProps) {
         }
       >
         <View class="flex-1 flex-row min-h-0">
-          {/* Left Settings Rail (w-60 over Liquid Glass shell matching TaskSidebar) */}
-          <View class="w-60 shrink-0 flex-col justify-between">
+          {/* Left Settings Rail (w-60 Hairline Pro rail matching TaskSidebar) */}
+          <View class="w-60 shrink-0 flex-col justify-between bg-sidebar border-r border-border">
             <View class="flex-1 flex-col min-h-0">
               {/* Unified h-11 top bar aligned with dynamic OS window buttons */}
               <View
@@ -502,7 +497,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <View
                   role="button"
                   accessibilityLabel={L("settings.backToChat")}
-                  class="px-2 h-7 rounded-lg hover:bg-background/60 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="px-2 h-7 rounded-lg hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={props.onClose}
                 >
                   <Icon name="chevron-left" size={14} tone="foreground" />
@@ -513,16 +508,9 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <Text class="text-xs text-muted-foreground/80 pr-1">Esc</Text>
               </View>
 
-              {/* Global Settings Search starts at exact y=44px, flush with right canvas card */}
+              {/* Global Settings Search starts at exact y=44px */}
               <View class="px-2.5 pb-2">
-                <View
-                  class={`px-2.5 h-8 rounded-xl flex-row items-center gap-2 ${
-                    props.isMac
-                      ? "bg-background/30 border border-white/40 dark:border-white/15"
-                      : "bg-background/75 border border-sidebar-border/80"
-                  }`}
-                  style={props.isMac ? GLASS_CHROME_STYLE : undefined}
-                >
+                <View class="px-2.5 h-8 rounded-lg flex-row items-center gap-2 bg-background border border-border">
                   <Icon name="search" size={12} tone="muted" />
                   <Input
                     ref={(el: InputRef) => {
@@ -658,12 +646,12 @@ export function EngineDrawer(props: SettingsModalProps) {
             </View>
           </View>
 
-          {/* Right Centered Editorial Content Canvas (unified h-11 top bar + floating rounded card) */}
-          <View class="flex-1 min-w-0 flex-col pr-2 pb-2">
+          {/* Right Centered Editorial Content Canvas (unified h-11 top bar + flush hairline canvas) */}
+          <View class="flex-1 min-w-0 flex-col bg-sidebar">
             <View
               desktop={{ windowDrag: true }}
-              class="h-11 pl-2 flex-row items-center justify-between"
-              style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
+              class="h-11 pl-4 flex-row items-center justify-between"
+              style={{ paddingRight: Math.max(12, titleBarInsets().right) }}
             >
               <Text class="text-sm font-semibold text-foreground">
                 {L(NAV_ITEMS.find((n) => n.id === props.activeTab())?.labelKey ?? "settings.tabGeneral")}
@@ -671,8 +659,7 @@ export function EngineDrawer(props: SettingsModalProps) {
               <View
                 role="button"
                 accessibilityLabel={L("common.close")}
-                class={`w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${glassClusterClass()}`}
-                style={GLASS_PILL_STYLE}
+                class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={props.onClose}
               >
                 <Text class="text-sm text-muted-foreground">×</Text>

@@ -5,7 +5,7 @@ import {
   openSystemPermissionSettings,
   type SystemPermissionStatus,
 } from "../../harness/permissions";
-import { SectionLabel } from "./shared";
+import { SectionLabel, SettingsGroup } from "./shared";
 
 export function PermissionsCard(props: { locale: () => Locale }) {
   const perms = signal<SystemPermissionStatus[]>([]);
@@ -89,36 +89,39 @@ export function PermissionsCard(props: { locale: () => Locale }) {
   return (
     <If when={perms().length > 0}>
       <View class="flex-col gap-1.5">
-        <View class="flex-row items-end justify-between pr-2">
-          <SectionLabel id="permissions.title" title={L("permissions.title")} />
-          <View
-            role="button"
-            class={`px-2 py-0.5 rounded-md active:scale-95 transition-all duration-150 ${
-              permCheckState() === "done" ? "bg-muted" : "hover:bg-muted/70"
-            }`}
-            onPress={() => runPermissionCheck(true)}
-          >
-            <Text
-              class={`text-xs font-medium ${
-                permCheckState() === "done" ? "text-accent dark:text-foreground" : "text-muted-foreground"
+        <SectionLabel
+          id="permissions.title"
+          title={L("permissions.title")}
+          right={
+            <View
+              role="button"
+              class={`px-2 py-0.5 rounded-md active:scale-95 transition-colors ${
+                permCheckState() === "done" ? "bg-muted" : "hover:bg-muted/70"
               }`}
+              onPress={() => runPermissionCheck(true)}
             >
-              {permCheckState() === "checking"
-                ? L("permissions.checking")
-                : permCheckState() === "done"
-                  ? L("permissions.checked")
-                  : L("permissions.recheck")}
-            </Text>
-          </View>
-        </View>
-        <View class="rounded-2xl bg-secondary overflow-hidden">
+              <Text
+                class={`text-xs font-medium ${
+                  permCheckState() === "done" ? "text-accent dark:text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {permCheckState() === "checking"
+                  ? L("permissions.checking")
+                  : permCheckState() === "done"
+                    ? L("permissions.checked")
+                    : L("permissions.recheck")}
+              </Text>
+            </View>
+          }
+        />
+        <SettingsGroup>
           <Each of={perms()} key={(p) => p.id}>
             {(item, idx) => {
               const badge = () => permBadge(item().status);
               return (
                 <View
-                  class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-                    idx() > 0 ? "border-t border-border/70" : ""
+                  class={`py-3 flex-row items-center justify-between gap-3 ${
+                    idx() > 0 ? "border-t border-border/60" : ""
                   }`}
                 >
                   <View class="flex-1 min-w-0 flex-col gap-0.5">
@@ -127,7 +130,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
                         {permTitle(item().id)}
                       </Text>
                       <If when={item().status !== "granted"}>
-                        <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
+                        <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted">
                           <View
                             class={`w-1.5 h-1.5 rounded-full ${badge().dotClass}`}
                           />
@@ -180,7 +183,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
               );
             }}
           </Each>
-        </View>
+        </SettingsGroup>
       </View>
     </If>
   );

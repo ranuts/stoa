@@ -9,7 +9,7 @@ import {
   requestOsNotificationPermission,
 } from "../../notifications";
 import { pushAddress, pushHost, readPushAddress, testPush } from "../../push";
-import { FormRow, SectionLabel, SegmentedRow, SwitchRow, type SettingsModalProps } from "./shared";
+import { FormRow, SectionLabel, SegmentedRow, SettingsGroup, SwitchRow, type SettingsModalProps } from "./shared";
 
 /** When Stoa may show a system alert; the notification list gets every entry anyway. */
 export function AlertsCard(props: SettingsModalProps) {
@@ -29,7 +29,7 @@ export function AlertsCard(props: SettingsModalProps) {
   return (
     <View class="flex-col gap-1.5">
       <SectionLabel id="notify.title" title={L("notify.title")} />
-      <View class="rounded-2xl bg-secondary">
+      <SettingsGroup>
         <If when={osNotificationPermission() === "default"}>
           <FormRow
             label={L("notify.permission")}
@@ -39,7 +39,7 @@ export function AlertsCard(props: SettingsModalProps) {
           />
         </If>
         <If when={osNotificationPermission() === "denied"}>
-          <View class="px-4 py-3 border-b border-border/60">
+          <View class={`${props.desktop ? "px-0" : "px-4"} py-3 border-b border-border/60`}>
             <Text class="text-xs leading-5 text-muted-foreground">
               {L("notify.permissionDenied")}
             </Text>
@@ -78,7 +78,7 @@ export function AlertsCard(props: SettingsModalProps) {
         <If when={props.desktop}>
           <PushRow locale={props.locale} />
         </If>
-      </View>
+      </SettingsGroup>
     </View>
   );
 }

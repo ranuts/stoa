@@ -19,7 +19,7 @@ import {
   type StoredCredentialEntry,
 } from "../../storage-maintenance";
 import { getMonoFontFamily } from "../../theme";
-import { ConfirmActionButton, SectionLabel, type SettingsModalProps } from "./shared";
+import { ConfirmActionButton, SectionLabel, SettingsGroup, type SettingsModalProps } from "./shared";
 
 /**
  * Self-contained Local Storage, Cache Cleanup, Model/Runtime Management,
@@ -173,20 +173,23 @@ export function StorageCard(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-1.5">
-      <View class="flex-row items-end justify-between pr-4">
-        <SectionLabel id="storage.sectionTitle" title={L("storage.sectionTitle")} />
-        <If when={props.desktop && Boolean(storageUsage())}>
-          <Text class="text-xs text-muted-foreground" style={monoStyle()}>
-            {L("storage.totalLabel", { size: formatBytes(storageUsage()?.totalBytes ?? 0) })}
-          </Text>
-        </If>
-      </View>
-      <View class="rounded-2xl bg-secondary">
+      <SectionLabel
+        id="storage.sectionTitle"
+        title={L("storage.sectionTitle")}
+        right={
+          <If when={props.desktop && Boolean(storageUsage())}>
+            <Text class="text-xs text-muted-foreground" style={monoStyle()}>
+              {L("storage.totalLabel", { size: formatBytes(storageUsage()?.totalBytes ?? 0) })}
+            </Text>
+          </If>
+        }
+      />
+      <SettingsGroup>
         <If when={props.desktop}>
-          <View class="px-4 py-3.5 flex-col gap-3">
+          <View class="py-3 flex-col gap-3">
             <Text class="text-xs text-muted-foreground leading-4">{L("storage.desktopDesc")}</Text>
 
-            <View class="rounded-lg bg-background px-3 py-2 flex-col gap-1.5">
+            <View class="flex-col gap-1.5 py-2 border-y border-border/60">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-xs text-foreground">{L("storage.kvSlots")}</Text>
                 <Text class="text-xs text-muted-foreground" style={monoStyle()}>
@@ -241,12 +244,16 @@ export function StorageCard(props: SettingsModalProps) {
 
             {/* Expandable Per-Model Delete List (GGUF + Whisper) */}
             <If when={modelsListOpen() && (storageUsage()?.modelFiles.length ?? 0) > 0}>
-              <View class="rounded-lg bg-background p-2 flex-col gap-1.5">
+              <View class="flex-col border-b border-border/60 pb-2">
                 <Each of={storageUsage()?.modelFiles ?? []} key={(m) => m.path}>
-                  {(m) => (
-                    <View class="flex-row items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-background">
+                  {(m, idx) => (
+                    <View
+                      class={`flex-row items-center justify-between gap-2 py-2 ${
+                        idx() > 0 ? "border-t border-border/60" : ""
+                      }`}
+                    >
                       <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
-                        <View class="px-1.5 py-0.5 rounded bg-secondary">
+                        <View class="px-1.5 py-0.5 rounded bg-muted">
                           <Text class="text-xs font-medium text-muted-foreground">
                             {m().kind === "whisper" ? "Whisper" : "GGUF"}
                           </Text>
@@ -427,7 +434,7 @@ export function StorageCard(props: SettingsModalProps) {
         </If>
 
         {/* Stored Credentials Inventory & Sign-Out All (all platforms) */}
-        <View class="px-4 py-3 border-t border-border/60 flex-col gap-2">
+        <View class={`${props.desktop ? "px-0" : "px-4"} py-3 border-t border-border/60 flex-col gap-2`}>
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-1 min-w-0">
               <Text class="text-xs font-medium text-foreground">
@@ -456,7 +463,7 @@ export function StorageCard(props: SettingsModalProps) {
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={storedCreds()} key={(c) => c.id}>
                 {(c) => (
-                  <View class="px-2 py-0.5 rounded-full bg-background">
+                  <View class="px-2 py-0.5 rounded bg-muted">
                     <Text class="text-xs text-foreground/85">{c().label}</Text>
                   </View>
                 )}
@@ -464,7 +471,7 @@ export function StorageCard(props: SettingsModalProps) {
             </View>
           </If>
         </View>
-      </View>
+      </SettingsGroup>
     </View>
   );
 }

@@ -17,6 +17,7 @@ import {
   CliIgnoresNote,
   ConfirmActionButton,
   SectionLabel,
+  SettingsGroup,
   SettingsPageHeader,
   type SettingsModalProps,
 } from "./shared";
@@ -121,7 +122,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       />
       <CliIgnoresNote locale={props.locale} cliName={props.cliName} />
 
-      <View class="px-3 py-1.5 rounded-2xl bg-secondary flex-row items-center gap-2">
+      <View class="px-3 py-1.5 rounded-lg bg-background border border-border flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
         <Input
           class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
@@ -143,18 +144,18 @@ export function ConnectorsTab(props: SettingsModalProps) {
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="connectors.title" title={L("connectors.title")} />
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <Each of={filteredConnectors()} key={(e) => e.id}>
             {(entry, idx) => {
               const rt = computed(() => runtimeFor(entry()));
               return (
                 <View
-                  class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+                  class={`${props.desktop ? "px-0" : "px-4"} py-3 flex-row items-center justify-between gap-3 ${
                     idx() > 0 ? "border-t border-border/60" : ""
                   }`}
                 >
                   <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                    <View class="w-9 h-9 rounded-xl bg-background items-center justify-center">
+                    <View class="w-8 h-8 rounded-lg bg-muted items-center justify-center">
                       <Icon
                         name={entry().icon}
                         size={16}
@@ -218,12 +219,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <Text class="text-xs text-muted-foreground">{L("settings.noMatches")}</Text>
             </View>
           </If>
-        </View>
+        </SettingsGroup>
       </View>
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="searchApi.title" title={L("searchApi.title")} />
-        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
+        <SettingsGroup padded class="flex-col gap-2.5">
           <View class="flex-row items-center justify-between gap-2">
             <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
               {L("searchApi.desc")}
@@ -234,7 +235,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
                 props.searchApiKey().trim().length > 0
               }
             >
-              <View class="px-1.5 py-0.5 rounded-full bg-background flex-row items-center gap-1">
+              <View class="px-1.5 py-0.5 rounded bg-muted flex-row items-center gap-1">
                 <View
                   class="w-1.5 h-1.5 rounded-full"
                   style={{ backgroundColor: "#28a948" }}
@@ -246,7 +247,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
             </If>
           </View>
 
-          <View class="flex-row items-center gap-1.5 p-0.5 rounded-lg bg-foreground/5 self-start">
+          <View class="flex-row items-center gap-1 p-0.5 rounded-lg bg-muted self-start">
             {(["none", "tavily", "brave"] as const).map((prov) => {
               const active = () => props.searchApiProvider() === prov;
               const label = () =>
@@ -258,8 +259,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
               return (
                 <View
                   role="button"
-                  class={`px-2.5 py-1 rounded-md transition-all duration-150 ${
-                    active() ? "bg-background shadow-xs" : "hover:bg-background/50"
+                  class={`px-2.5 py-1 rounded-md transition-colors ${
+                    active() ? "bg-background border border-border" : "hover:bg-background/50"
                   }`}
                   onPress={() => props.onSetSearchApiProvider(prov)}
                 >
@@ -305,19 +306,19 @@ export function ConnectorsTab(props: SettingsModalProps) {
               </If>
             </View>
           </If>
-        </View>
+        </SettingsGroup>
       </View>
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="mcpRegistry.title" title={L("mcpRegistry.title")} />
-        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
+        <SettingsGroup padded class="flex-col gap-2.5">
           <View class="flex-row items-center justify-between gap-2">
             <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
               {L("mcpRegistry.subtitle")}
             </Text>
             <View
               role="button"
-              class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted"
+              class="px-2.5 py-1 rounded-lg bg-background border border-border hover:bg-muted"
               onPress={() => regFormOpen.update((v) => !v)}
             >
               <Text class="text-xs font-medium text-foreground">
@@ -327,7 +328,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </View>
 
           <If when={regFormOpen()}>
-            <View class="rounded-lg bg-background p-2.5 flex-col gap-2">
+            <View class="rounded-lg bg-secondary border border-border p-3 flex-col gap-2">
               <View class="flex-row gap-1.5">
                 {((props.desktop ? ["http", "stdio"] : ["http"]) as ReadonlyArray<"http" | "stdio">).map((trMode) => (
                   <View
@@ -487,7 +488,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
               );
             }}
           </Each>
-        </View>
+        </SettingsGroup>
       </View>
     </View>
   );

@@ -230,6 +230,26 @@ export function CliIgnoresNote(props: { locale: () => Locale; cliName: () => str
   );
 }
 
+/** Flat hairline group on desktop; clean single-layer inset group on mobile. */
+export function SettingsGroup(p: {
+  class?: string;
+  padded?: boolean;
+  children?: JSX.Element | JSX.Element[];
+}) {
+  const phone = isMobilePlatform();
+  return (
+    <View
+      class={`${
+        phone
+          ? `rounded-2xl bg-secondary border border-border/60 overflow-hidden${p.padded ? " p-4" : ""}`
+          : `${p.padded ? "py-3" : ""}`
+      } ${p.class ?? ""}`.trim()}
+    >
+      {p.children}
+    </View>
+  );
+}
+
 /** Settings most people never touch: folded, and opened by a search that leads to one of them. */
 export function RareSettings(p: {
   title: string;
@@ -238,6 +258,7 @@ export function RareSettings(p: {
   locale: () => Locale;
   children?: JSX.Element | JSX.Element[];
 }) {
+  const phone = isMobilePlatform();
   const open = signal(false);
   effect(() => {
     const wanted = sectionToShow();
@@ -249,7 +270,11 @@ export function RareSettings(p: {
         role="button"
         accessibilityLabel={p.title}
         accessibilityState={{ expanded: open() }}
-        class="rounded-2xl bg-secondary px-4 py-3 flex-row items-center gap-3 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+        class={`${
+          phone
+            ? "rounded-2xl bg-secondary border border-border/60 px-4 py-3 hover:bg-muted/70"
+            : "py-3 border-t border-b border-border hover:bg-muted/40"
+        } flex-row items-center gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
         onPress={() => open.update((v) => !v)}
       >
         <View class="flex-1 min-w-0 flex-col gap-0.5">
@@ -265,7 +290,8 @@ export function RareSettings(p: {
   );
 }
 
-export function SectionLabel(p: { title: string; id?: I18nKey }) {
+export function SectionLabel(p: { title: string; id?: I18nKey; right?: JSX.Element }) {
+  const phone = isMobilePlatform();
   let ref: ViewRef | null = null;
   effect(() => {
     const wanted = sectionToShow();
@@ -278,8 +304,22 @@ export function SectionLabel(p: { title: string; id?: I18nKey }) {
       ref={(el: ViewRef) => {
         ref = el;
       }}
+      class={
+        phone
+          ? "flex-row items-end justify-between px-4 pt-2 gap-2"
+          : "flex-row items-center justify-between pb-2 border-b border-border gap-2"
+      }
     >
-      <Text class="text-xs font-medium text-muted-foreground px-4 pt-2">{p.title}</Text>
+      <Text
+        class={
+          phone
+            ? "text-xs font-medium text-muted-foreground"
+            : "text-xs font-semibold text-muted-foreground"
+        }
+      >
+        {p.title}
+      </Text>
+      <If when={Boolean(p.right)}>{p.right}</If>
     </View>
   );
 }
@@ -292,9 +332,10 @@ export function SegmentedRow<T extends string>(p: {
   last?: boolean;
   onChange: (next: T) => void;
 }) {
+  const phone = isMobilePlatform();
   return (
     <View
-      class={`px-4 py-3 flex-row items-center justify-between gap-3 flex-wrap ${
+      class={`${phone ? "px-4 py-3" : "px-0 py-3.5"} flex-row items-center justify-between gap-3 flex-wrap ${
         p.last ? "" : "border-b border-border/60"
       }`}
     >
@@ -377,9 +418,10 @@ export function FormRow(p: {
   last?: boolean;
   onPress: () => void;
 }) {
+  const phone = isMobilePlatform();
   return (
     <View
-      class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+      class={`${phone ? "px-4 py-3" : "px-0 py-3.5"} flex-row items-center justify-between gap-3 ${
         p.last ? "" : "border-b border-border/60"
       }`}
     >
@@ -391,10 +433,10 @@ export function FormRow(p: {
       </View>
       <View
         role="button"
-        class={`px-3 ${isMobilePlatform() ? "min-h-11 justify-center" : "py-1"} rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`px-3 ${phone ? "min-h-11 justify-center" : "py-1"} rounded-lg border active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-accent/10 border-accent/30 hover:bg-accent/15"
-            : "bg-background border-border/80 hover:bg-muted"
+            : "bg-background border-border hover:bg-muted"
         }`}
         onPress={p.onPress}
       >
@@ -417,11 +459,12 @@ export function SwitchRow(p: {
   last?: boolean;
   onToggle: () => void;
 }) {
+  const phone = isMobilePlatform();
   return (
     <Switch
-      class={`px-4 py-3 flex-row-reverse items-center justify-between gap-3 focus-visible:ring-2 focus-visible:ring-ring ${
-        isMobilePlatform() ? "min-h-11" : ""
-      } ${p.last ? "" : "border-b border-border/60"}`}
+      class={`${phone ? "px-4 py-3 min-h-11" : "px-0 py-3.5"} flex-row-reverse items-center justify-between gap-3 focus-visible:ring-2 focus-visible:ring-ring ${
+        p.last ? "" : "border-b border-border/60"
+      }`}
       checked={p.checked}
       onChange={() => p.onToggle()}
       accessibilityLabel={p.label}

@@ -8,6 +8,7 @@ import {
   CliIgnoresNote,
   ConfirmActionButton,
   SectionLabel,
+  SettingsGroup,
   SettingsPageHeader,
   SwitchRow,
   type SettingsModalProps,
@@ -62,8 +63,8 @@ export function MemoryTab(props: SettingsModalProps) {
       {/* Section 1: Agent Persona & System Prompt */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.sectionPersona" title={L("settings.sectionPersona")} />
-        <View class="rounded-2xl bg-secondary">
-          <View class="px-4 py-3 border-b border-border/60 flex-col gap-2">
+        <SettingsGroup>
+          <View class={`${props.desktop ? "px-0" : "px-4"} py-3.5 border-b border-border/60 flex-col gap-2`}>
             <Text class="text-sm font-medium text-foreground">{props.t().agentPreset}</Text>
             <CliIgnoresNote locale={props.locale} cliName={props.cliName} />
             <View class="flex-row flex-wrap gap-1.5">
@@ -73,10 +74,10 @@ export function MemoryTab(props: SettingsModalProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-2.5 ${height("py-1")} rounded-lg border transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                      class={`px-2.5 ${height("py-1")} rounded-lg border transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                         active()
                           ? "bg-primary border-primary"
-                          : "bg-background border-border/80 hover:bg-muted"
+                          : "bg-background border-border hover:bg-muted"
                       }`}
                       onPress={() => props.onSelectPreset(p().id)}
                     >
@@ -94,23 +95,23 @@ export function MemoryTab(props: SettingsModalProps) {
             </View>
           </View>
 
-          <View class="px-4 py-3 flex-col gap-1.5">
+          <View class={`${props.desktop ? "px-0" : "px-4"} py-3.5 flex-col gap-1.5`}>
             <Text class="text-sm font-medium text-foreground">{L("settings.customSysPrompt")}</Text>
             <Input
               multiline
-              class="w-full min-h-14 px-3 py-2 rounded-lg bg-background border border-border/80 text-xs text-foreground placeholder:text-muted-foreground"
+              class="w-full min-h-14 px-3 py-2 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={L("settings.customSysPromptPlaceholder")}
               value={props.customSystemPrompt()}
               onChange={(e) => props.onCustomSystemPromptChange(e.value)}
             />
           </View>
-        </View>
+        </SettingsGroup>
       </View>
 
       {/* Section 2: Long-Term Persistent Memory */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="memory.title" title={L("memory.title")} />
-        <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
+        <SettingsGroup padded class="flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
               class={`flex-1 px-3 ${props.desktop ? "py-1.5" : "min-h-11 py-2"} rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground`}
@@ -136,14 +137,14 @@ export function MemoryTab(props: SettingsModalProps) {
                 <View class="flex-row flex-wrap justify-center gap-1.5">
                   <View
                     role="button"
-                    class={`px-2.5 ${height("py-1")} rounded-full bg-background hover:bg-muted`}
+                    class={`px-2.5 ${height("py-1")} rounded-lg border border-border bg-background hover:bg-muted`}
                     onPress={() => props.onAddMemory(L("memory.starter1"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter1")}</Text>
                   </View>
                   <View
                     role="button"
-                    class={`px-2.5 ${height("py-1")} rounded-full bg-background hover:bg-muted`}
+                    class={`px-2.5 ${height("py-1")} rounded-lg border border-border bg-background hover:bg-muted`}
                     onPress={() => props.onAddMemory(L("memory.starter2"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter2")}</Text>
@@ -195,18 +196,22 @@ export function MemoryTab(props: SettingsModalProps) {
               </Each>
             </View>
           </If>
-        </View>
+        </SettingsGroup>
       </View>
 
       {/* Section 3: Custom Slash Skills */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.customSkills" title={L("settings.customSkills", { count: props.customSkills().length })} />
-        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
+        <SettingsGroup padded class="flex-col gap-3">
           <If when={props.customSkills().length > 0}>
-            <View class="flex-col gap-1.5">
+            <View class="flex-col">
               <Each of={props.customSkills()} key={(sk) => sk.id}>
-                {(sk) => (
-                  <View class="px-3 py-2 rounded-lg bg-background flex-row items-center justify-between gap-2">
+                {(sk, idx) => (
+                  <View
+                    class={`py-2.5 flex-row items-center justify-between gap-2 ${
+                      idx() > 0 ? "border-t border-border/60" : ""
+                    }`}
+                  >
                     <View class="flex-1 min-w-0">
                       <Text class="text-sm font-medium text-foreground">{sk().command}</Text>
                       <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -216,7 +221,7 @@ export function MemoryTab(props: SettingsModalProps) {
                     <If
                       when={!sk().id.startsWith("skill-builtin-") && !sk().id.startsWith("skill-user-")}
                       else={
-                        <View class="shrink-0 px-2 py-0.5 rounded-md bg-muted">
+                        <View class="shrink-0 px-2 py-0.5 rounded bg-muted">
                           <Text class="text-xs text-muted-foreground">
                             {sk().id.startsWith("skill-user-")
                               ? L("settings.skillLocalFile")
@@ -262,13 +267,13 @@ export function MemoryTab(props: SettingsModalProps) {
               </View>
             </View>
           </View>
-        </View>
+        </SettingsGroup>
       </View>
 
       {/* Section 4: Context Retrieval */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="advanced.sectionIntelligence" title={L("advanced.sectionIntelligence")} />
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <SwitchRow
             label={L("advanced.localRag")}
             desc={L("settings.localRagDesc")}
@@ -276,7 +281,7 @@ export function MemoryTab(props: SettingsModalProps) {
             last
             onToggle={props.onToggleLocalRag}
           />
-        </View>
+        </SettingsGroup>
       </View>
     </View>
   );

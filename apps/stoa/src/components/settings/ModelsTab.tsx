@@ -28,7 +28,7 @@ import { FailoverChainCard } from "./FailoverChainCard";
 import { HfHubSearchCard } from "./HfHubSearchCard";
 import { keyCheckState, recordKeyCheck } from "./key-check";
 import { ProviderKeyField } from "./ProviderKeyField";
-import { FIT_TEXTS, FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
+import { FIT_TEXTS, FormRow, SettingsGroup, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 4);
 const EXTRA_MODELS = MODELS.slice(4);
@@ -222,7 +222,7 @@ export function ModelsTab(props: SettingsModalProps) {
     const busy = () => props.busyModelId() === m().id;
 
     return (
-      <View class="px-4 py-3 border-b border-border/60 flex-row items-center justify-between gap-3">
+      <View class={`${props.desktop ? "px-0" : "px-4"} py-3 border-b border-border/60 flex-row items-center justify-between gap-3`}>
         <View class="flex-1 min-w-0">
           <View class="flex-row items-center gap-2">
             <Text
@@ -326,11 +326,11 @@ export function ModelsTab(props: SettingsModalProps) {
         title={L("settings.tabModels")}
       />
 
-      {/* Unified Active Route & Auto-Route Card */}
+      {/* Unified Active Route & Auto-Route Summary */}
       <If when={!cloudOnly || props.routeTarget() === "cloud"}>
-      <View class="rounded-2xl bg-secondary">
+      <SettingsGroup class={props.desktop ? "border-b border-border" : ""}>
         <View
-          class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+          class={`${props.desktop ? "px-0" : "px-4"} py-3 flex-row items-center justify-between gap-3 ${
             cloudOnly ? "" : "border-b border-border/60"
           }`}
         >
@@ -360,11 +360,11 @@ export function ModelsTab(props: SettingsModalProps) {
             </View>
           </View>
           <If when={!cloudOnly}>
-          <View class="p-0.5 rounded-lg bg-foreground/5 flex-row">
+          <View class="p-0.5 rounded-lg bg-muted flex-row">
             <View
               role="button"
               class={`px-3 py-1 rounded-md transition-colors ${
-                props.modelsSubTab() === "local" ? "bg-background shadow-xs" : ""
+                props.modelsSubTab() === "local" ? "bg-background border border-border" : ""
               }`}
               onPress={() => props.onSelectModelsSubTab("local")}
             >
@@ -375,7 +375,7 @@ export function ModelsTab(props: SettingsModalProps) {
             <View
               role="button"
               class={`px-3 py-1 rounded-md transition-colors ${
-                props.modelsSubTab() === "cloud" ? "bg-background shadow-xs" : ""
+                props.modelsSubTab() === "cloud" ? "bg-background border border-border" : ""
               }`}
               onPress={() => props.onSelectModelsSubTab("cloud")}
             >
@@ -395,12 +395,12 @@ export function ModelsTab(props: SettingsModalProps) {
             onToggle={props.onToggleAutoRoute}
           />
         </If>
-      </View>
+      </SettingsGroup>
       </If>
 
       <If when={!cloudOnly && props.modelsSubTab() === "local"}>
-        <View class="flex-col gap-3">
-          <View class="rounded-2xl bg-secondary">
+        <View class="flex-col gap-4">
+          <SettingsGroup>
             <FormRow
               label={L("models.useCloudInstead")}
               desc={L("models.useCloudInsteadDesc")}
@@ -408,9 +408,9 @@ export function ModelsTab(props: SettingsModalProps) {
               last
               onPress={() => props.onSelectModelsSubTab("cloud")}
             />
-          </View>
+          </SettingsGroup>
           <If when={Boolean(props.downloadProgress())}>
-            <View class="rounded-2xl bg-secondary p-3 flex-col gap-2">
+            <View class="rounded-r-xl bg-secondary border-l-2 border-accent px-3.5 py-2.5 flex-col gap-2">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="shrink min-w-0 text-xs font-medium text-foreground">
                   {localModelName(props.downloadProgress()?.modelId ?? "")} · {props.downloadProgress()?.percent ?? 0}%
@@ -432,7 +432,7 @@ export function ModelsTab(props: SettingsModalProps) {
             </View>
           </If>
 
-          <View class="rounded-2xl bg-secondary">
+          <SettingsGroup class={props.desktop ? "border-t border-border" : ""}>
             <Each of={PRIMARY_MODELS} key={(m) => m.id}>{renderModelRow}</Each>
             <Each of={props.customModels()} key={(m) => m.id}>{renderModelRow}</Each>
             <If when={props.desktop}>
@@ -444,7 +444,7 @@ export function ModelsTab(props: SettingsModalProps) {
                 onPress={props.onImportLocalGguf}
               />
             </If>
-          </View>
+          </SettingsGroup>
 
           {/* HuggingFace GGUF Hub Search + Live Fit Picker */}
           <If when={props.desktop}>
@@ -460,7 +460,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
           <View
             role="button"
-            class="px-4 py-1 flex-row items-center gap-1.5"
+            class={`${props.desktop ? "px-0" : "px-4"} py-1 flex-row items-center gap-1.5`}
             onPress={() => showMoreModels.update((v) => !v)}
           >
             <Text class="text-xs font-medium text-muted-foreground">
@@ -470,7 +470,7 @@ export function ModelsTab(props: SettingsModalProps) {
           </View>
 
           <If when={showMoreModels()}>
-            <View class="rounded-2xl bg-secondary">
+            <SettingsGroup class={props.desktop ? "border-t border-border" : ""}>
               <Each of={EXTRA_MODELS} key={(m) => m.id}>{renderModelRow}</Each>
               <If when={props.desktop}>
                 <FormRow
@@ -492,7 +492,7 @@ export function ModelsTab(props: SettingsModalProps) {
                   }}
                 />
               </If>
-            </View>
+            </SettingsGroup>
           </If>
 
           <If when={Boolean(props.engineLog())}>
@@ -535,7 +535,7 @@ export function ModelsTab(props: SettingsModalProps) {
             onMoveFailoverProvider={moveFailoverProvider}
           />
 
-          <View class="rounded-2xl bg-secondary overflow-hidden">
+          <SettingsGroup class={props.desktop ? "border-t border-border" : ""}>
             <Each of={visibleCloudProviders()} key={(p) => p.id}>
               {(prov, idx) => {
                 const savedKey = computed(() => props.cloudProviderKeys()[prov().id] ?? "");
@@ -594,7 +594,7 @@ export function ModelsTab(props: SettingsModalProps) {
                     {/* Compact Provider Summary Row */}
                     <View
                       role="button"
-                      class={`px-4 py-3 min-h-12 flex-row items-center justify-between gap-3 transition-colors ${
+                      class={`${props.desktop ? "px-0" : "px-4"} py-3 min-h-12 flex-row items-center justify-between gap-3 transition-colors ${
                         isExpanded() ? "bg-secondary/60" : "hover:bg-muted/50"
                       }`}
                       onPress={() => {
@@ -632,7 +632,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           </Text>
                         </If>
                         <If when={isConfigured()}>
-                          <View class="px-2 py-0.5 rounded-md bg-primary/10">
+                          <View class="px-2 py-0.5 rounded bg-muted">
                             <Text
                               class={`text-xs font-medium ${
                                 keyState() === "refused" ? "text-destructive" : "text-accent"
@@ -652,7 +652,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
                     {/* Expanded Inline Configuration Drawer */}
                     <If when={isExpanded()}>
-                      <View class="px-4 py-3.5 bg-secondary/35 border-t border-border flex-col gap-3">
+                      <View class="px-4 py-3.5 bg-secondary border-t border-border flex-col gap-3">
                         <If when={Boolean(prov().supportsOAuth) && props.desktop}>
                           <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-xl bg-background">
                             <Text class="text-xs text-muted-foreground flex-1">
@@ -857,7 +857,7 @@ export function ModelsTab(props: SettingsModalProps) {
                 );
               }}
             </Each>
-          </View>
+          </SettingsGroup>
         </View>
       </If>
     </View>

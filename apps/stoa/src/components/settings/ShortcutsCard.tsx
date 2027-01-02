@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { formatShortcut } from "../../platform";
-import { SectionLabel } from "./shared";
+import { SectionLabel, SettingsGroup } from "./shared";
 
 const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
   ["shortcuts.newThread", "⌘N"],
@@ -32,20 +32,20 @@ export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) 
   return (
     <View class="flex-col gap-1.5">
       <SectionLabel id="shortcuts.title" title={L("shortcuts.title")} />
-      <View class="rounded-2xl bg-secondary px-4 py-2 flex-col">
+      <SettingsGroup class="flex-col">
         {SHORTCUT_ROWS.map(([key, combo], idx) => (
           <View
-            class={`py-2 flex-row items-center justify-between ${
+            class={`py-2.5 flex-row items-center justify-between ${
               idx > 0 ? "border-t border-border/60" : ""
             }`}
           >
             <Text class="text-sm text-foreground">{L(key)}</Text>
-            <Text class="text-xs font-medium text-muted-foreground px-1.5 py-0.5 rounded-md bg-background">
+            <Text class="text-xs font-medium text-muted-foreground px-1.5 py-0.5 rounded-md bg-muted border border-border">
               {fmt(combo)}
             </Text>
           </View>
         ))}
-      </View>
+      </SettingsGroup>
     </View>
   );
 }

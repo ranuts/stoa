@@ -4,6 +4,7 @@ import {
   RareSettings,
   SectionLabel,
   SegmentedRow,
+  SettingsGroup,
   SettingsPageHeader,
   SwitchRow,
   type SettingsModalProps,
@@ -27,7 +28,7 @@ export function GeneralTab(props: SettingsModalProps) {
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.sectionAppearance" title={L("settings.sectionAppearance")} />
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <SegmentedRow
             label={L("settings.languageLabel")}
             value={props.locale}
@@ -54,7 +55,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onToggle={props.onToggleBackgroundMode}
             />
           </If>
-        </View>
+        </SettingsGroup>
       </View>
 
       <AlertsCard {...props} />
@@ -67,7 +68,7 @@ export function GeneralTab(props: SettingsModalProps) {
       >
         <View class="flex-col gap-1.5">
           <SectionLabel id="settings.sectionBehavior" title={L("settings.sectionBehavior")} />
-          <View class="rounded-2xl bg-secondary">
+          <SettingsGroup>
           <SegmentedRow
             label={L("settings.processLabel")}
             desc={L("settings.processDesc")}
@@ -122,7 +123,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onChange={(id) => props.onSelectIdleUnload(Number(id))}
             />
             </If>
-          </View>
+          </SettingsGroup>
         </View>
         <If when={props.desktop}>
           <ShortcutsCard locale={props.locale} isMac={props.isMac} />

@@ -91,7 +91,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
   };
 
   return (
-    <View class="rounded-2xl bg-secondary p-3.5 flex-col gap-2.5">
+    <View class="py-3 border-t border-b border-border flex-col gap-2.5">
       <View class="flex-row items-center justify-between gap-2">
         <View class="flex-1 min-w-0">
           <Text class="text-sm font-semibold text-foreground">{L("models.cliBackendsTitle")}</Text>
@@ -99,7 +99,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
         </View>
         <View
           role="button"
-          class="px-3 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
+          class="px-3 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-colors"
           onPress={() => void handleDetectClis()}
         >
           <Text class="text-xs font-medium text-primary-foreground">
@@ -108,9 +108,9 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
         </View>
       </View>
       <If when={detectedClis().length > 0}>
-        <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
+        <View class="flex-col pt-1 border-t border-border/60">
           <Each of={detectedClis()} key={(c) => c.id}>
-            {(cli) => {
+            {(cli, idx) => {
               const cliBaseUrl = () => CLI_AGENT_DEFINITIONS[cli().id]?.baseUrl ?? cli().baseUrl;
               const isActiveCli = () =>
                 props.routeTarget() === "cloud" &&
@@ -144,7 +144,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
               };
 
               return (
-                <View class="px-2.5 py-2 rounded-lg bg-background flex-row items-center justify-between gap-2">
+                <View class={`py-2.5 flex-row items-center justify-between gap-2 ${idx() > 0 ? "border-t border-border/60" : ""}`}>
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
                       class={`w-2 h-2 rounded-full shrink-0 ${dotClass()}`}

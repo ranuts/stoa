@@ -22,6 +22,7 @@ import {
   FormRow,
   SectionLabel,
   SegmentedRow,
+  SettingsGroup,
   SettingsPageHeader,
   SPEC_LABELS,
   SwitchRow,
@@ -31,7 +32,7 @@ import {
 const CONTEXT_MODES: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
 const SPEC_MODES: SpecMode[] = ["ngram", "draft", "mtp"];
 
-export function AdvancedTab(props: SettingsModalProps) {
+export function AdvancedTab(props: SettingsModalProps & { embedded?: boolean }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const cliIgnores = () => {
     const name = props.cliName();
@@ -106,13 +107,15 @@ export function AdvancedTab(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-6 pb-4">
-      <SettingsPageHeader
-        title={L("settings.tabRuntime")}
-      />
+      <If when={!props.embedded}>
+        <SettingsPageHeader
+          title={L("settings.tabRuntime")}
+        />
+      </If>
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="advanced.sectionEngine" title={L("advanced.sectionEngine")} />
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <SegmentedRow
             label={L("advanced.contextKv")}
             desc={L("advanced.contextKvDesc")}
@@ -121,7 +124,7 @@ export function AdvancedTab(props: SettingsModalProps) {
             last
             onChange={props.onSelectContextMode}
           />
-        </View>
+        </SettingsGroup>
       </View>
 
       <If when={props.desktop}>
@@ -130,13 +133,16 @@ export function AdvancedTab(props: SettingsModalProps) {
 
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
-          <View class="flex-row items-end justify-between pr-4">
-            <SectionLabel id="runtime.sectionTitle" title={L("runtime.sectionTitle")} />
-            <If when={Boolean(runtimeEnv())}>
-              <Text class="text-xs text-muted-foreground">{runtimeEnv()?.label ?? ""}</Text>
-            </If>
-          </View>
-          <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
+          <SectionLabel
+            id="runtime.sectionTitle"
+            title={L("runtime.sectionTitle")}
+            right={
+              <If when={Boolean(runtimeEnv())}>
+                <Text class="text-xs text-muted-foreground">{runtimeEnv()?.label ?? ""}</Text>
+              </If>
+            }
+          />
+          <SettingsGroup padded class="flex-col gap-3">
             <Each of={runtimeDeps()} key={(d) => d.id}>
               {(dep) => (
                 <View class="flex-row items-center justify-between gap-2">
@@ -160,7 +166,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                   <If when={!dep().installed}>
                     <View
                       role="button"
-                      class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                      class="px-2.5 py-1 rounded-lg bg-background border border-border hover:bg-muted active:scale-95 transition-colors"
                       onPress={() => void runInstall([dep().id])}
                     >
                       <Text class="text-xs font-medium text-foreground">
@@ -176,10 +182,10 @@ export function AdvancedTab(props: SettingsModalProps) {
               <Text class="text-xs text-accent">{installDetail()}</Text>
             </If>
 
-            <View class="flex-row items-center justify-end gap-2 pt-1 border-t border-border/60">
+            <View class="flex-row items-center justify-end gap-2 pt-2 border-t border-border/60">
               <View
                 role="button"
-                class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                class="px-2.5 py-1 rounded-lg bg-background border border-border hover:bg-muted active:scale-95 transition-colors"
                 onPress={refreshRuntime}
               >
                 <Text class="text-xs font-medium text-muted-foreground">{L("runtime.recheck")}</Text>
@@ -187,7 +193,7 @@ export function AdvancedTab(props: SettingsModalProps) {
               <If when={missingIds().length > 0}>
                 <View
                   role="button"
-                  class="px-3 py-1 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
+                  class="px-3 py-1 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-colors"
                   onPress={() => void runInstall(missingIds())}
                 >
                   <Text class="text-xs font-medium text-primary-foreground">
@@ -196,7 +202,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                 </View>
               </If>
             </View>
-          </View>
+          </SettingsGroup>
         </View>
       </If>
 
@@ -204,10 +210,10 @@ export function AdvancedTab(props: SettingsModalProps) {
 
       <View class="flex-col gap-1.5">
         <SectionLabel id="advanced.proTuningTitle" title={L("advanced.proTuningTitle")} />
-        <View class="rounded-2xl bg-secondary overflow-hidden">
+        <SettingsGroup>
           <View
             role="button"
-            class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 active:opacity-80 transition-colors"
+            class={`${props.desktop ? "px-0" : "px-4"} py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 active:opacity-80 transition-colors`}
             onPress={() => proTuningOpen.update((v) => !v)}
           >
             <Text class="flex-1 min-w-0 text-sm text-foreground">
@@ -220,7 +226,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
-            <View class="px-2.5 py-1 rounded-md bg-background">
+            <View class="px-2.5 py-1 rounded-md border border-border bg-background hover:bg-muted">
               <Text class="text-xs font-medium text-foreground">
                 {proTuningOpen() ? L("common.hide") : L("common.configure")}
               </Text>
@@ -280,24 +286,24 @@ export function AdvancedTab(props: SettingsModalProps) {
                 onToggle={props.onToggleStrictJson}
               />
 
-              <View class="px-4 py-3 border-t border-border/60 flex-col gap-2.5 bg-secondary/25">
+              <View class={`${props.desktop ? "px-0" : "px-4"} py-3 border-t border-border/60 flex-col gap-2.5`}>
                 <View>
                   <Text class="text-xs text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
                   <Input
-                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-xs text-foreground placeholder:text-muted-foreground"
+                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
                     value={props.baseUrl()}
                     onChange={(e) => props.onBaseUrlChange(e.value)}
                   />
                 </View>
 
                 <If when={Boolean(props.engineLog())}>
-                  <View class="rounded-lg bg-background px-3 py-2 flex-row items-center justify-between gap-2">
+                  <View class="rounded-lg bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
                     <Text class="text-xs text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
                       {props.engineLog()}
                     </Text>
                     <View
                       role="button"
-                      class="px-2 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80"
+                      class="px-2 py-1 rounded-md bg-background border border-border hover:bg-muted/80"
                       onPress={() => {
                         void Clipboard.writeText(props.engineLog()).then(() => {
                           props.onNotice(L("common.copied"));
@@ -311,7 +317,7 @@ export function AdvancedTab(props: SettingsModalProps) {
               </View>
             </View>
           </If>
-        </View>
+        </SettingsGroup>
       </View>
     </View>
   );

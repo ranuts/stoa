@@ -7,7 +7,7 @@ import {
   type DoctorSeverity,
 } from "../../doctor";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import { SectionLabel } from "./shared";
+import { SectionLabel, SettingsGroup } from "./shared";
 
 export interface DoctorCardProps {
   locale: () => Locale;
@@ -60,42 +60,45 @@ export function DoctorCard(props: DoctorCardProps) {
 
   return (
     <View class="flex-col gap-1.5">
-      <View class="flex-row items-end justify-between pr-2">
-        <SectionLabel id="doctor.sectionTitle" title={L("doctor.sectionTitle")} />
-        <View class="flex-row items-center gap-1.5">
-          <If when={Boolean(report())}>
+      <SectionLabel
+        id="doctor.sectionTitle"
+        title={L("doctor.sectionTitle")}
+        right={
+          <View class="flex-row items-center gap-1.5">
+            <If when={Boolean(report())}>
+              <View
+                role="button"
+                class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-95 transition-colors"
+                onPress={() => {
+                  const r = report();
+                  if (!r) return;
+                  void Clipboard.writeText(formatDoctorReport(r)).then(() => {
+                    props.onNotice?.(L("doctor.copiedReport"));
+                  });
+                }}
+              >
+                <Text class="text-xs font-medium text-muted-foreground">{L("doctor.copyReport")}</Text>
+              </View>
+            </If>
             <View
               role="button"
+              accessibilityState={{ disabled: checking() }}
               class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-95 transition-colors"
-              onPress={() => {
-                const r = report();
-                if (!r) return;
-                void Clipboard.writeText(formatDoctorReport(r)).then(() => {
-                  props.onNotice?.(L("doctor.copiedReport"));
-                });
-              }}
+              onPress={() => runCheck(untracked(props.locale))}
             >
-              <Text class="text-xs font-medium text-muted-foreground">{L("doctor.copyReport")}</Text>
+              <Text class="text-xs font-medium text-foreground">
+                {checking() ? L("doctor.checking") : L("doctor.recheck")}
+              </Text>
             </View>
-          </If>
-          <View
-            role="button"
-            accessibilityState={{ disabled: checking() }}
-            class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-95 transition-colors"
-            onPress={() => runCheck(untracked(props.locale))}
-          >
-            <Text class="text-xs font-medium text-foreground">
-              {checking() ? L("doctor.checking") : L("doctor.recheck")}
-            </Text>
           </View>
-        </View>
-      </View>
+        }
+      />
 
-      <View class="rounded-2xl bg-secondary overflow-hidden">
+      <SettingsGroup>
         <If
           when={Boolean(report()) && (report()?.checks.length ?? 0) > 0}
           else={
-            <View class="px-4 py-3">
+            <View class="py-3">
               <Text class="text-xs text-muted-foreground">{L("doctor.checking")}</Text>
             </View>
           }
@@ -103,7 +106,7 @@ export function DoctorCard(props: DoctorCardProps) {
           <Each of={report()?.checks ?? []} key={(c) => c.id}>
             {(item, idx) => (
               <View
-                class={`px-4 py-2.5 flex-row items-start gap-2.5 ${
+                class={`py-2.5 flex-row items-start gap-2.5 ${
                   idx() > 0 ? "border-t border-border/60" : ""
                 }`}
               >
@@ -118,7 +121,7 @@ export function DoctorCard(props: DoctorCardProps) {
             )}
           </Each>
         </If>
-      </View>
+      </SettingsGroup>
     </View>
   );
 }

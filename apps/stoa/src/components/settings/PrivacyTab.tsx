@@ -4,6 +4,7 @@ import { PermissionsCard } from "./PermissionsCard";
 import {
   SectionLabel,
   SegmentedRow,
+  SettingsGroup,
   SettingsPageHeader,
   SwitchRow,
   type SettingsModalProps,
@@ -25,7 +26,7 @@ export function PrivacyTab(props: SettingsModalProps) {
       {/* Section 1: Agent Execution Safety & Local Tools */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.sectionSafety" title={L("settings.sectionSafety")} />
-        <View class="rounded-2xl bg-secondary">
+        <SettingsGroup>
           <SegmentedRow
             label={L("settings.defaultPermLabel")}
             desc={L("settings.defaultPermDesc")}
@@ -44,7 +45,7 @@ export function PrivacyTab(props: SettingsModalProps) {
             last
             onToggle={props.onToggleTools}
           />
-        </View>
+        </SettingsGroup>
       </View>
 
       {/* Section 2: macOS System Permissions */}
