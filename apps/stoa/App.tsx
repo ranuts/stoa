@@ -15,6 +15,7 @@ import {
 } from "./src/ota-updater";
 import { restoreKvSlot } from "./src/inference/client";
 import { shutdownAllAcpClients } from "./src/acp-client";
+import { stopLocalGateway } from "./src/gateway";
 import {
   CLOUD_PROVIDERS,
   isCloudConfigReady,
@@ -739,14 +740,18 @@ function App() {
     cleanup(dispose);
   });
 
-  // Persist drafts/deletes cleanly before in-process OTA restarts on BOTH desktop and mobile (NSH 0.12.0)
+  // Persist drafts/deletes and release the Local Gateway port cleanly before in-process OTA restarts
   effect(() => {
     const unregisterOtaHook = registerBeforeOtaRestart(async () => {
       turns.setClosing(true);
-      if (desktop) shutdownAllAcpClients();
+      if (desktop) {
+        shutdownAllAcpClients();
+        stopLocalGateway();
+      }
       // The system may end the app any moment now, so what can be lost goes first
       await saveNow();
       await finishPendingDeletes();
+      if (desktop) await new Promise<void>((r) => setTimeout(r, 120));
     }, () => turns.setClosing(false));
     cleanup(unregisterOtaHook);
   });

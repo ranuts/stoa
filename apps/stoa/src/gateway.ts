@@ -582,7 +582,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     else if (!childExited) child.kill();
   };
   const healthUrl = `http://127.0.0.1:${port}/health`;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     if (gatewayError || childExited) {
       stopThisGateway();
       const detail = gatewayError || stderrTail.trim() || "process exited early";

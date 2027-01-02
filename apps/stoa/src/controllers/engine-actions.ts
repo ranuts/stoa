@@ -1009,7 +1009,18 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     handleStopEngine,
     handleEngineInstalled,
     handleDownloadModel,
-    autoStartGateway: () => runGatewayTask(() => startGatewayWithCurrentConfig()),
+    autoStartGateway: () =>
+      runGatewayTask(async () => {
+        try {
+          await startGatewayWithCurrentConfig();
+        } catch (err) {
+          // Retry transient boot failures (e.g. port 11435 still closing after an OTA restart or busy CPU)
+          if (store.gatewayAutoStart() && !store.gatewayRunning()) {
+            gatewayRestarter.ended(undefined);
+          }
+          throw err;
+        }
+      }),
     // A click while the gateway is changing is not queued: it would undo what is just happening
     handleToggleGateway: () => runGatewayClick(toggleGateway),
     handleTogglePhoneAccess: () => runGatewayClick(togglePhoneAccess),
