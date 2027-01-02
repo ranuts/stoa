@@ -1,4 +1,3 @@
-import { shortTime } from "../short-time";
 import { cleanup, colorScheme, computed, effect, Image, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import appIcon from "../../assets/logo-mark.png";
@@ -318,11 +317,6 @@ export function Sidebar(props: SidebarProps) {
                               </Text>
                             </If>
                           </View>
-                          <If when={!(active() && !props.readOnly?.()) && runState(s().id) === null && Boolean(s().updatedAt)}>
-                            <Text class="shrink-0 text-xs text-muted-foreground">
-                              {shortTime(s().updatedAt ?? 0, props.locale?.() ?? "en")}
-                            </Text>
-                          </If>
                           {/* A long press opens the same menu on every row */}
                           <If when={active() && !props.readOnly?.()}>
                             <View

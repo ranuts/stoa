@@ -3,7 +3,7 @@ import * as fs from "fs/promises";
 import { cleanup, effect, signal } from "nsh";
 import { AppSettings } from "nsh/mobile";
 import { Speech, type SpeechSession } from "nsh-extra";
-import { tr } from "../i18n";
+import { tr, type Locale } from "../i18n";
 import { detectPlatform } from "../platform";
 import type { AppStore } from "../store/useAppStore";
 import {
@@ -47,6 +47,11 @@ const SPEECH_BCP47: Record<SpeechLang, string | undefined> = {
   ko: "ko-KR",
 };
 
+/** Maps the active UI locale to a concrete STT language so Whisper skips slow auto-detect and stays accurate. */
+export function defaultSpeechLangForLocale(locale: Locale): SpeechLang {
+  return locale.startsWith("zh") ? "zh" : "en";
+}
+
 /**
  * Encapsulates voice dictation (desktop Whisper + mobile native `nsh-extra` Speech),
  * neural Read-Aloud (TTS), temp WAV cleanup, and warm whisper-server lifecycle teardown.
@@ -67,8 +72,17 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   const voiceTranscribing = signal<boolean>(false);
   const voiceTranscript = signal<string>("");
   const voiceElapsedSec = signal<number>(0);
-  const voiceLang = signal<SpeechLang>("auto");
+  const voiceLang = signal<SpeechLang>(defaultSpeechLangForLocale(store.locale()));
+  let manualVoiceLang = false;
   const speakingMsgId = signal<string | null>(null);
+
+  // Follow App locale changes automatically unless the user explicitly picked a speech language.
+  effect(() => {
+    const loc = store.locale();
+    if (!manualVoiceLang) {
+      voiceLang.set(defaultSpeechLangForLocale(loc));
+    }
+  });
 
   effect(() => {
     if (!voiceRecording()) {
@@ -245,8 +259,9 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   }
 
   function cycleVoiceLang() {
-    const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
+    const order: SpeechLang[] = ["zh", "en", "ja", "ko", "auto"];
     const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
+    manualVoiceLang = next !== defaultSpeechLangForLocale(store.locale());
     voiceLang.set(next);
     if (mobileSpeech && !mobileSpeech.ended) {
       const carried = voiceTranscript().trim();
@@ -474,7 +489,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     }
     speakingMsgId.set(msgId);
     const ok = speakText(text, {
-      lang: voiceLang(),
+      lang: manualVoiceLang ? voiceLang() : "auto",
       onEnd: () => {
         if (speakingMsgId() === msgId) speakingMsgId.set(null);
       },

@@ -521,7 +521,7 @@ export function Composer(props: ComposerProps) {
           class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-all`}
           onPress={() => props.onStop()}
         >
-          <Icon name="square" size={11} tone="primary-foreground" />
+          <Icon name="square" size={12} tone="primary-foreground" />
         </View>
       </If>
 
@@ -560,7 +560,7 @@ export function Composer(props: ComposerProps) {
       >
         <Icon
           name={props.isGenerating() && !props.canSend() ? "square" : "arrow-up"}
-          size={props.isGenerating() && !props.canSend() ? (props.desktop ? 11 : 15) : props.desktop ? 14 : 16}
+          size={props.isGenerating() && !props.canSend() ? (props.desktop ? 12 : 14) : props.desktop ? 14 : 16}
           tone={
             props.isGenerating() || props.canSend()
               ? "primary-foreground"

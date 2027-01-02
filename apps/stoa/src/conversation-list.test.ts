@@ -33,16 +33,14 @@ const finishSearch = async (app: App) => {
 };
 const log = (app: App) => app.texts().find((t) => t.startsWith("log "));
 
-test("conversations with the same title are told apart by their time, which stays off title and dot", async () => {
+test("sidebar rows omit redundant timestamps so long conversation titles use full row width", async () => {
   const app = await openApp();
-  expect(app.texts()).toContain("5m");
-  expect(app.texts().some((t) => /^[A-Z][a-z]{2} 20\d\d$/.test(t))).toBe(true);
+  expect(app.texts()).not.toContain("5m");
+  expect(app.texts().some((t) => /^[A-Z][a-z]{2} 20\d\d$/.test(t))).toBe(false);
   const title = app.layout("text:A conversation with a title far longer than the list is wide");
-  const time = app.layout("text:now");
-  if (!title || !time) throw new Error("the row is not on screen");
-  expect(title.width).toBeGreaterThan(140);
-  expect(title.x + title.width <= time.x).toBe(true);
-  expect(time.x + time.width <= 240 - 20).toBe(true);
+  if (!title) throw new Error("the row is not on screen");
+  expect(title.width).toBeGreaterThan(175);
+  expect(title.x + title.width <= 240 - 16).toBe(true);
 });
 
 test("Enter while the saved conversations are searched waits, and opens what is found", async () => {

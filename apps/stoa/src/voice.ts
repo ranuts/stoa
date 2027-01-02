@@ -1,5 +1,4 @@
 import * as fs from "fs/promises";
-import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
 import { versionedApiBase } from "./inference/client";
 import { detectCloudProvider, resolveProviderCapabilities } from "./inference/cloud-presets";
@@ -73,6 +72,7 @@ const binaryProbeCache = new Map<string, { value: string | null; expiresAt: numb
 async function findFirstExisting(
   candidates: string[],
   probeArgs: string[] = ["--version"],
+  timeoutMs = 1500,
 ): Promise<string | null> {
   const cacheKey = `${candidates.join("|")}::${probeArgs.join(" ")}`;
   const cached = binaryProbeCache.get(cacheKey);
@@ -83,7 +83,7 @@ async function findFirstExisting(
     try {
       if (!(await isProbeable(c))) continue;
       const command = toSpawnCommand(c, probeArgs);
-      const res = await run(command.cmd, command.args, { timeoutMs: 1500 });
+      const res = await run(command.cmd, command.args, { timeoutMs });
       if (res.code === 0) {
         binaryProbeCache.set(cacheKey, { value: c, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
         return c;
@@ -497,12 +497,14 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
           `whisper-server${exe}`,
         ],
         ["--help"],
+        // First cold probe on macOS compiles Metal shaders, which can exceed 1.5s under load.
+        4500,
       );
       if (!serverBin || myGen !== warmWhisperGen) return false;
 
       stopWarmWhisperServer(true);
       // Refuse warm server if an unrelated local service already occupies WHISPER_SERVER_PORT
-      const portOccupied = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
+      const portOccupied = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/health`, {
         signal: AbortSignal.timeout(300),
       }).then(
         () => true,
@@ -515,6 +517,10 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
         modelPath,
         "-l",
         "auto",
+        "-nt",
+        "-sns",
+        "-t",
+        "6",
         "--host",
         "127.0.0.1",
         "--port",
@@ -551,7 +557,7 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
         try {
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), 600);
-          const res = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
+          const res = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/health`, {
             signal: ctrl.signal,
           }).finally(() => clearTimeout(t));
           if (!childExited && warmWhisperServer === child && res.ok) {
@@ -592,6 +598,72 @@ export function spokenText(transcript: string): string {
   return /[\p{L}\p{N}]/u.test(spoken) ? transcript.trim() : "";
 }
 
+const ZH_WHISPER_PROMPT = "以下是普通话句子，使用简体中文。";
+
+/**
+ * Fast PCM silence check for 16-bit mono WAV recordings. Skips invoking Whisper on silent clips
+ * (0ms instead of 1-2s of temperature fallback + Chinese prompt hallucinations).
+ */
+async function isSilentPcmWav(wavPath: string): Promise<boolean> {
+  try {
+    const bytes = await fs.readFile(wavPath);
+    if (bytes.length < 64) return false;
+    // Standard RIFF/WAVE PCM header check
+    if (
+      bytes[0] !== 0x52 ||
+      bytes[1] !== 0x49 ||
+      bytes[2] !== 0x46 ||
+      bytes[3] !== 0x46 ||
+      bytes[8] !== 0x57 ||
+      bytes[9] !== 0x41 ||
+      bytes[10] !== 0x56 ||
+      bytes[11] !== 0x45
+    ) {
+      return false;
+    }
+    // Locate "data" chunk (offset 12..128)
+    let offset = 12;
+    let dataStart = -1;
+    let dataEnd = bytes.length;
+    while (offset + 8 <= Math.min(bytes.length, 256)) {
+      const size =
+        bytes[offset + 4] |
+        (bytes[offset + 5] << 8) |
+        (bytes[offset + 6] << 16) |
+        (bytes[offset + 7] << 24);
+      if (
+        bytes[offset] === 0x64 &&
+        bytes[offset + 1] === 0x61 &&
+        bytes[offset + 2] === 0x74 &&
+        bytes[offset + 3] === 0x61
+      ) {
+        dataStart = offset + 8;
+        if (size > 0) dataEnd = Math.min(bytes.length, dataStart + size);
+        break;
+      }
+      if (size < 0) break;
+      offset += 8 + size + (size % 2);
+    }
+    if (dataStart < 0 || dataEnd - dataStart < 64) return false;
+    let peak = 0;
+    // Sample every 8th 16-bit PCM frame (2kHz effective scan) for O(1) sub-millisecond check
+    for (let i = dataStart; i + 1 < dataEnd; i += 16) {
+      const lo = bytes[i];
+      const hi = bytes[i + 1];
+      let sample = lo | (hi << 8);
+      if (sample >= 0x8000) sample -= 0x10000;
+      const abs = sample < 0 ? -sample : sample;
+      if (abs > peak) {
+        peak = abs;
+        if (peak >= 160) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The text of a recording, empty when nobody spoke in it. */
 export async function transcribeAudioFile(
   wavPath: string,
@@ -599,6 +671,7 @@ export async function transcribeAudioFile(
 ): Promise<string> {
   const lang = opts?.language ?? "auto";
   const backend = opts?.backend;
+  if (await isSilentPcmWav(wavPath)) return "";
 
   const curlFileFormArg = (p: string) =>
     `file=@"${p.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -632,6 +705,7 @@ export async function transcribeAudioFile(
       "-F",
       `model=${model}`,
       ...(lang !== "auto" ? ["-F", `language=${lang}`] : []),
+      ...(lang === "zh" ? ["-F", `prompt=${ZH_WHISPER_PROMPT}`] : []),
     ];
     const res = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
       try {
@@ -676,7 +750,7 @@ export async function transcribeAudioFile(
           `language=${lang}`,
           "-F",
           "translate=false",
-          ...(lang === "zh" ? ["-F", "prompt=以下是简体中文普通话。"] : []),
+          ...(lang === "zh" ? ["-F", `prompt=${ZH_WHISPER_PROMPT}`] : []),
         ],
         { timeoutMs: 25_000 },
       );
@@ -705,7 +779,20 @@ export async function transcribeAudioFile(
     let stderr = "";
     let settled = false;
     const command = toSpawnCommand(whisperCli, [
-      "-m", modelPath, "-f", wavPath, "-l", lang, "--no-timestamps",
+      "-m",
+      modelPath,
+      "-f",
+      wavPath,
+      "-l",
+      lang,
+      "-t",
+      "6",
+      "-bo",
+      "2",
+      "-sns",
+      "-np",
+      "--no-timestamps",
+      ...(lang === "zh" ? ["--prompt", ZH_WHISPER_PROMPT] : []),
     ]);
     const child = spawn(command.cmd, command.args, { lines: true });
     const timer = setTimeout(() => {

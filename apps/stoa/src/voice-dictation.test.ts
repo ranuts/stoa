@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import en from "../locales/en.json";
-import { createVoiceController } from "./controllers/voice-controller";
+import { createVoiceController, defaultSpeechLangForLocale } from "./controllers/voice-controller";
 import type { StoaPlatform } from "./platform";
 import { createAppStore } from "./store/useAppStore";
 import { offersCloudSpeech, spokenText } from "./voice";
@@ -16,6 +16,7 @@ function dictation() {
   let count = 0;
   const store = createAppStore(true);
   const remove = async (wav: string) => void files.splice(files.indexOf(wav), 1);
+  const seenLangs: Array<string | undefined> = [];
   const voice = createVoiceController(
     { desktop: true, store, focusComposer: () => {}, showNotice: (m) => notices.push(m) },
     {
@@ -25,7 +26,8 @@ function dictation() {
         files.push(wavPath);
         return { wavPath, stop: async () => (heard.isRecorded ? wavPath : null), cancel: () => remove(wavPath) };
       },
-      transcribe: async () => {
+      transcribe: async (_wav, opts) => {
+        seenLangs.push(opts?.language);
         if (heard.fails) throw new Error("offline");
         return heard.text;
       },
@@ -38,7 +40,7 @@ function dictation() {
     await voice.handleToggleVoiceDictation();
     await voice.handleFinishVoice();
   };
-  return { store, voice, notices, files, heard, computer, speak };
+  return { store, voice, notices, files, heard, computer, speak, seenLangs };
 }
 
 test("a recording in which nothing was heard is kept, and the microphone tries it again", async () => {
@@ -109,4 +111,26 @@ test("speech goes only to services that take it, and to addresses Stoa does not 
     expect({ url, offers: offersCloudSpeech(url) }).toEqual({ url, offers: false });
   }
   expect(offersCloudSpeech("https://proxy.example/v1", { deepseek: "https://proxy.example/v1" })).toBe(false);
+});
+
+test("speech language follows active UI locale by default and passes concrete language to STT", async () => {
+  expect(defaultSpeechLangForLocale("zh")).toBe("zh");
+  expect(defaultSpeechLangForLocale("en")).toBe("en");
+
+  const { store, voice, speak, seenLangs } = dictation();
+  store.locale.set("zh");
+  expect(voice.voiceLang()).toBe("zh");
+  await speak("你好");
+  expect(seenLangs.at(-1)).toBe("zh");
+
+  store.locale.set("en");
+  expect(voice.voiceLang()).toBe("en");
+  await speak("Hello");
+  expect(seenLangs.at(-1)).toBe("en");
+
+  // Manual override stays pinned across locale switches
+  voice.cycleVoiceLang();
+  expect(voice.voiceLang()).toBe("ja");
+  store.locale.set("zh");
+  expect(voice.voiceLang()).toBe("ja");
 });
