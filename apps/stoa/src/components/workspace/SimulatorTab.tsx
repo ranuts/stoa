@@ -30,7 +30,6 @@ import {
 } from "../../simulator";
 import { Icon } from "../Icon";
 import { LiveDot } from "../ui/Enter";
-import { GLASS_PILL_STYLE, glassClusterClass } from "../ui/glass";
 
 export interface SimulatorTabProps {
   locale: () => Locale;
@@ -446,10 +445,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
                     class="absolute bottom-2.5 left-2.5 right-2.5 items-center"
                     style={{ pointerEvents: "none" }}
                   >
-                    <View
-                      class={`px-3 py-1 rounded-full shadow-sm flex-row items-center gap-1.5 ${glassClusterClass()}`}
-                      style={GLASS_PILL_STYLE}
-                    >
+                    <View class="px-3 py-1 rounded-full bg-popover/95 border border-border shadow-md flex-row items-center gap-1.5">
                       <If when={visibleAction()!.source === "ai"}>
                         <LiveDot />
                       </If>

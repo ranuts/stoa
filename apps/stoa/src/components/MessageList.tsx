@@ -573,7 +573,7 @@ export function MessageList(props: MessageListProps) {
                       }
                       class={
                         isUser()
-                          ? "max-w-full px-4 py-2.5 rounded-2xl bg-accent/10 overflow-hidden"
+                          ? "max-w-full px-4 py-2.5 rounded-2xl bg-secondary border border-border/60 overflow-hidden"
                           : "w-full"
                       }
                     >
@@ -645,7 +645,7 @@ export function MessageList(props: MessageListProps) {
                       <Each of={msg().supplements ?? []} key={(s) => s.id}>
                         {(added) => (
                           <View
-                            class="mb-3 self-end max-w-full px-4 py-2.5 rounded-2xl bg-accent/10 overflow-hidden"
+                            class="mb-3 self-end max-w-full px-4 py-2.5 rounded-2xl bg-secondary border border-border/60 overflow-hidden"
                           >
                             <Text class={isPhone ? "text-base text-foreground" : "text-sm text-foreground"}>
                               {added().text}
@@ -744,12 +744,12 @@ export function MessageList(props: MessageListProps) {
                             {(art) => (
                               <View
                                 role="button"
-                                class="rounded-2xl bg-card border border-border/80 p-3 hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors"
+                                class="rounded-xl bg-secondary/70 border border-border p-3 hover:bg-muted flex-row items-center justify-between gap-3 transition-colors"
                                 onPress={() => props.onOpenArtifact?.(art(), msg().id)}
                               >
                                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                                  <View class="w-9 h-9 rounded-lg bg-secondary border border-border/80 items-center justify-center">
-                                    <Icon name="sparkles" size={15} tone="accent" />
+                                  <View class="w-8 h-8 rounded-lg bg-background border border-border items-center justify-center">
+                                    <Icon name="sparkles" size={14} tone="accent" />
                                   </View>
                                   <View class="flex-1 min-w-0">
                                     <Text

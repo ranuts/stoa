@@ -32,11 +32,11 @@ export function PairLinkModal(props: PairLinkModalProps) {
       <View
         focusable={false}
         accessible={false}
-        class="w-full max-w-md rounded-3xl bg-card border border-border shadow-2xl p-5 flex-col gap-3"
+        class="w-full max-w-md rounded-2xl bg-card border border-border shadow-2xl p-5 flex-col gap-3"
         onPress={() => {}}
       >
         <Text class="text-base font-semibold text-foreground">{L("pairing.confirmTitle")}</Text>
-        <View class="rounded-2xl bg-secondary px-4 py-3 flex-col gap-1">
+        <View class="rounded-r-lg bg-secondary border-l-2 border-accent px-3.5 py-2.5 flex-col gap-1">
           <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
             {props.pending()?.name ?? ""}
           </Text>
@@ -53,14 +53,14 @@ export function PairLinkModal(props: PairLinkModalProps) {
         <View class="flex-row gap-2 pt-1">
           <View
             role="button"
-            class="flex-1 h-12 rounded-full bg-secondary items-center justify-center active:bg-muted"
+            class="flex-1 h-11 rounded-xl bg-secondary border border-border items-center justify-center active:bg-muted transition-colors"
             onPress={() => answer(false)}
           >
             <Text class="text-sm font-medium text-foreground">{L("common.cancel")}</Text>
           </View>
           <View
             role="button"
-            class="flex-1 h-12 rounded-full bg-primary items-center justify-center active:opacity-85"
+            class="flex-1 h-11 rounded-xl bg-primary items-center justify-center active:opacity-85 transition-opacity"
             onPress={() => answer(true)}
           >
             <Text class="text-sm font-semibold text-primary-foreground">

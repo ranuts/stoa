@@ -25,7 +25,7 @@ export function AskSheet(props: {
         paddingBottom: desktop ? 24 : Math.max(keyboardFrame().height, safeArea().bottom) + 12,
       }}
     >
-      <View class="w-full max-w-xl max-h-full shadow-2xl rounded-2xl">
+      <View class="w-full max-w-xl max-h-full shadow-2xl rounded-r-xl overflow-hidden">
         <If
           when={props.approval() !== null}
           else={<QuestionCard locale={props.locale} pending={props.question} />}

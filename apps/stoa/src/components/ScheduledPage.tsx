@@ -371,7 +371,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                     />
                   }
                 >
-                  <View class="rounded-2xl bg-card border border-border p-4 flex-col gap-2.5 hover:border-foreground/20 transition-colors">
+                  <View class="rounded-xl bg-background border border-border p-4 flex-col gap-2.5 hover:border-foreground/25 transition-colors">
                     <View class="flex-row items-start justify-between gap-3">
                       <View class="flex-1 min-w-0">
                         <View class="flex-row items-center gap-2">
@@ -381,7 +381,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                           >
                             {tk().title}
                           </Text>
-                          <View class="shrink-0 px-2 py-0.5 rounded-md bg-secondary border border-border">
+                          <View class="shrink-0 px-1.5 py-0.5 rounded bg-muted">
                             <Text class="text-xs text-muted-foreground">
                               {formatSchedule(tk(), props.locale())}
                             </Text>
@@ -456,13 +456,13 @@ export function ScheduledPage(props: ScheduledPageProps) {
         </If>
 
         {/* Curated Starter Templates */}
-        <View class="flex-col gap-2.5">
-          <Text class="text-xs font-medium text-muted-foreground px-1">
+        <View class="flex-col gap-1.5">
+          <Text class="text-xs font-semibold text-muted-foreground pb-2 border-b border-border">
             {L("scheduled.starterHeader")}
           </Text>
-          <View class="flex-col gap-2">
+          <View class="flex-col">
             <Each of={STARTER_TEMPLATES} key={(tpl) => tpl.titleEn}>
-              {(tpl) => {
+              {(tpl, idx) => {
                 const isZh = () => props.locale() === "zh";
                 return (
                   <If
@@ -485,12 +485,14 @@ export function ScheduledPage(props: ScheduledPageProps) {
                   >
                     <View
                       role="button"
-                      class="rounded-2xl bg-secondary/70 border border-border p-4 flex-row items-center justify-between gap-4 hover:bg-muted/70 hover:border-foreground/20 active:scale-95 transition-all duration-150"
+                      class={`py-3 px-2 rounded-lg flex-row items-center justify-between gap-4 hover:bg-muted/60 active:scale-95 transition-colors ${
+                        idx() > 0 ? "border-t border-border/60" : ""
+                      }`}
                       onPress={() => formAt.set(tpl().titleEn)}
                     >
                       <View class="flex-row items-start gap-3 flex-1 min-w-0">
-                        <View class="w-8 h-8 rounded-xl bg-card border border-border items-center justify-center mt-0.5">
-                          <Icon name={tpl().icon} size={15} tone="foreground" />
+                        <View class="w-8 h-8 rounded-lg bg-muted items-center justify-center mt-0.5 shrink-0">
+                          <Icon name={tpl().icon} size={14} tone="foreground" />
                         </View>
                         <View class="flex-1 min-w-0">
                           <Text class="text-sm font-medium text-foreground">
@@ -501,7 +503,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                           </Text>
                         </View>
                       </View>
-                      <View class="px-2.5 py-1 rounded-lg bg-card border border-border">
+                      <View class="px-2.5 py-1 rounded-lg bg-background border border-border shrink-0">
                         <Text class="text-xs font-medium text-foreground">
                           {L("common.addPlus")}
                         </Text>

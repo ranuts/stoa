@@ -67,7 +67,7 @@ function QuietButton(props: { icon?: IconName; label: string; showLabel?: boolea
       role="button"
       accessibilityLabel={props.label}
       tooltip={props.showLabel ? undefined : <Tooltip>{props.label}</Tooltip>}
-      class="h-7 min-w-7 px-1.5 rounded-lg hover:bg-muted flex-row items-center justify-center gap-1.5 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+      class="h-7 min-w-7 px-1.5 rounded-lg hover:bg-muted flex-row items-center justify-center gap-1.5 active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
       onPress={(e) => props.onPress(e.pagePosition)}
     >
       <If when={props.icon !== undefined}>
@@ -91,7 +91,7 @@ function Hint(props: {
   more?: () => Array<{ label: string; onPress: () => void }>;
 }) {
   return (
-    <View class="mt-4 self-start pl-3.5 pr-1.5 py-1.5 rounded-xl bg-secondary flex-row items-center gap-3">
+    <View class="mt-4 self-start pl-3.5 pr-1.5 py-1.5 rounded-r-xl bg-secondary border-l-2 border-foreground/25 flex-row items-center gap-3">
       <Text class="py-1 text-xs text-muted-foreground">{props.text}</Text>
       <If when={!props.disabled}>
         <View
@@ -325,7 +325,7 @@ export function TurnView(props: TurnViewProps) {
               />
             </If>
           </View>
-          <View selectable class="px-4 py-2.5 rounded-2xl bg-accent/10">
+          <View selectable class="px-4 py-2.5 rounded-2xl bg-secondary border border-border/60">
             <Text class="text-sm leading-6 text-foreground">{user()?.content ?? ""}</Text>
           </View>
         </View>
@@ -371,7 +371,7 @@ export function TurnView(props: TurnViewProps) {
 
       <Each of={reply()?.supplements ?? []} key={(s) => s.id}>
         {(added) => (
-          <View selectable class="mb-5 self-end max-w-lg px-4 py-2.5 rounded-2xl bg-accent/10">
+          <View selectable class="mb-5 self-end max-w-lg px-4 py-2.5 rounded-2xl bg-secondary border border-border/60">
             <Text class="text-sm leading-6 text-foreground">{added().text}</Text>
           </View>
         )}
@@ -415,10 +415,10 @@ export function TurnView(props: TurnViewProps) {
         <View
           role="button"
           accessibilityLabel={L("simulator.cardTitle")}
-          class="mt-4 h-14 px-4 rounded-2xl bg-card border border-border hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+          class="mt-4 h-14 px-3.5 rounded-xl bg-secondary/70 border border-border hover:bg-muted flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
           onPress={() => props.actions.onOpenSimulator?.()}
         >
-          <View class="relative w-8 h-8 rounded-xl bg-secondary items-center justify-center shrink-0">
+          <View class="relative w-7 h-7 rounded-lg bg-background border border-border items-center justify-center shrink-0">
             <Icon name="monitor" size={14} tone="foreground" />
             <If when={simulatorDevices().some((d) => d.state === "booted")}>
               <View class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-card" />
@@ -441,7 +441,7 @@ export function TurnView(props: TurnViewProps) {
         {(art) => (
           <View
             role="button"
-            class="mt-4 h-14 px-4 rounded-2xl bg-card border border-border hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            class="mt-4 h-13 px-3.5 rounded-xl bg-secondary/70 border border-border hover:bg-muted flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.actions.onOpenArtifact(art())}
           >
             <Text class="flex-1 min-w-0 text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
@@ -454,7 +454,7 @@ export function TurnView(props: TurnViewProps) {
       </Each>
 
       <If when={Boolean(error())}>
-        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
+        <View class="mt-1 px-4 py-3 rounded-r-xl bg-secondary border-l-2 border-destructive flex-col gap-2">
           <View class="flex-col gap-0.5" selectable>
             <If when={!saysHowItEnded(reply())}>
               <Text class="text-sm font-medium text-foreground">{L("task.failed")}</Text>
@@ -523,7 +523,7 @@ export function TurnView(props: TurnViewProps) {
           <QuietButton
             icon="copy"
             showLabel={copied()}
-            label={copied() ? L("common.copied") : L("task.copyResult")}
+            label={copied() ? `✓ ${L("common.copied")}` : L("task.copyResult")}
             onPress={() => {
               void Clipboard.writeText(content()).then(() => copied.set(true));
             }}

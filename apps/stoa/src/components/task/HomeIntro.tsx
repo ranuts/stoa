@@ -111,7 +111,7 @@ export function HomeIntro(props: {
                   <View
                     role="button"
                     accessibilityLabel={`${props.titleOf(s())}, ${label()}`}
-                    class="flex-1 min-w-0 p-3.5 rounded-2xl bg-secondary/70 hover:bg-muted border border-border/50 flex-col gap-1.5 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="flex-1 min-w-0 p-3.5 rounded-xl bg-background hover:bg-secondary border border-border flex-col gap-1.5 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
                     onPress={() => props.onSelect(s().id)}
                   >
                     <View class="flex-row items-center gap-1.5">

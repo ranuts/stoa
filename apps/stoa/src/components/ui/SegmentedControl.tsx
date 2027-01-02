@@ -26,17 +26,17 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
   const itemClass = () => {
     const base = props.fill ? "flex-1" : "";
     if (props.size === "sm") {
-      return `${base} ${mobile ? "min-h-11" : "py-1.5"} px-2 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
+      return `${base} ${mobile ? "min-h-11" : "py-1.5"} px-2 rounded-lg items-center justify-center transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
     }
-    return `${base} ${mobile ? "min-h-11 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
+    return `${base} ${mobile ? "min-h-11 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
   };
 
   return (
     <View
       class={
         props.size === "sm"
-          ? "max-w-full p-1 rounded-xl bg-secondary flex-row flex-wrap gap-1"
-          : "max-w-full p-0.5 rounded-lg bg-foreground/5 flex-row flex-wrap gap-0.5"
+          ? "max-w-full p-1 rounded-xl bg-muted flex-row flex-wrap gap-1"
+          : "max-w-full p-0.5 rounded-lg bg-muted flex-row flex-wrap gap-0.5"
       }
     >
       <Each of={props.options()} key={(opt) => opt.id}>
@@ -49,12 +49,8 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
               accessibilityState={{ selected: active() }}
               class={`${itemClass()} ${
                 active()
-                  ? props.size === "sm"
-                    ? "bg-card shadow-xs"
-                    : "bg-background shadow-xs"
-                  : props.size === "sm"
-                    ? "hover:bg-muted/60"
-                    : "hover:bg-background/50"
+                  ? "bg-background border border-border"
+                  : "border border-transparent hover:bg-background/50"
               }`}
               onPress={() => props.onChange(opt().id)}
             >
