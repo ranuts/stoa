@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { GENERATED_FILE, generateGatewayScript } from "../apps/gateway/build";
+import { BUNDLED_SKILL_DOCS } from "../apps/stoa/src/bundled-skills";
 
 const root = process.cwd();
 let failures = 0;
@@ -113,12 +114,14 @@ const srcFiles = [
     : []),
 ];
 
-// 3. Validate bundled apps/stoa/skills/*/SKILL.md frontmatter
+// 3. Validate bundled apps/stoa/skills/*/SKILL.md frontmatter + runtime parity with bundled-skills.ts
 const skillsDir = path.join(root, "apps/stoa/skills");
 if (fs.existsSync(skillsDir)) {
   const skillFolders = fs
     .readdirSync(skillsDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith("."));
+  const bundledMap = new Map(BUNDLED_SKILL_DOCS.map((d) => [d.id, d.raw.trim()]));
+  const diskNonArtifactIds = new Set<string>();
   let validSkills = 0;
   for (const folder of skillFolders) {
     const mdPath = path.join(skillsDir, folder.name, "SKILL.md");
@@ -132,9 +135,23 @@ if (fs.existsSync(skillsDir)) {
       continue;
     }
     validSkills++;
+    if (folder.name !== "artifact") {
+      diskNonArtifactIds.add(folder.name);
+      const embedded = bundledMap.get(folder.name);
+      if (embedded === undefined) {
+        fail(`Bundled skill missing from apps/stoa/src/bundled-skills.ts: ${folder.name}`);
+      } else if (embedded !== content) {
+        fail(`Bundled skill drift between apps/stoa/skills/${folder.name}/SKILL.md and apps/stoa/src/bundled-skills.ts`);
+      }
+    }
+  }
+  for (const id of bundledMap.keys()) {
+    if (!diskNonArtifactIds.has(id)) {
+      fail(`Stale entry in apps/stoa/src/bundled-skills.ts without apps/stoa/skills/${id}/SKILL.md`);
+    }
   }
   if (validSkills > 0) {
-    pass(`Validated ${validSkills} bundled skills/*/SKILL.md files`);
+    pass(`Validated ${validSkills} bundled skills/*/SKILL.md files & runtime parity`);
   }
 }
 

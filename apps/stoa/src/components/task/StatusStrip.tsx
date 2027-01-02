@@ -6,6 +6,7 @@ import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform } from "../../platform";
 import { simulatorDevices } from "../../simulator";
 import { Icon } from "../Icon";
+import { LiveDot } from "../ui/Enter";
 
 export interface StatusStripProps {
   locale: () => Locale;
@@ -80,7 +81,7 @@ export function StatusStrip(props: StatusStripProps) {
   const bootedSim = computed(() => simulatorDevices().find((d) => d.state === "booted") ?? null);
   const pct = () => Math.max(0, Math.min(100, props.contextPercent()));
   const pillBtn =
-    "h-5 px-1.5 rounded-md hover:bg-background/50 active:scale-95 flex-row items-center gap-1 transition-all";
+    "h-5 px-1.5 rounded-md hover:bg-muted active:scale-95 flex-row items-center gap-1 transition-colors";
 
   return (
     <View class="h-7 px-3 border-t border-border bg-sidebar flex-row items-center justify-between gap-3 shrink-0">
@@ -143,8 +144,8 @@ export function StatusStrip(props: StatusStripProps) {
       {/* Right Cluster: Active Tasks + Booted Sim + Live Context Meter + Model Status + New Window */}
       <View class="flex-row items-center gap-1.5 shrink-0">
         <If when={props.runningCount() > 0}>
-          <View class="h-5 px-2 rounded-full bg-accent/15 flex-row items-center gap-1">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+          <View class="h-5 px-1.5 rounded bg-accent/15 flex-row items-center gap-1">
+            <LiveDot small />
             <Text class="text-xs font-medium text-accent dark:text-foreground">
               {L("desktopShell.statusRunning", { count: props.runningCount() })}
             </Text>

@@ -198,7 +198,7 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-colors focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
@@ -209,7 +209,7 @@ export function Sidebar(props: SidebarProps) {
 
         <View
           role="button"
-          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-colors focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
@@ -223,7 +223,7 @@ export function Sidebar(props: SidebarProps) {
         <If when={Boolean(props.onOpenTerminal) && Boolean(props.hasTerminal?.())}>
           <View
             role="button"
-            class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center gap-2.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-11 px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center gap-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.onOpenTerminal?.()}
           >
             <Icon name="terminal" size={14} tone="muted" />
@@ -255,10 +255,10 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`group px-2.5 min-h-12 py-1.5 mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`group px-2.5 min-h-12 py-1.5 mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
                             active()
-                              ? "bg-sidebar-accent border-border/65 shadow-xs"
-                              : "border-transparent hover:bg-sidebar-accent/70"
+                              ? "bg-muted"
+                              : "hover:bg-muted/60"
                           }`}
                           onPress={() => {
                             const now = Date.now();
@@ -282,17 +282,15 @@ export function Sidebar(props: SidebarProps) {
                               }
                             >
                               <View
-                                class="w-1.5 h-1.5 rounded-full"
-                                style={{
-                                  backgroundColor:
-                                    runState(s().id) !== null
-                                      ? runState(s().id) === "waiting"
-                                        ? "#d97706"
-                                        : "#3b82f6"
+                                class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  runState(s().id) === "waiting"
+                                    ? "bg-amber-500"
+                                    : runState(s().id) !== null
+                                      ? "bg-accent"
                                       : hasFailed(s())
-                                        ? "#dc2626"
-                                        : "#3b82f6",
-                                }}
+                                        ? "bg-destructive"
+                                        : "bg-accent"
+                                }`}
                               />
                             </If>
                           <View class="flex-1 min-w-0 flex-col">
@@ -389,8 +387,8 @@ export function Sidebar(props: SidebarProps) {
             pointerEvents: "none",
             backgroundImage:
               colorScheme() === "dark"
-                ? "linear-gradient(to bottom, #1b1b1c 0%, rgba(27, 27, 28, 0.72) 45%, rgba(27, 27, 28, 0) 100%)"
-                : "linear-gradient(to bottom, #f9fafb 0%, rgba(249, 250, 251, 0.75) 45%, rgba(249, 250, 251, 0) 100%)",
+                ? "linear-gradient(to bottom, #111113 0%, rgba(17, 17, 19, 0.72) 45%, rgba(17, 17, 19, 0) 100%)"
+                : "linear-gradient(to bottom, #f7f7f8 0%, rgba(247, 247, 248, 0.75) 45%, rgba(247, 247, 248, 0) 100%)",
           }}
         />
         <View
@@ -399,8 +397,8 @@ export function Sidebar(props: SidebarProps) {
             pointerEvents: "none",
             backgroundImage:
               colorScheme() === "dark"
-                ? "linear-gradient(to top, #1b1b1c 0%, rgba(27, 27, 28, 0.72) 45%, rgba(27, 27, 28, 0) 100%)"
-                : "linear-gradient(to top, #f9fafb 0%, rgba(249, 250, 251, 0.75) 45%, rgba(249, 250, 251, 0) 100%)",
+                ? "linear-gradient(to top, #111113 0%, rgba(17, 17, 19, 0.72) 45%, rgba(17, 17, 19, 0) 100%)"
+                : "linear-gradient(to top, #f7f7f8 0%, rgba(247, 247, 248, 0.75) 45%, rgba(247, 247, 248, 0) 100%)",
           }}
         />
       </View>

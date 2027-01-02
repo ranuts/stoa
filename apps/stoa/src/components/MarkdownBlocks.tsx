@@ -513,8 +513,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
               <View>{renderSimpleBlock()}</View>
             </If>
             <If when={isCodeBlock()}>
-              <View class="group rounded-2xl bg-secondary/80 border border-border/70 overflow-hidden">
-                <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between gap-2">
+              <View class="group rounded-xl bg-secondary border border-border overflow-hidden">
+                <View class="px-3.5 py-2 border-b border-border/60 flex-row items-center justify-between gap-2">
                   <Text
                     class="flex-1 min-w-0 text-xs text-muted-foreground"
                     style={{ ...monoFont(), numberOfLines: 1 }}
@@ -532,7 +532,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel={isFolded() ? props.t().show : props.t().hide}
-                        class={`hover:opacity-80 active:scale-95 transition-all duration-150 ${mobileBtnCls}`}
+                        class={`hover:opacity-80 active:scale-95 transition-colors ${mobileBtnCls}`}
                         onPress={() =>
                           foldedBlocks.update((prev) => ({
                             ...prev,
@@ -549,7 +549,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.openInArtifacts")}
-                        class={`flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-all duration-150 ${mobileBtnCls}`}
+                        class={`flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-colors ${mobileBtnCls}`}
                         onPress={() =>
                           props.onOpenArtifact?.({
                             title: `${codeBlock().lang || "snippet"}.${codeBlock().lang || "txt"}`,

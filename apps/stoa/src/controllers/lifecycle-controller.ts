@@ -28,6 +28,7 @@ import { detectPlatform } from "../platform";
 import { registerDesktopPush } from "./desktop-push";
 import { registerPhoneSync } from "./phone-sync";
 import { runScheduler } from "./scheduler";
+import type { CustomSkill } from "../commands";
 import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
 import {
   isStorageBlocked,
@@ -226,33 +227,42 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           .then((m) => m.runStartupStorageMaintenance())
           .catch(() => undefined);
       }
+      const mergeSkills = (diskSkills: CustomSkill[]) => {
+        if (disposed) return;
+        const bundledSkills = loadBundledSkills();
+        const bundledCmds = new Set(bundledSkills.map((s) => s.command.toLowerCase()));
+        store.customSkills.update((prev) => {
+          const base = prev.filter(
+            (s) =>
+              !s.id.startsWith("skill-user-") &&
+              !s.id.startsWith("skill-builtin-") &&
+              !(s.id === "skill-review" && bundledCmds.has(s.command.toLowerCase())),
+          );
+          const seenCmds = new Set(base.map((s) => s.command.toLowerCase()));
+          const merged = [...base];
+          for (const sk of [...bundledSkills, ...diskSkills]) {
+            const key = sk.command.toLowerCase();
+            if (!seenCmds.has(key)) {
+              seenCmds.add(key);
+              merged.push(sk);
+            }
+          }
+          return merged;
+        });
+      };
+
       if (desktop) {
         // A service that is offline or still downloads takes up to a minute; nothing below needs one
         void hooks.loadMcpRegistry().catch(() => undefined);
         await Promise.all([
           desktopEarlyScans ?? Promise.all([hooks.refreshHealth(), hooks.refreshModelsAndGgufs()]),
           loadUserDiskSkills()
-            .then((diskSkills) => {
-              if (disposed) return;
-              const bundledSkills = loadBundledSkills();
-              store.customSkills.update((prev) => {
-                const base = prev.filter(
-                  (s) => !s.id.startsWith("skill-user-") && !s.id.startsWith("skill-builtin-"),
-                );
-                const seenCmds = new Set(base.map((s) => s.command.toLowerCase()));
-                const merged = [...base];
-                for (const sk of [...bundledSkills, ...diskSkills]) {
-                  const key = sk.command.toLowerCase();
-                  if (!seenCmds.has(key)) {
-                    seenCmds.add(key);
-                    merged.push(sk);
-                  }
-                }
-                return merged;
-              });
-            })
-            .catch(() => undefined),
+            .then((diskSkills) => mergeSkills(diskSkills))
+            .catch(() => mergeSkills([])),
         ]);
+      } else {
+        // Mobile standalone mode also receives all bundled SKILL.md slash commands
+        mergeSkills([]);
       }
 
       if (disposed) return;

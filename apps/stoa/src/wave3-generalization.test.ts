@@ -185,6 +185,14 @@ test("runtime audit regressions: Windows PowerShell escaping, macOS :default rec
   const bundled = loadBundledSkills();
   const explain = bundled.find((s) => s.command === "/explain");
   const review = bundled.find((s) => s.command === "/review");
+  const design = bundled.find((s) => s.command === "/design");
+  const motion = bundled.find((s) => s.command === "/motion");
+  const unslop = bundled.find((s) => s.command === "/unslop");
+  const agentUi = bundled.find((s) => s.command === "/agent-ui");
   expect(explain?.labelZh).toBe("深入浅出解释");
   expect(review?.labelZh).toBe("审查代码");
+  expect(design?.labelZh).toBe("视觉方案与交互画板");
+  expect(motion?.labelZh).toBe("界面动效与微交互打磨");
+  expect(unslop?.labelZh).toBe("界面去噪与质感重构");
+  expect(agentUi?.labelZh).toBe("AI Agent 与移动端交互模式");
 });

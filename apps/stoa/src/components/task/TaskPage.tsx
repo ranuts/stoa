@@ -7,8 +7,7 @@ import type { PendingApprovalState } from "../../harness/approvals";
 import type { PendingAskUserState } from "../../harness/approvals";
 import type { StreamingOverlay } from "../MessageList";
 import { Icon } from "../Icon";
-import { Enter } from "../ui/Enter";
-import { GLASS_PILL_STYLE, glassClusterClass } from "../ui/glass";
+import { Enter, LiveDot } from "../ui/Enter";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
@@ -144,7 +143,7 @@ export function TaskPage(props: TaskPageProps) {
               <If when={row().kind === "earlier"}>
                 <View
                   role="button"
-                  class="mb-6 self-start h-7 px-3 rounded-full bg-secondary/70 border border-border/70 hover:bg-muted justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                  class="mb-6 self-start h-7 px-3 rounded-lg bg-secondary border border-border hover:bg-muted justify-center transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={() =>
                     hidden() > 0 ? earlierShown.update((n) => n + EARLIER_PAGE) : earlierShown.set(0)
                   }
@@ -180,8 +179,8 @@ export function TaskPage(props: TaskPageProps) {
                 </View>
               </If>
               <If when={row().kind === "starting"}>
-                <View class="py-3 px-4 rounded-2xl bg-secondary/60 border border-border/70 flex-row items-center gap-2.5">
-                  <View class="w-2 h-2 rounded-full bg-accent" />
+                <View class="py-2.5 px-3.5 rounded-r-xl bg-secondary border-l-2 border-accent flex-row items-center gap-2.5">
+                  <LiveDot small />
                   <Text class="flex-1 min-w-0 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                     {props.engineLog?.() || L("common.starting")}
                   </Text>
@@ -190,7 +189,7 @@ export function TaskPage(props: TaskPageProps) {
               <If when={row().kind === "queued"}>
                 <View class="flex-col gap-2">
                   <If when={queuedBlank()}>
-                    <View selectable class="self-end max-w-lg px-4 py-2.5 rounded-2xl bg-accent/10">
+                    <View selectable class="self-end max-w-lg px-4 py-2.5 rounded-2xl bg-secondary border border-border/60">
                       <Text class="text-sm leading-6 text-foreground">{props.queuedTexts()[0] ?? ""}</Text>
                     </View>
                   </If>
@@ -206,8 +205,7 @@ export function TaskPage(props: TaskPageProps) {
             <View
               role="button"
               accessibilityLabel={L("a11y.scrollToLatestMessage")}
-              class={`relative w-9 h-9 rounded-full shadow-md items-center justify-center hover:bg-background/50 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${glassClusterClass()}`}
-              style={GLASS_PILL_STYLE}
+              class="relative w-9 h-9 rounded-full bg-popover/95 border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => list?.scrollToEnd({ animated: true })}
             >
               <Icon name="chevron-down" size={16} tone="foreground" />

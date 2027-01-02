@@ -3,44 +3,38 @@ name: agent-ui
 command: /agent-ui
 label: AI Agent & Mobile UX Patterns
 labelZh: AI Agent 与移动端交互模式
-description: Design and build high-craft AI Agent interfaces (desktop & mobile) with zero-layout-shift streaming, openOnError tool traces, context breakdowns, HITL approvals, and catch-up recaps
-descriptionZh: 构建专业级 AI Agent 桌面与移动端界面：零布局抖动流式回答、报错自动展开工具链、上下文构成可视化、人在回路审批与移动端离线汇总
+description: Build desktop & mobile AI agent UIs with zero-layout-shift streaming, openOnError tools, context breakdowns, and HITL flows
+descriptionZh: 构建桌面与移动端 AI Agent 界面：零抖动流式回答、报错自动展开工具链、上下文构成拆解、人在回路审批与移动端伴侣体验
 ---
-Apply proven AI-agent UI & mobile interaction patterns (distilled from `affectUI` + Stoa × Ranui craft) when designing or implementing AI chat, autonomous agent dashboards, tool timelines, or mobile companion screens.
+Design or build AI-agent interfaces (chat, tool timelines, approvals, context meters, mobile companions) using production-proven interaction patterns (`affectUI` + Stoa × Ranui).
 
-### 1. Zero-Layout-Shift Streaming (`Streaming Without Jump`)
+### 1. Zero-Layout-Shift Streaming
 
-- **Grow downward only**: keep status lines, thinking disclosures, and surrounding chrome at fixed heights so live text never shoves the reader's eye upward or downward.
-- **Place settled add-ons below prose**: mount changed-file summaries, source cards, and reply action bars *underneath* the streamed body (or in pre-reserved space), never above finished prose.
-- **Never fight user scroll**: follow the stream only while the reader is anchored near the bottom; the moment they scroll up, pause auto-follow and surface a quiet "Jump to latest" button.
-- **Keep unfinished Markdown calm**: render unclosed code fences or tables in a stable container until their closing token arrives so layout geometry doesn't snap mid-stream.
-- **Zero-cost history (`still` on mount)**: completed historical turns ("Thought for 6s", settled tool groups) must mount static with zero entrance animations or layout measurements so 100+ turn threads scroll smoothly.
+- **Grow downward only**: keep status lines and thinking headers at fixed height; place changed-file summaries, sources, and action bars *below* streamed prose so settling never pushes text around.
+- **Never fight user scroll**: auto-follow only while anchored at bottom; on upward scroll, pause following and show a floating "Jump to latest" button.
+- **Stable unfinished Markdown**: keep unclosed code fences/tables in a fixed box until closing tokens arrive.
+- **Zero-cost history (`still` on mount)**: already-settled historical turns ("Thought for 6s", past tool runs) mount static with zero entrance animation or layout measurement.
 
-### 2. Tool Calls & Process Transparency
+### 2. Tool Calls & `openOnError` State Machine
 
-- **One readable line per call**: `[status dot] [icon] [verb] [concise target] [duration]` — hide raw JSON arguments and outputs behind click-to-expand.
-- **`openOnError` state machine**: keep healthy/running calls collapsed, **auto-expand any failed tool call** so the error message and retry button are immediately visible, respect manual user toggles, and auto-fold back if a retry succeeds.
-- **Group collapse**: fold multi-tool bursts into a single summary line (`Used 3 tools · 2.4s`), expanding cleanly on demand.
-- **Sub-agent & trace escalation**: use a compact single-line timeline for 1–5 sequential calls; switch to a swimlane / branching tree / waterfall only when parallel sub-agents or latency/cost debugging matter.
+- **1-line summary**: `[status dot] [icon] [verb] [short target] [duration]`; keep raw JSON args/outputs behind click-to-expand; fold multi-tool bursts (`Used 3 tools · 2.4s`).
+- **`openOnError`**: keep healthy calls collapsed, **auto-expand failed calls** (`status === "error"`), respect manual user toggles, and auto-fold back on retry success:
 
-### 3. Context Window Transparency (Actionable, Not Raw Token Counts)
+```ts
+const open = manualOverride !== undefined ? manualOverride : status === "error";
+```
 
-- Show context usage as a **percentage of the window** (not bare `"84,213 tokens"`), and when expanded break it into recognizable buckets: **System instructions · Connected tools · Memory · Attached files · Conversation**.
-- Put the **fix right next to the warning**: one-click file detach and one-click context compaction that reports how much room was freed.
-- Keep **long-term Memory** editable in its own dedicated surface rather than mixed into ephemeral chat turns.
+- Escalate to trees/waterfalls only when parallel sub-agents or latency/cost debugging require it.
 
-### 4. Human-in-the-Loop (HITL) & Decision Queues
+### 3. Actionable Context Window & HITL
 
-- **Exact target first**: before an agent acts, show the exact command, file path, or destination — never a vague "Allow agent to continue?".
-- **Left-rail interrupt bands**: visually distinguish pending approvals (amber `border-l-2`), destructive actions (red `border-l-2`), and clarifying questions (neutral/accent `border-l-2`) without nesting extra modal cards.
-- **Confirm → pause → fold**: in multi-decision inboxes, briefly confirm a resolved item (~1s) before folding it away and advancing focus to the next pending decision; provide **Undo** wherever an action is reversible.
+- Show context as `%` of window (not raw `"84,213 tokens"`), broken down by **System · Tools · Memory · Files · Chat**, with one-click file detach and one-click Compact reporting freed space.
+- Show the **exact command, file path, or target** before executing; separate approvals (amber `border-l-2`), destructive runs (red `border-l-2`), and questions (primary/accent `border-l-2`) as flat left-rail bands with **Undo** wherever reversible.
 
-### 5. Mobile Companion Patterns (One-Handed Agent Control)
+### 4. Mobile Companion Ergonomics (`>= 44pt`)
 
-- **Sort by "Who Needs You"**: place waiting approvals and questions at the top of mobile lists, allowing direct inline reply or one-tap jump without deep navigation.
-- **Catch Up recap**: when returning from background, summarize in one sentence what finished, what failed, and what is waiting — with inline Retry / Answer actions.
-- **Live View + Handoff**: when watching a remote desktop or simulator, stream live actions with a clear control indicator and let the user tap to take over and hand back seamlessly.
-- **Touch scrubbing & 44pt targets**: support finger scrubbing over compact activity bars/sparklines and keep every interactive row/button `>= 44pt` tall.
-- **Dual-theme & reduced motion**: every component must support Light & Dark Ranui CSS variables (`var(--background)`, `var(--secondary)`, `var(--border)`, `var(--foreground)`, `var(--muted-foreground)`) and disable non-essential motion under `prefers-reduced-motion: reduce`.
+- Sort lists by **"Who needs you"** first (waiting approvals/questions at top with inline reply or 1-tap jump).
+- Provide a 1-sentence **Catch Up** recap after returning from background (completed / failed / waiting).
+- Support **Live View + tap-to-take-control** for remote computer/simulator tasks, touch scrubbing on compact activity bars, dual Light/Dark Ranui variables, and `prefers-reduced-motion`.
 
 Request:

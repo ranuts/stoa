@@ -3,39 +3,35 @@ name: ui-motion
 command: /motion
 label: UI Motion & Micro-Interactions
 labelZh: 界面动效与微交互打磨
-description: Audit and elevate UI motion, tactile button feedback, sliding selection washes, rolling numbers, and smooth transitions without over-animating
-descriptionZh: 诊断并打磨界面动效、按钮触感反馈、滑动选中底色、数字滚动与过渡曲线，克制优雅不堆砌特效
+description: Upgrade stiff UI controls into calm, tactile micro-interactions without changing palette/layout or adding bounce clutter
+descriptionZh: 打磨按钮触感、复制变勾、滑动选中态、数字滚动与展开过渡，克制优雅不改色板不堆砌特效
 ---
-Audit the target UI and upgrade stiff or lifeless interactions into calm, tactile, high-craft motion — inspired by **Ran Design (`ranui`)**, **Motion / Motion Primitives**, **Animate UI**, **NumberFlow**, **dnd-kit**, and **Apple HIG**, while strictly preventing visual noise or "disco" over-animation.
+Upgrade stiff interactions into calm, tactile, high-craft motion while **preserving existing palette and layout**. Skip when the layout itself needs restructuring (use `/unslop`).
 
-### 1. First Decide the Surface Mode (Non-Negotiable)
+### 1. Pick Surface Mode First
 
-- **Tool / Workbench / Settings / Chat UI (Default)**: Spend motion budget on **precision and clarity**, never spectacle. Use critically-damped curves (`cubic-bezier(0.2, 0, 0, 1)`, 140–220ms), **zero overshoot/bounce**, and preserve existing layout & palette.
-- **Marketing / Landing / Showcase Hero**: May spend **one** signature expressive moment (e.g., scroll-linked reveal, interactive Liquid Glass highlight, or subtle ambient backdrop), while keeping all interactive controls calm and crisp.
+- **Tool / Workbench / Chat / Settings (Default)**: Critically-damped precision (`cubic-bezier(0.2, 0, 0, 1)`, `140–200ms`), **zero overshoot/bounce**.
+- **Marketing / Hero Showcase**: At most **one** expressive signature reveal; keep every interactive control crisp.
 
-### 2. High-Value Micro-Interaction Recipes to Apply Where Missing
+### 2. Core Micro-Interaction Recipes
 
-1. **Tactile Press & Copy-to-Check Feedback (`Animate UI` / `Motion Primitives`)**:
-   - Interactive buttons get immediate 0–100ms feedback (`active:scale-95` or subtle luminance shift).
-   - Copy / command actions morph smoothly from copy icon to `✓ Copied` and settle back after ~1.6s instead of showing no confirmation.
-2. **Single Sliding Selection Wash (`Motion` layout / `ranui` chrome)**:
-   - Segmented tabs, sidebar active rows, and dropdown menus use **one continuous sliding wash** that travels between items cleanly — never concentric bordered pills inside bordered cards, and never per-row flashing.
-3. **Rolling Tabular Metrics (`NumberFlow` style)**:
-   - Live counters (percentages, `tok/s`, timers, progress, balances) always use `font-variant-numeric: tabular-nums` and smooth vertical transition / subtle settle pulse so changing digits never jitter horizontally.
-4. **Disclosure & Thinking Chain Rhythm**:
-   - Expandable sections (thinking chains, tool timelines, accordions) animate opacity/transform with a crisp rotating chevron (`140ms`); never animate layout-thrashing `height` with `transition: all`.
-5. **Drag & Reorder Physics (`dnd-kit` pattern)**:
-   - Reorderable lists and pin annotations communicate lift (slight scale/shadow) and neighbor displacement smoothly, snapping back cleanly on drop.
-6. **6-Digit PIN & Focused Form Feedback**:
-   - Verification / pairing PIN inputs render discrete monospace cells with crisp focus ring and subtle per-digit entry confirmation.
+1. **Press & Copy-to-Check**: immediate press feedback (`scale(0.96)`, `140ms`); copy swaps to `✓ Copied` for `1600ms` then restores.
+2. **Single Sliding Wash**: tabs/segmented controls move one continuous highlight wash (`transform`) instead of per-item flashing or nested pills.
+3. **Tabular Numeric Continuity**: always set `font-variant-numeric: tabular-nums` on live counters (`%`, `tok/s`, timers) so digits never jitter horizontally.
+4. **Disclosure & Thinking Rhythm**: rotate chevrons `140ms`, animate `opacity`/`transform` only — never animate `height` with `transition: all`.
+5. **Confirm → Pause → Fold**: resolved approval/decision rows show a brief confirmation (~1s) before folding away so clicks never feel lost.
+6. **6-Digit PIN Cells**: discrete monospace slots with crisp active-slot accent border and instant per-digit fill state.
 
-### 3. Hard Performance, Platform & Anti-Slop Guardrails
+### 3. Target-Specific Guardrails
 
-- **No `transition: all`**: Animate only `transform` and `opacity` (and explicit box geometry where required). Never transition theme color tokens (`background`, `color`, `border-color`) so light/dark theme switches stay instant and crisp.
-- **Native `nsh` vs Web Artifacts**:
-  - In **Web / HTML Artifacts**: use Stoa's injected `--ease-standard`, `--ease-snappy`, `--duration-fast`, `--duration-base` CSS variables + Web Animations API + `@media (prefers-reduced-motion: reduce)`.
-  - In **Native `nsh` apps**: use `createMotion`, `spring(360, 32)`, `LiveDot`, and discrete opacity stepping — never rely on web-only CSS (`background-clip: text`, `mask-image`).
-- **Keep existing layout & palette**: Upgrade tactile feedback, transitions, numeric continuity, and drag feel without redesigning colors or adding gratuitous glow/particle/3D tilt effects.
-- **Reduced motion first**: Under `prefers-reduced-motion: reduce`, disable travel/spring movement and fall back to instant or short opacity fades.
+- **Web / HTML Artifacts**: animate `transform` and `opacity` only; NEVER use `transition: all` or transition theme colors (keep Light/Dark switching instant):
 
-Target page or component to polish:
+```css
+.btn { transition: transform var(--duration-fast, 140ms) var(--ease-snappy, cubic-bezier(0.33,0,0.15,1)), opacity 140ms ease; }
+.btn:active { transform: scale(0.96); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+```
+
+- **Native `nsh` Apps**: use `createMotion`, `spring(360, 32)`, `LiveDot`, `Enter` (`still` on settled history items), and discrete opacity classes — never web-only `background-clip: text`, `mask-image`, or Tailwind `[...]` arbitrary brackets.
+
+Target component or interaction:

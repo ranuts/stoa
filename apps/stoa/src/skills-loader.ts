@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import process from "process";
+import { BUNDLED_SKILL_DOCS } from "./bundled-skills";
 import type { CustomSkill } from "./commands";
 
 export interface ParsedSkillFile {
@@ -131,44 +132,6 @@ export async function loadUserDiskSkills(): Promise<CustomSkill[]> {
   if (!process.dataDir) return [];
   return loadSkillsFromDirectory(`${process.dataDir}/skills`, "user");
 }
-
-const BUNDLED_SKILL_DOCS: ReadonlyArray<{ id: string; raw: string }> = [
-  {
-    id: "explain",
-    raw: `---
-name: explain
-command: /explain
-label: Explain Simply
-labelZh: 深入浅出解释
-description: Explain a complex concept or codebase clearly with concrete examples
-descriptionZh: 用清晰结构与具体示例解释复杂概念或代码逻辑
----
-Explain the following topic or code clearly:
-1. Start with a crisp 2-sentence mental model.
-2. Walk through the core mechanism step by step with concrete examples.
-3. Highlight common pitfalls or trade-offs.
-
-Topic:`,
-  },
-  {
-    id: "code-review",
-    raw: `---
-name: code-review
-command: /review
-label: Code Review
-labelZh: 审查代码
-description: Review code for correctness, edge cases, and security risks
-descriptionZh: 从正确性、边界条件与安全性维度审查代码
----
-Review the provided code or bound workspace changes thoroughly:
-1. Correctness & subtle edge cases (null/undefined, race conditions, resource leaks).
-2. Security & input validation (injection, path traversal, credential exposure).
-3. Performance & maintainability (unnecessary allocations, overly complex control flow).
-Provide concrete, line-referenced fixes ordered by severity.
-
-Target:`,
-  },
-];
 
 /**
  * Loads bundled `SKILL.md` definitions through the same `parseSkillMarkdown`
