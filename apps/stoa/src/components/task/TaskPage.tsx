@@ -8,7 +8,7 @@ import type { PendingAskUserState } from "../../harness/approvals";
 import type { StreamingOverlay } from "../MessageList";
 import { Icon } from "../Icon";
 import { Enter } from "../ui/Enter";
-import { GLASS_PILL_STYLE } from "../ui/glass";
+import { GLASS_PILL_STYLE, glassClusterClass } from "../ui/glass";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
@@ -206,7 +206,7 @@ export function TaskPage(props: TaskPageProps) {
             <View
               role="button"
               accessibilityLabel={L("a11y.scrollToLatestMessage")}
-              class="relative w-9 h-9 rounded-full bg-card/85 border border-border/80 shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              class={`relative w-9 h-9 rounded-full shadow-md items-center justify-center hover:bg-background/50 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${glassClusterClass()}`}
               style={GLASS_PILL_STYLE}
               onPress={() => list?.scrollToEnd({ animated: true })}
             >

@@ -14,7 +14,7 @@ import {
   type NotificationCategory,
 } from "../notifications";
 import { Icon, type IconName } from "./Icon";
-import { GLASS_POPOVER_STYLE } from "./ui/glass";
+import { GLASS_POPOVER_STYLE, glassPopoverSurfaceClass } from "./ui/glass";
 import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 
 export interface NotificationCenterModalProps {
@@ -114,7 +114,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           accessible={false}
           class={
             props.desktop
-              ? "w-96 h-96 rounded-2xl bg-card/85 border border-border/80 shadow-2xl flex-col overflow-hidden"
+              ? `w-96 h-96 flex-col ${glassPopoverSurfaceClass()}`
               : "w-full h-3/4 rounded-t-3xl bg-card border-t border-border shadow-2xl flex-col overflow-hidden"
           }
           style={props.desktop ? GLASS_POPOVER_STYLE : { paddingBottom: Math.max(safeArea().bottom, 12) }}

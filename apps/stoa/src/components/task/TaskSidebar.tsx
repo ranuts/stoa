@@ -3,10 +3,11 @@ import { Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";
-import { groupTasks, type TaskActivity } from "../../task-state";
+import { groupSessionsByWorkspace, groupTasks, type TaskActivity } from "../../task-state";
 import type { DownloadProgress } from "../../inference/engine";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassClusterClass } from "../ui/glass";
 
 const DONE_LIMIT = 12;
 
@@ -21,7 +22,10 @@ export interface TaskSidebarProps {
   scheduledOpen: () => boolean;
   onSearch: () => void;
   onNew: () => void;
+  onNewInWorkspace?: (dir: string) => void;
   onToggleSidebar?: () => void;
+  /** Optional dynamic width in points from drag-to-resize. */
+  width?: () => number;
   onSelect: (id: string) => void;
   onMenu: (s: Session, at?: { x: number; y: number }) => void;
   onOpenScheduled: () => void;
@@ -61,6 +65,16 @@ export function TaskSidebar(props: TaskSidebarProps) {
   const failedRows = computed(() =>
     showAllFailed() ? groups().failed : groups().failed.slice(0, DONE_LIMIT),
   );
+  const groupByWorkspace = signal(true);
+  const collapsedFolders = signal<Record<string, boolean>>({});
+  const workspaceGroups = computed(() =>
+    groupSessionsByWorkspace(groups().done, L("desktopShell.generalGroup")),
+  );
+  const hasMultipleWorkspaces = computed(() =>
+    workspaceGroups().some((g) => g.key !== "__general__"),
+  );
+  const toggleFolder = (key: string) =>
+    collapsedFolders.update((map) => ({ ...map, [key]: !map[key] }));
   const isEmpty = computed(
     () =>
       groups().waiting.length +
@@ -70,7 +84,8 @@ export function TaskSidebar(props: TaskSidebarProps) {
       0,
   );
   const enabledTasks = computed(() => props.scheduledTasks().filter((t) => t.enabled).length);
-  const mac = detectPlatform() === "macos";
+  const platform = detectPlatform();
+  const mac = platform === "macos";
 
   const isMarked = (id: string) => props.marked()?.includes(id) ?? false;
   const press = (id: string) => {
@@ -102,11 +117,14 @@ export function TaskSidebar(props: TaskSidebarProps) {
       accessibilityState={
         props.marked() === null ? { selected: props.selectedId() === s().id } : { checked: isMarked(s().id) }
       }
-      class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
         props.selectedId() === s().id
-          ? "bg-background/85 shadow-xs border border-border/50"
-          : "border border-transparent hover:bg-background/45"
+          ? mac
+            ? "bg-background/35 border border-white/50 dark:border-white/15 shadow-xs"
+            : "bg-background/85 shadow-xs border border-border/50"
+          : "border border-transparent hover:bg-background/30"
       }`}
+      style={props.selectedId() === s().id && mac ? GLASS_PILL_STYLE : undefined}
       onPress={() => press(s().id)}
       onContextMenu={(e) => props.onMenu(s(), e.pagePosition)}
     >
@@ -156,40 +174,53 @@ export function TaskSidebar(props: TaskSidebarProps) {
   );
 
   return (
-    <View class="w-60 h-full flex-col">
-      {/* Unified h-11 top bar aligned with macOS traffic lights (y=22px center) */}
+    <View
+      class={`${props.width ? "shrink-0" : "w-60"} h-full flex-col`}
+      style={props.width ? { width: props.width() } : undefined}
+    >
+      {/* Unified h-11 Liquid Glass top bar aligned with macOS traffic lights (y=22px center) */}
       <View
         desktop={{ windowDrag: true }}
         class={`h-11 px-2.5 flex-row items-center justify-end gap-1 ${mac ? "pl-20" : ""}`}
       >
-        <If when={Boolean(props.onToggleSidebar)}>
+        <View
+          class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
+          style={GLASS_PILL_STYLE}
+        >
+          <If when={Boolean(props.onToggleSidebar)}>
+            <View
+              role="button"
+              accessibilityLabel={L("a11y.toggleSidebar")}
+              tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
+              class="w-7 h-7 rounded-lg hover:bg-background/45 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => props.onToggleSidebar?.()}
+            >
+              <Icon name="panel-left" size={14} tone="muted" />
+            </View>
+          </If>
           <View
             role="button"
-            accessibilityLabel={L("a11y.toggleSidebar")}
-            tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
-            class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => props.onToggleSidebar?.()}
+            accessibilityLabel={L("task.newItem")}
+            tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
+            class="w-7 h-7 rounded-lg hover:bg-background/45 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={props.onNew}
           >
-            <Icon name="panel-left" size={15} tone="muted" />
+            <Icon name="plus" size={14} tone="foreground" />
           </View>
-        </If>
-        <View
-          role="button"
-          accessibilityLabel={L("task.newItem")}
-          tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
-          class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
-          onPress={props.onNew}
-        >
-          <Icon name="plus" size={15} tone="foreground" />
         </View>
       </View>
 
       {/* Search pill starts at exact y=44px, flush with main canvas & right dock cards */}
-      <View class="px-2.5 pb-2">
+      <View class="px-2.5 pb-2 flex-row items-center gap-1.5">
         <View
           role="button"
           accessibilityLabel={L("task.newOrFind")}
-          class="w-full h-8 px-2.5 rounded-xl bg-background/75 border border-sidebar-border/80 hover:bg-background/95 hover:border-foreground/15 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+          class={`flex-1 min-w-0 h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            mac
+              ? "bg-background/30 border border-white/40 dark:border-white/15 hover:bg-background/45"
+              : "bg-background/75 border border-sidebar-border/80 hover:bg-background/95"
+          }`}
+          style={mac ? GLASS_CHROME_STYLE : undefined}
           onPress={props.onSearch}
         >
           <Icon name="search" size={13} tone="muted" />
@@ -198,6 +229,32 @@ export function TaskSidebar(props: TaskSidebarProps) {
           </Text>
           <Text class="text-xs text-muted-foreground/80">{mac ? "⌘K" : "Ctrl+K"}</Text>
         </View>
+        <If when={hasMultipleWorkspaces()}>
+          <View
+            role="button"
+            accessibilityLabel={
+              groupByWorkspace()
+                ? L("desktopShell.groupByRecent")
+                : L("desktopShell.groupByWorkspace")
+            }
+            tooltip={
+              <Tooltip>
+                {groupByWorkspace()
+                  ? L("desktopShell.groupByRecent")
+                  : L("desktopShell.groupByWorkspace")}
+              </Tooltip>
+            }
+            class={`w-8 h-8 rounded-xl items-center justify-center active:scale-95 transition-all shrink-0 ${
+              groupByWorkspace()
+                ? glassClusterClass(platform)
+                : "hover:bg-background/40 border border-transparent"
+            }`}
+            style={groupByWorkspace() && mac ? GLASS_PILL_STYLE : undefined}
+            onPress={() => groupByWorkspace.update((v) => !v)}
+          >
+            <Icon name="folder" size={13} tone={groupByWorkspace() ? "foreground" : "muted"} />
+          </View>
+        </If>
       </View>
 
       <Scroll class="flex-1" contentClass="px-2.5 pb-2">
@@ -236,20 +293,76 @@ export function TaskSidebar(props: TaskSidebarProps) {
           </If>
         </If>
         <If when={groups().done.length > 0}>
-          <GroupLabel label={L("task.groupDone")} />
-          <Each of={doneRows()} key={(s) => s.id}>
-            {(s) => row(s, () => (s().unread ? "unread" : null))}
-          </Each>
-          <If when={groups().done.length > DONE_LIMIT && !showAll()}>
-            <View
-              role="button"
-              class="h-8 px-2.5 rounded-lg hover:bg-sidebar-accent/60 justify-center focus-visible:ring-2 focus-visible:ring-ring"
-              onPress={() => showAll.set(true)}
-            >
-              <Text class="text-xs text-muted-foreground">
-                {L("task.showAll", { count: groups().done.length })}
-              </Text>
-            </View>
+          <If
+            when={groupByWorkspace() && hasMultipleWorkspaces()}
+            else={
+              <>
+                <GroupLabel label={L("task.groupDone")} />
+                <Each of={doneRows()} key={(s) => s.id}>
+                  {(s) => row(s, () => (s().unread ? "unread" : null))}
+                </Each>
+                <If when={groups().done.length > DONE_LIMIT && !showAll()}>
+                  <View
+                    role="button"
+                    class="h-8 px-2.5 rounded-lg hover:bg-background/40 justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                    onPress={() => showAll.set(true)}
+                  >
+                    <Text class="text-xs text-muted-foreground">
+                      {L("task.showAll", { count: groups().done.length })}
+                    </Text>
+                  </View>
+                </If>
+              </>
+            }
+          >
+            <Each of={workspaceGroups()} key={(g) => g.key}>
+              {(g) => {
+                const isCollapsed = () => Boolean(collapsedFolders()[g().key]);
+                return (
+                  <View class="flex-col">
+                    <View class="px-2 pt-3 pb-1 flex-row items-center justify-between gap-1">
+                      <View
+                        role="button"
+                        class="flex-1 min-w-0 flex-row items-center gap-1.5 rounded-md py-0.5 hover:bg-background/30"
+                        onPress={() => toggleFolder(g().key)}
+                      >
+                        <Icon
+                          name={isCollapsed() ? "chevron-right" : "chevron-down"}
+                          size={11}
+                          tone="muted"
+                        />
+                        <Icon name="folder" size={11} tone="muted" />
+                        <Text
+                          class="text-xs font-medium text-muted-foreground shrink min-w-0"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {g().label}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground/70 shrink-0">
+                          {String(g().sessions.length)}
+                        </Text>
+                      </View>
+                      <If when={Boolean(g().workspaceDir) && Boolean(props.onNewInWorkspace)}>
+                        <View
+                          role="button"
+                          accessibilityLabel={L("desktopShell.newInWorkspace", { name: g().label })}
+                          tooltip={<Tooltip>{L("desktopShell.newInWorkspace", { name: g().label })}</Tooltip>}
+                          class="w-5 h-5 rounded-md hover:bg-background/45 items-center justify-center active:scale-95 shrink-0"
+                          onPress={() => props.onNewInWorkspace?.(g().workspaceDir)}
+                        >
+                          <Icon name="plus" size={11} tone="muted" />
+                        </View>
+                      </If>
+                    </View>
+                    <If when={!isCollapsed()}>
+                      <Each of={g().sessions.slice(0, showAll() ? g().sessions.length : 8)} key={(s) => s.id}>
+                        {(s) => row(s, () => (s().unread ? "unread" : null))}
+                      </Each>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
           </If>
         </If>
       </Scroll>

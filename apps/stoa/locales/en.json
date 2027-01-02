@@ -1563,5 +1563,50 @@
     "refresh": "Refresh local ports",
     "openInSimulator": "Preview in local simulator",
     "openedInSimulator": "Opened localhost:{{port}} in simulator"
+  },
+  "desktopShell": {
+    "previewTab": "Preview",
+    "terminalTab": "Terminal",
+    "generalGroup": "General",
+    "newInWorkspace": "New conversation in {{name}}",
+    "groupByWorkspace": "Group by folder",
+    "groupByRecent": "Flat recent list",
+    "closeTab": "Close tab",
+    "newWindow": "New window",
+    "newWindowTitle": "Stoa — Window",
+    "resetPaneWidth": "Drag to resize · double-click to reset",
+    "statusNoFolder": "No folder",
+    "statusDirty": "{{count}} changed",
+    "statusClean": "Clean",
+    "statusPorts": "{{count}} local",
+    "statusContext": "Context {{pct}}%",
+    "statusRunning": "{{count}} active",
+    "statusSimReady": "Simulator live",
+    "viewportDesktop": "Desktop",
+    "viewportTablet": "Tablet",
+    "viewportMobile": "Mobile"
+  },
+  "terminalTab": {
+    "placeholder": "Run a shell command in workspace…",
+    "run": "Run",
+    "stop": "Stop",
+    "clear": "Clear",
+    "askAi": "Ask Stoa",
+    "emptyHint": "Run tests, git commands, or inspect logs right inside Stoa.",
+    "running": "Running…",
+    "exitOk": "Exit 0",
+    "exitErr": "Exit {{code}}",
+    "noWorkspace": "Pick a workspace folder first, or commands run in your home directory.",
+    "askAiPrompt": "I ran `{{cmd}}` (exit {{code}}) and got this output:\n\n```\n{{output}}\n```\n\nPlease help analyze or fix it."
+  },
+  "webPreview": {
+    "urlPlaceholder": "http://localhost:3000",
+    "go": "Go",
+    "reload": "Reload preview",
+    "openBrowser": "Open in browser",
+    "openSimulator": "Open in simulator",
+    "noServers": "No local dev server detected. Start one (e.g. bun dev / vite) or enter a localhost URL above.",
+    "blockedNotice": "Live WebView for localhost requires a freshly built desktop app; use Open in Browser or Simulator below.",
+    "onlyLocalhost": "Inline preview only loads local http://localhost or 127.0.0.1 URLs for safety."
   }
 }

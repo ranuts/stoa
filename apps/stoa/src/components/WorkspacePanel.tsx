@@ -14,10 +14,13 @@ import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, SPRING_TRANSITION_STYLE, glassClusterClass, glassDockCardClass } from "./ui/glass";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 import { SimulatorTab } from "./workspace/SimulatorTab";
+import { TerminalTab } from "./workspace/TerminalTab";
+import { WebPreviewTab } from "./workspace/WebPreviewTab";
 
-export type RightDockTab = "files" | "changes" | "artifact" | "simulator";
+export type RightDockTab = "files" | "changes" | "preview" | "terminal" | "artifact" | "simulator";
 
 export interface WorkspacePanelProps {
   locale: () => Locale;
@@ -30,6 +33,11 @@ export interface WorkspacePanelProps {
   session?: () => Session;
   /** Gets the comments on the changes as one message; without it lines cannot be commented. */
   onSendComments?: (text: string) => void;
+  /** Optional dynamic width in points from drag-to-resize. */
+  dockWidth?: () => number;
+  /** Optional local URL pushed into the inline Web Preview tab. */
+  previewUrl?: () => string;
+  onOpenPreviewUrl?: (url: string) => void;
   jumpToFile?: () => { path: string; line?: number } | null;
   onConsumeJumpToFile?: () => void;
   simulatorEnabled?: () => boolean;
@@ -75,7 +83,9 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   });
 
   const wideDock = signal(false);
+  const artifactViewport = signal<"desktop" | "tablet" | "mobile">("desktop");
   const devPorts = signal<LocalDevPort[]>([]);
+  const platform = detectPlatform();
 
   const refreshDevPorts = () => {
     if (!isDesktopPlatform()) return;
@@ -284,94 +294,138 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     props.onConsumeJumpToFile?.();
   });
 
+  const dockWidthStyle = () => {
+    const custom = props.dockWidth?.();
+    if (wideDock()) return { ...SPRING_TRANSITION_STYLE, width: Math.max(custom ?? 560, 560) };
+    if (custom) return { width: custom };
+    return SPRING_TRANSITION_STYLE;
+  };
+
+  const tabClass = (active: boolean) =>
+    `h-7 px-2 rounded-lg items-center justify-center transition-all shrink-0 ${
+      active
+        ? "bg-background/95 dark:bg-background/85 shadow-xs"
+        : "hover:bg-background/35"
+    }`;
+
   return (
     <View
-      class={`${
-        wideDock() ? "w-full max-w-xl" : "w-96"
-      } pr-2 pb-2 flex-col transition-all duration-200 ease-out`}
+      class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} pr-2 flex-col`}
+      style={dockWidthStyle()}
     >
-      {/* Unified h-11 glass top chrome aligned with traffic lights & center header (y=22px center) */}
+      {/* Unified h-11 Liquid Glass top chrome aligned with traffic lights & center tabs (y=22px center) */}
       <View
         desktop={{ windowDrag: true }}
         class="h-11 flex-row items-center justify-between gap-2"
       >
-        <View role="tablist" class="h-8 p-0.5 rounded-xl bg-foreground/5 dark:bg-foreground/10 flex-row items-center flex-1 min-w-0">
+        <Scroll horizontal class="flex-1 min-w-0">
           <View
-            role="tab"
-            accessibilityState={{ selected: props.activeTab() === "files" }}
-            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
-              props.activeTab() === "files" ? "bg-background shadow-xs" : "hover:bg-background/40"
-            }`}
-            onPress={() => props.onSelectTab("files")}
+            role="tablist"
+            class={`h-8 p-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
+            style={GLASS_CHROME_STYLE}
           >
-            <Text
-              class={`text-xs font-medium ${
-                props.activeTab() === "files" ? "text-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {L("workspace.filesTab")}
-            </Text>
-          </View>
-          <View
-            role="tab"
-            accessibilityState={{ selected: props.activeTab() === "changes" }}
-            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
-              props.activeTab() === "changes" ? "bg-background shadow-xs" : "hover:bg-background/40"
-            }`}
-            onPress={() => props.onSelectTab("changes")}
-          >
-            <Text
-              class={`text-xs font-medium ${
-                props.activeTab() === "changes" ? "text-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {L("changes.tab")}
-              {(props.deliverables?.() ?? []).length > 0
-                ? ` (${(props.deliverables?.() ?? []).length})`
-                : ""}
-            </Text>
-          </View>
-          <View
-            role="tab"
-            accessibilityState={{ selected: props.activeTab() === "artifact" }}
-            class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
-              props.activeTab() === "artifact" ? "bg-background shadow-xs" : "hover:bg-background/40"
-            }`}
-            onPress={() => props.onSelectTab("artifact")}
-          >
-            <Text
-              class={`text-xs font-medium ${
-                props.activeTab() === "artifact" ? "text-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {L("workspace.artifactTab")}
-            </Text>
-          </View>
-          <If when={isDesktopPlatform()}>
             <View
               role="tab"
-              accessibilityState={{ selected: props.activeTab() === "simulator" }}
-              class={`h-7 px-2 rounded-lg items-center justify-center transition-colors ${
-                props.activeTab() === "simulator" ? "bg-background shadow-xs" : "hover:bg-background/40"
-              }`}
-              onPress={() => props.onSelectTab("simulator")}
+              accessibilityState={{ selected: props.activeTab() === "files" }}
+              class={tabClass(props.activeTab() === "files")}
+              onPress={() => props.onSelectTab("files")}
             >
               <Text
                 class={`text-xs font-medium ${
-                  props.activeTab() === "simulator" ? "text-foreground" : "text-muted-foreground"
+                  props.activeTab() === "files" ? "text-foreground" : "text-muted-foreground"
                 }`}
               >
-                {L("simulator.tab")}
+                {L("workspace.filesTab")}
               </Text>
             </View>
-          </If>
-        </View>
+            <View
+              role="tab"
+              accessibilityState={{ selected: props.activeTab() === "changes" }}
+              class={tabClass(props.activeTab() === "changes")}
+              onPress={() => props.onSelectTab("changes")}
+            >
+              <Text
+                class={`text-xs font-medium ${
+                  props.activeTab() === "changes" ? "text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {L("changes.tab")}
+                {(props.deliverables?.() ?? []).length > 0
+                  ? ` (${(props.deliverables?.() ?? []).length})`
+                  : ""}
+              </Text>
+            </View>
+            <If when={isDesktopPlatform()}>
+              <View
+                role="tab"
+                accessibilityState={{ selected: props.activeTab() === "preview" }}
+                class={tabClass(props.activeTab() === "preview")}
+                onPress={() => props.onSelectTab("preview")}
+              >
+                <Text
+                  class={`text-xs font-medium ${
+                    props.activeTab() === "preview" ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {L("desktopShell.previewTab")}
+                </Text>
+              </View>
+              <View
+                role="tab"
+                accessibilityState={{ selected: props.activeTab() === "terminal" }}
+                class={tabClass(props.activeTab() === "terminal")}
+                onPress={() => props.onSelectTab("terminal")}
+              >
+                <Text
+                  class={`text-xs font-medium ${
+                    props.activeTab() === "terminal" ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {L("desktopShell.terminalTab")}
+                </Text>
+              </View>
+            </If>
+            <View
+              role="tab"
+              accessibilityState={{ selected: props.activeTab() === "artifact" }}
+              class={tabClass(props.activeTab() === "artifact")}
+              onPress={() => props.onSelectTab("artifact")}
+            >
+              <Text
+                class={`text-xs font-medium ${
+                  props.activeTab() === "artifact" ? "text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {L("workspace.artifactTab")}
+              </Text>
+            </View>
+            <If when={isDesktopPlatform()}>
+              <View
+                role="tab"
+                accessibilityState={{ selected: props.activeTab() === "simulator" }}
+                class={tabClass(props.activeTab() === "simulator")}
+                onPress={() => props.onSelectTab("simulator")}
+              >
+                <Text
+                  class={`text-xs font-medium ${
+                    props.activeTab() === "simulator" ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {L("simulator.tab")}
+                </Text>
+              </View>
+            </If>
+          </View>
+        </Scroll>
 
-        <View class="flex-row items-center gap-1 shrink-0">
+        <View
+          class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+          style={GLASS_PILL_STYLE}
+        >
           <View
             role="button"
             accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all"
             onPress={() => wideDock.update((v) => !v)}
           >
             <Icon
@@ -383,7 +437,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="button"
             accessibilityLabel={L("workspace.closePanel")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all"
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>
@@ -391,8 +445,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         </View>
       </View>
 
-      {/* Floating Elevated Right Dock Card (flush top y=44px & bottom windowHeight-8px with center canvas) */}
-      <View class="flex-1 min-h-0 flex-col rounded-2xl bg-card border border-border/75 shadow-xs overflow-hidden">
+      {/* Floating Elevated Right Dock Card (flush top y=44px & bottom above StatusStrip with center canvas) */}
+      <View class={`flex-1 min-h-0 flex-col ${glassDockCardClass(platform)}`}>
 
       {/* TAB 2: DELIVERABLES / CHANGES */}
       <If when={props.activeTab() === "changes"}>
@@ -599,7 +653,14 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       <View
                         role="button"
                         class="px-2 py-1 hover:bg-muted flex-row items-center gap-1.5 active:scale-95"
-                        onPress={() => openInSystemApp("browser", portItem().url)}
+                        onPress={() => {
+                          if (props.onOpenPreviewUrl) {
+                            props.onOpenPreviewUrl(portItem().url);
+                            props.onSelectTab("preview");
+                          } else {
+                            openInSystemApp("browser", portItem().url);
+                          }
+                        }}
                       >
                         <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                         <Text class="text-xs font-medium text-foreground">
@@ -724,6 +785,29 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     </View>
                   </View>
                 </If>
+                <If when={isPreviewableArtifact(props.artifact()) && artifactMode() === "preview"}>
+                  <View class="p-0.5 rounded-md bg-muted flex-row items-center">
+                    <Each of={["desktop", "tablet", "mobile"] as const} key={(v) => v}>
+                      {(vp) => (
+                        <View
+                          role="button"
+                          class={`px-1.5 py-0.5 rounded ${
+                            artifactViewport() === vp() ? "bg-card shadow-xs" : ""
+                          }`}
+                          onPress={() => artifactViewport.set(vp())}
+                        >
+                          <Text class="text-xs text-foreground">
+                            {vp() === "desktop"
+                              ? L("desktopShell.viewportDesktop")
+                              : vp() === "tablet"
+                                ? L("desktopShell.viewportTablet")
+                                : L("desktopShell.viewportMobile")}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
                 <View
                   role="button"
                   class={`px-2 py-1 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
@@ -790,7 +874,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </Scroll>
               }
             >
-              <View class="flex-1 flex-col">
+              <View class={`flex-1 flex-col items-center ${artifactViewport() === "desktop" ? "" : "p-3 bg-secondary/40"}`}>
+                <View
+                  class={
+                    artifactViewport() === "mobile"
+                      ? "w-96 max-w-full flex-1 rounded-2xl border border-border shadow-md overflow-hidden bg-background"
+                      : artifactViewport() === "tablet"
+                        ? "w-full max-w-3xl flex-1 rounded-2xl border border-border shadow-sm overflow-hidden bg-background"
+                        : "w-full flex-1 flex-col"
+                  }
+                >
                 <ArtifactPreview
                   artifact={() => ({
                     title: props.artifact()?.title ?? "",
@@ -814,12 +907,30 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     </View>
                   )}
                 />
+                </View>
               </View>
             </If>
           </If>
         </View>
       </If>
-      {/* TAB 4: WYSIWYG SIMULATOR */}
+      {/* TAB 3: LIVE LOCAL WEB PREVIEW */}
+      <If when={props.activeTab() === "preview" && isDesktopPlatform()}>
+        <WebPreviewTab
+          locale={props.locale}
+          initialUrl={props.previewUrl}
+          onOpenSimulatorTab={() => props.onSelectTab("simulator")}
+          onNotice={props.onNotice}
+        />
+      </If>
+      {/* TAB 4: INTEGRATED WORKSPACE TERMINAL */}
+      <If when={props.activeTab() === "terminal" && isDesktopPlatform()}>
+        <TerminalTab
+          locale={props.locale}
+          rootDir={props.rootDir}
+          onAskAi={props.onSendComments}
+        />
+      </If>
+      {/* TAB 5: WYSIWYG SIMULATOR */}
       <If when={props.activeTab() === "simulator" && isDesktopPlatform()}>
         <SimulatorTab
           locale={props.locale}

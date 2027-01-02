@@ -23,7 +23,7 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
-import { desktopShellClass } from "./ui/glass";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, desktopShellClass, glassCanvasCardClass, glassClusterClass } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -258,9 +258,12 @@ export function EngineDrawer(props: SettingsModalProps) {
         accessibilityState={{ selected: selected() }}
         class={`px-2.5 h-8 rounded-xl flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
           selected()
-            ? "bg-background/85 shadow-xs border border-border/50"
-            : "border border-transparent hover:bg-background/45"
+            ? props.isMac
+              ? "bg-background/35 border border-white/50 dark:border-white/15 shadow-xs"
+              : "bg-background/85 shadow-xs border border-border/50"
+            : "border border-transparent hover:bg-background/30"
         }`}
+        style={selected() && props.isMac ? GLASS_PILL_STYLE : undefined}
         onPress={() => {
           setSearchQuery("");
           props.onSelectTab(item().id);
@@ -505,7 +508,14 @@ export function EngineDrawer(props: SettingsModalProps) {
 
               {/* Global Settings Search starts at exact y=44px, flush with right canvas card */}
               <View class="px-2.5 pb-2">
-                <View class="px-2.5 h-8 rounded-xl bg-background/75 border border-sidebar-border/80 flex-row items-center gap-2">
+                <View
+                  class={`px-2.5 h-8 rounded-xl flex-row items-center gap-2 ${
+                    props.isMac
+                      ? "bg-background/30 border border-white/40 dark:border-white/15"
+                      : "bg-background/75 border border-sidebar-border/80"
+                  }`}
+                  style={props.isMac ? GLASS_CHROME_STYLE : undefined}
+                >
                   <Icon name="search" size={12} tone="muted" />
                   <Input
                     ref={(el: InputRef) => {
@@ -653,13 +663,14 @@ export function EngineDrawer(props: SettingsModalProps) {
               <View
                 role="button"
                 accessibilityLabel={L("common.close")}
-                class="w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                class={`w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${glassClusterClass()}`}
+                style={GLASS_PILL_STYLE}
                 onPress={props.onClose}
               >
                 <Text class="text-sm text-muted-foreground">×</Text>
               </View>
             </View>
-            <View class="flex-1 min-h-0 rounded-2xl bg-background border border-border/75 shadow-xs overflow-hidden">
+            <View class={`flex-1 min-h-0 ${glassCanvasCardClass()}`}>
               <Scroll class="flex-1" contentClass="px-10 py-8">
                 <View class="max-w-2xl w-full self-center flex-col">
                   <If when={props.activeTab() === "general"}>

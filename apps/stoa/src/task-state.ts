@@ -48,6 +48,43 @@ export function groupTasks(sessions: Session[], activity: TaskActivity): TaskGro
   return groups;
 }
 
+export interface WorkspaceSessionGroup {
+  key: string;
+  label: string;
+  workspaceDir: string;
+  sessions: Session[];
+}
+
+/**
+ * Groups completed/recent sessions by their bound workspace folder (Claude Projects /
+ * Ait Workspaces pattern). Most recently active workspaces appear first; unbound
+ * general chats collect at the end under `key === "__general__"`.
+ */
+export function groupSessionsByWorkspace(
+  sessions: Session[],
+  generalLabel: string,
+): WorkspaceSessionGroup[] {
+  const byKey = new Map<string, WorkspaceSessionGroup>();
+  for (const s of sessions) {
+    const dir = (s.workspaceDir ?? "").trim();
+    const key = dir || "__general__";
+    let group = byKey.get(key);
+    if (!group) {
+      const label = dir ? (dir.split(/[/\\]/).filter(Boolean).pop() ?? dir) : generalLabel;
+      group = { key, label, workspaceDir: dir, sessions: [] };
+      byKey.set(key, group);
+    }
+    group.sessions.push(s);
+  }
+  return [...byKey.values()].sort((a, b) => {
+    if (a.key === "__general__" && b.key !== "__general__") return 1;
+    if (b.key === "__general__" && a.key !== "__general__") return -1;
+    const aMax = Math.max(...a.sessions.map((s) => s.updatedAt ?? 0));
+    const bMax = Math.max(...b.sessions.map((s) => s.updatedAt ?? 0));
+    return bMax - aMax;
+  });
+}
+
 export interface TaskTurn {
   /** Stable while the turn grows: the id of the message that opened it. */
   id: string;

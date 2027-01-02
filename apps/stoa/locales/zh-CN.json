@@ -1563,5 +1563,50 @@
     "refresh": "刷新监听端口",
     "openInSimulator": "在模拟器中预览",
     "openedInSimulator": "已在模拟器中打开 localhost:{{port}}"
+  },
+  "desktopShell": {
+    "previewTab": "预览",
+    "terminalTab": "终端",
+    "generalGroup": "通用对话",
+    "newInWorkspace": "在 {{name}} 中新建对话",
+    "groupByWorkspace": "按项目分组",
+    "groupByRecent": "按时间平铺",
+    "closeTab": "关闭标签",
+    "newWindow": "新建窗口",
+    "newWindowTitle": "Stoa — 独立窗口",
+    "resetPaneWidth": "拖动调节宽度 · 双击还原默认",
+    "statusNoFolder": "未选目录",
+    "statusDirty": "{{count}} 处改动",
+    "statusClean": "干净",
+    "statusPorts": "{{count}} 个端口",
+    "statusContext": "上下文 {{pct}}%",
+    "statusRunning": "{{count}} 个进行中",
+    "statusSimReady": "模拟器运行中",
+    "viewportDesktop": "桌面",
+    "viewportTablet": "平板",
+    "viewportMobile": "手机"
+  },
+  "terminalTab": {
+    "placeholder": "在当前工作区执行命令…",
+    "run": "运行",
+    "stop": "停止",
+    "clear": "清空",
+    "askAi": "发给 Stoa",
+    "emptyHint": "在这里直接运行测试、git 命令或查看构建日志，也可一键发给 Stoa 排查。",
+    "running": "运行中…",
+    "exitOk": "退出 0",
+    "exitErr": "退出 {{code}}",
+    "noWorkspace": "尚未绑定文件夹，命令将默认在用户主目录执行。",
+    "askAiPrompt": "我执行了命令 `{{cmd}}`（退出码 {{code}}），输出如下：\n\n```\n{{output}}\n```\n\n请帮我分析或修复。"
+  },
+  "webPreview": {
+    "urlPlaceholder": "http://localhost:3000",
+    "go": "前往",
+    "reload": "刷新预览",
+    "openBrowser": "在浏览器打开",
+    "openSimulator": "在模拟器预览",
+    "noServers": "未检测到本地开发服务。启动 dev server（如 bun dev / vite）或直接在上方输入 localhost 地址。",
+    "blockedNotice": "内置 localhost 实时预览需要新版桌面安装包；可先点下方在浏览器或模拟器中打开。",
+    "onlyLocalhost": "出于安全考虑，内置预览仅允许加载本机 http://localhost 或 127.0.0.1 地址。"
   }
 }

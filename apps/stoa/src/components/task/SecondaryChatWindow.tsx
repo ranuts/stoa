@@ -1,0 +1,167 @@
+import { computed, signal, Text, View } from "nsh";
+import { Input, Tooltip } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { tr, type I18nKey } from "../../i18n";
+import { detectPlatform } from "../../platform";
+import { titleOf, type AppStore } from "../../store/useAppStore";
+import { taskHeading, taskStateOf } from "../../task-state";
+import { Icon } from "../Icon";
+import { desktopShellClass, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass } from "../ui/glass";
+import { TaskPage } from "./TaskPage";
+import type { TurnActions } from "./TurnView";
+
+export interface SecondaryChatWindowProps {
+  windowId: string;
+  sessionId: () => string;
+  store: AppStore;
+  turnActions: TurnActions;
+  speakingMsgId: () => string | null;
+  onSelectSession: (id: string) => void;
+  onNewSession: () => string;
+  onSendPrompt: (text: string, threadId: string) => void;
+  onAbort: (threadId: string) => void;
+  onClose: () => void;
+}
+
+/**
+ * Lightweight native secondary `<Window>` (`⌘⇧N`) sharing live reactive `AppStore`
+ * state so users can monitor or chat in multiple projects side-by-side without
+ * duplicating background controllers (Gateway, Scheduler, OTA).
+ */
+export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
+  const { store } = props;
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(store.locale(), k, p);
+  const platform = detectPlatform();
+  const mac = platform === "macos";
+  const localDraft = signal("");
+
+  const session = computed(
+    () => store.sessions().find((s) => s.id === props.sessionId()) ?? store.activeSession(),
+  );
+  const state = computed(() => taskStateOf(session().id, store.taskActivity()));
+  const running = computed(() => store.runningIds().includes(session().id));
+  const overlay = computed(() => store.overlays()[session().id] ?? null);
+  const queuedTexts = computed(() =>
+    store.queued().filter((q) => q.sessionId === session().id).map((q) => q.text),
+  );
+  const heading = () =>
+    session().messages.length > 0
+      ? taskHeading(session()).replace(/\s+/g, " ")
+      : titleOf(session(), store.t());
+
+  const submit = () => {
+    const text = localDraft().trim();
+    if (!text) return;
+    localDraft.set("");
+    props.onSendPrompt(text, session().id);
+  };
+
+  return (
+    <Window
+      id={props.windowId}
+      open={true}
+      title={`${heading()} — ${L("desktopShell.newWindowTitle")}`}
+      titleBar={{ style: "hidden", height: 44 }}
+      backdrop="sidebar"
+      smoothWheel={true}
+      defaultSize={{ width: 820, height: 680 }}
+      defaultPosition="center"
+      onOpenChange={(e) => {
+        if (!e.open) props.onClose();
+      }}
+    >
+      <View class={`flex-1 flex-col px-2 pb-2 ${desktopShellClass(platform)}`}>
+        {/* Unified h-11 Liquid Glass Top Bar */}
+        <View
+          desktop={{ windowDrag: true }}
+          class={`h-11 flex-row items-center justify-between gap-2 ${mac ? "pl-20 pr-1" : "px-1"}`}
+        >
+          <Text class="flex-1 min-w-0 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+            {heading()}
+          </Text>
+          <View
+            class={`h-8 px-1 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+            style={GLASS_PILL_STYLE}
+          >
+            <View
+              role="button"
+              accessibilityLabel={L("task.newItem")}
+              tooltip={<Tooltip>{L("task.newItem")}</Tooltip>}
+              class="w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95"
+              onPress={() => {
+                const nextId = props.onNewSession();
+                props.onSelectSession(nextId);
+              }}
+            >
+              <Icon name="plus" size={14} tone="foreground" />
+            </View>
+          </View>
+        </View>
+
+        {/* Floating Elevated Chat Surface */}
+        <View class={`flex-1 min-h-0 flex-col ${glassCanvasCardClass(platform)}`}>
+          <TaskPage
+            t={store.t}
+            locale={store.locale}
+            session={session}
+            state={state}
+            queuedTexts={queuedTexts}
+            overlay={overlay}
+            busy={running}
+            pendingApproval={() => {
+              const a = store.pendingApproval();
+              return a?.sessionId === session().id ? a : null;
+            }}
+            pendingQuestion={() => {
+              const q = store.pendingAskUser();
+              return q?.sessionId === session().id ? q : null;
+            }}
+            covered={() => false}
+            speakingMsgId={props.speakingMsgId}
+            processView={store.processView}
+            jumpTo={() => null}
+            onJumped={() => {}}
+            starting={() => store.startingIds().includes(session().id)}
+            engineLog={store.engineLog}
+            actions={props.turnActions}
+          />
+          <View class="px-5 pb-4 pt-2">
+            <View class="max-w-2xl w-full self-center rounded-2xl border border-border/85 bg-card shadow-xs px-3.5 py-2 flex-row items-end gap-2">
+              <Input
+                multiline
+                submitBehavior="submit"
+                accessibilityLabel={L("task.followupDone")}
+                class="flex-1 min-w-0 min-h-8 max-h-40 py-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground"
+                placeholder={running() ? L("task.followupRunning") : L("task.followupDone")}
+                value={localDraft()}
+                onChange={(e) => localDraft.set(e.value)}
+                onSubmit={submit}
+              />
+              <View
+                role="button"
+                accessibilityLabel={running() && !localDraft().trim() ? L("composer.stopGeneration") : L("composer.sendMessage")}
+                class={`w-8 h-8 rounded-full items-center justify-center active:scale-90 transition-all shrink-0 ${
+                  running() && !localDraft().trim()
+                    ? "bg-foreground"
+                    : localDraft().trim()
+                      ? "bg-primary"
+                      : "bg-muted"
+                }`}
+                onPress={() => {
+                  if (running() && !localDraft().trim()) props.onAbort(session().id);
+                  else submit();
+                }}
+              >
+                <Icon
+                  name={running() && !localDraft().trim() ? "square" : "arrow-up"}
+                  size={running() && !localDraft().trim() ? 12 : 14}
+                  tone={running() || localDraft().trim() ? "primary-foreground" : "muted"}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </View>
+    </Window>
+  );
+}

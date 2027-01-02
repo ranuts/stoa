@@ -1,4 +1,5 @@
-import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View, type PressEvent } from "nsh";
+import { Tooltip } from "nsh/base";
 import { Application, FileDialog, Window } from "nsh/desktop";
 import {
   AppSettings,
@@ -47,6 +48,9 @@ import { QuestionCard } from "./src/components/task/QuestionCard";
 import { HomeIntro } from "./src/components/task/HomeIntro";
 import { Enter } from "./src/components/ui/Enter";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
+import { StatusStrip } from "./src/components/task/StatusStrip";
+import { SecondaryChatWindow } from "./src/components/task/SecondaryChatWindow";
+import type { TurnActions } from "./src/components/task/TurnView";
 import { WorkCopyBar } from "./src/components/task/WorkCopyBar";
 import { TerminalSessions } from "./src/components/TerminalSessions";
 import { WorkSheet } from "./src/components/WorkSheet";
@@ -160,6 +164,61 @@ function App() {
     sources: NonNullable<ChatMessage["sources"]>;
   } | null>(null);
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
+  // Desktop multi-tab, resizable split-pane, inline preview URL, and multi-window state
+  const openTabIds = signal<string[]>([store.activeSessionId()]);
+  const sidebarWidth = signal<number>(240);
+  const dockWidth = signal<number>(408);
+  const previewUrl = signal<string>("");
+  const resizingPane = signal<{ which: "sidebar" | "dock"; startX: number; startWidth: number } | null>(null);
+  const extraWindows = signal<Array<{ id: string; sessionId: string }>>([]);
+  let extraWindowSeq = 0;
+
+  effect(() => {
+    const activeId = store.activeSessionId();
+    const validIds = new Set(store.sessions().map((s) => s.id));
+    openTabIds.update((prev) => {
+      const pruned = prev.filter((id) => validIds.has(id));
+      if (!activeId || !validIds.has(activeId)) return pruned;
+      if (pruned.includes(activeId)) return pruned;
+      return [...pruned, activeId].slice(-6);
+    });
+  });
+
+  const closeTab = (id: string) => {
+    const cur = openTabIds();
+    const next = cur.filter((x) => x !== id);
+    openTabIds.set(next);
+    if (store.activeSessionId() === id && next.length > 0) {
+      selectSession(next[next.length - 1]);
+    }
+  };
+
+  const openSecondaryWindow = () => {
+    const s = makeSession();
+    const dir = store.workspaceDir();
+    if (dir) s.workspaceDir = dir;
+    store.sessions.set([s, ...store.sessions()]);
+    const id = `win-${Date.now().toString(36)}-${++extraWindowSeq}`;
+    extraWindows.update((list) => [...list, { id, sessionId: s.id }]);
+  };
+
+  const toggleIntegratedTerminal = () => {
+    if (store.workspacePanelOpen() && store.rightDockTab() === "terminal") {
+      store.workspacePanelOpen.set(false);
+    } else {
+      batch(() => {
+        store.rightDockTab.set("terminal");
+        store.workspacePanelOpen.set(true);
+      });
+    }
+  };
+
+  const startResizeSidebar = (e: PressEvent) => {
+    resizingPane.set({ which: "sidebar", startX: e.pagePosition.x, startWidth: sidebarWidth() });
+  };
+  const startResizeDock = (e: PressEvent) => {
+    resizingPane.set({ which: "dock", startX: e.pagePosition.x, startWidth: dockWidth() });
+  };
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   function showNotice(msg: string, isFailure = false, action?: NoticeAction) {
@@ -729,6 +788,12 @@ function App() {
       focusComposer,
       selectSession,
       deleteActiveSession: () => deleteSessions([store.activeSession().id]),
+      onNewWindow: openSecondaryWindow,
+      onToggleTerminalTab: toggleIntegratedTerminal,
+      onSelectTabIndex: (idx) => {
+        const target = openTabIds()[idx];
+        if (target) selectSession(target);
+      },
       showNotice,
       abortGeneration: () => abortTurn(store.activeSession().id),
       dismissNotifications: () => {
@@ -1552,10 +1617,45 @@ function App() {
     });
     focusComposer();
   };
+  const startNewInWorkspace = (dir: string) => {
+    batch(() => {
+      activeSourcesPanel.set(null);
+      store.workspaceDir.set(dir);
+      const created = makeSession();
+      created.workspaceDir = dir;
+      store.sessions.set([created, ...store.sessions()]);
+      store.activeSessionId.set(created.id);
+      store.mainView.set("chat");
+    });
+    focusComposer();
+  };
+
+  const desktopTurnActions: TurnActions = {
+    onRegenerate: (id) => void handleRegenerate(id),
+    onEditAndBranch: actions.handleEditAndBranch,
+    onFork: (id) => forkSessionAtMessage(store, id, showNotice),
+    onQuote: quoteReply,
+    onSwitchVersion: handleSwitchVersion,
+    onToggleSpeak: handleToggleSpeak,
+    onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt"), undefined, []),
+    onEnableWebAndRetry: enableWebAndRetry,
+    onOpenModels: () => openDrawer("models"),
+    onOpenArtifact: openArtifact,
+    onOpenSimulator: openSimulatorPanel,
+    onOpenFile: openWorkspaceFile,
+    onToggleSources: toggleSources,
+    onNotice: showNotice,
+    onLookAtWork: (id) => void replyActions.look(store.activeSessionId(), id),
+    workActions: (id) => store.workActions()[id] ?? null,
+    onCommit: async (id, wanted) => {
+      const { text, isFailure } = await replyActions.commit(store.activeSessionId(), id, wanted);
+      showNotice(text, isFailure);
+    },
+  };
 
   return (
     <View
-      class={`flex-1 flex-row relative ${desktop ? desktopShellClass(platform) : "bg-background"}`}
+      class={`flex-1 ${desktop ? "flex-col" : "flex-row"} relative ${desktop ? desktopShellClass(platform) : "bg-background"}`}
       onFileDragEnter={() => store.isFileDragOver.set(true)}
       onFileDragLeave={() => store.isFileDragOver.set(false)}
       onFileDrop={(e) => {
@@ -1568,6 +1668,7 @@ function App() {
         });
       }}
     >
+      <View class={`flex-1 flex-row min-h-0 min-w-0 relative`}>
       <If when={mobile && store.sidebarOpen()}>
         <Enter motion="fadeIn" duration={180} class="absolute inset-0 z-20">
           <View
@@ -1582,28 +1683,7 @@ function App() {
       <If when={desktop}>
         <TaskWorkbench
           store={store}
-          turnActions={{
-            onRegenerate: (id) => void handleRegenerate(id),
-            onEditAndBranch: actions.handleEditAndBranch,
-            onFork: (id) => forkSessionAtMessage(store, id, showNotice),
-            onQuote: quoteReply,
-            onSwitchVersion: handleSwitchVersion,
-            onToggleSpeak: handleToggleSpeak,
-            onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt"), undefined, []),
-            onEnableWebAndRetry: enableWebAndRetry,
-            onOpenModels: () => openDrawer("models"),
-            onOpenArtifact: openArtifact,
-            onOpenSimulator: openSimulatorPanel,
-            onOpenFile: openWorkspaceFile,
-            onToggleSources: toggleSources,
-            onNotice: showNotice,
-            onLookAtWork: (id) => void replyActions.look(store.activeSessionId(), id),
-            workActions: (id) => store.workActions()[id] ?? null,
-            onCommit: async (id, wanted) => {
-              const { text, isFailure } = await replyActions.commit(store.activeSessionId(), id, wanted);
-              showNotice(text, isFailure);
-            },
-          }}
+          turnActions={desktopTurnActions}
           speakingMsgId={speakingMsgId}
           notificationsOpen={notificationsOpen}
           terminalListOpen={terminalListOpen}
@@ -1612,7 +1692,13 @@ function App() {
           renderComposer={renderComposer}
           scheduledPage={renderScheduledPage}
           onNew={startNewItem}
+          onNewInWorkspace={startNewInWorkspace}
           onSelect={selectSession}
+          openTabIds={openTabIds}
+          onCloseTab={closeTab}
+          sidebarWidth={sidebarWidth}
+          onStartResizeSidebar={startResizeSidebar}
+          onResetSidebarWidth={() => sidebarWidth.set(240)}
           onSend={() => void sendPrompt()}
           onDelete={deleteSessions}
           onExport={(id) => void actions.handleExportSession(id)}
@@ -1924,8 +2010,20 @@ function App() {
         onClose={() => terminalListOpen.set(false)}
       />
 
-      {/* Right Workspace & Artifacts Dock */}
+      {/* Right Workspace & Artifacts Dock (with drag-to-resize divider) */}
       <If when={desktop && store.workspacePanelOpen()}>
+        <View
+          accessibilityLabel={tr(store.locale(), "desktopShell.resetPaneWidth")}
+          tooltip={<Tooltip>{tr(store.locale(), "desktopShell.resetPaneWidth")}</Tooltip>}
+          class="w-1.5 h-full items-center justify-center group -ml-1.5"
+          style={{ cursor: "col-resize" }}
+          onPressDown={(e) => {
+            if (e.clickCount >= 2) dockWidth.set(408);
+            else startResizeDock(e);
+          }}
+        >
+          <View class="w-0.5 h-16 rounded-full bg-transparent group-hover:bg-foreground/20 transition-colors" />
+        </View>
         <WorkspacePanel
           locale={store.locale}
           rootDir={store.openFolder}
@@ -1935,6 +2033,9 @@ function App() {
           deliverables={activeDeliverables}
           session={store.activeSession}
           onSendComments={(text) => void sendPrompt(text, store.activeSession().id, [])}
+          dockWidth={dockWidth}
+          previewUrl={previewUrl}
+          onOpenPreviewUrl={(url) => previewUrl.set(url)}
           jumpToFile={store.jumpToFile}
           onConsumeJumpToFile={() => store.jumpToFile.set(null)}
           simulatorEnabled={store.simulatorEnabled}
@@ -2080,6 +2181,96 @@ function App() {
         }}
         onClose={() => remoteModelSheetOpen.set(false)}
       />
+      </View>
+
+      {/* Bottom Desktop Liquid Glass Telemetry Status Strip */}
+      <If when={desktop}>
+        <StatusStrip
+          locale={store.locale}
+          workspaceDir={store.openFolder}
+          runningCount={() => store.runningIds().length}
+          contextPercent={store.contextPercent}
+          contextLabel={store.contextOccupancyLabel}
+          engineOnline={() => store.status().state === "online"}
+          isCloudRoute={() => store.routeTarget() === "cloud"}
+          modelLabel={store.currentModelDisplay}
+          onOpenChanges={() =>
+            batch(() => {
+              store.rightDockTab.set("changes");
+              store.workspacePanelOpen.set(true);
+            })
+          }
+          onOpenPreview={() =>
+            batch(() => {
+              store.rightDockTab.set("preview");
+              store.workspacePanelOpen.set(true);
+            })
+          }
+          onOpenTerminal={toggleIntegratedTerminal}
+          onOpenSimulator={openSimulatorPanel}
+          onOpenModels={() => openDrawer("models")}
+          onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
+          onCompactContext={() => {
+            const s = store.activeSession();
+            const shorter = compactSession(s) !== s;
+            if (shorter) updateSession(s.id, compactSession);
+            showNotice(tr(store.locale(), shorter ? "notices.contextCompacted" : "notices.nothingToCompact"));
+          }}
+          onNewWindow={openSecondaryWindow}
+        />
+      </If>
+
+      {/* Full-window drag capture overlay while resizing Sidebar or Right Dock */}
+      <If when={desktop && resizingPane() !== null}>
+        <View
+          class="absolute inset-0 bg-transparent"
+          style={{ zIndex: 90, cursor: "col-resize" }}
+          onMouseMove={(e) => {
+            const drag = resizingPane();
+            if (!drag) return;
+            const dx = e.pagePosition.x - drag.startX;
+            if (drag.which === "sidebar") {
+              sidebarWidth.set(Math.max(196, Math.min(360, Math.round(drag.startWidth + dx))));
+            } else {
+              dockWidth.set(Math.max(320, Math.min(680, Math.round(drag.startWidth - dx))));
+            }
+          }}
+          onMouseUp={() => resizingPane.set(null)}
+          onPressUp={() => resizingPane.set(null)}
+        />
+      </If>
+
+      {/* Native Secondary Multi-Windows (⌘⇧N) */}
+      <If when={desktop}>
+        <Each of={extraWindows()} key={(w) => w.id}>
+          {(win) => (
+            <SecondaryChatWindow
+              windowId={win().id}
+              sessionId={() => win().sessionId}
+              store={store}
+              turnActions={desktopTurnActions}
+              speakingMsgId={speakingMsgId}
+              onSelectSession={(nextId) =>
+                extraWindows.update((list) =>
+                  list.map((w) => (w.id === win().id ? { ...w, sessionId: nextId } : w)),
+                )
+              }
+              onNewSession={() => {
+                const s = makeSession();
+                const dir = store.workspaceDir();
+                if (dir) s.workspaceDir = dir;
+                store.sessions.set([s, ...store.sessions()]);
+                return s.id;
+              }}
+              onSendPrompt={(text, threadId) => void sendPrompt(text, threadId, [])}
+              onAbort={(threadId) => abortTurn(threadId)}
+              onClose={() =>
+                extraWindows.update((list) => list.filter((w) => w.id !== win().id))
+              }
+            />
+          )}
+        </Each>
+      </If>
     </View>
   );
 }

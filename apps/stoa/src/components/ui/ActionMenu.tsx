@@ -2,7 +2,7 @@ import { createMotion, safeArea, Scroll, signal, Text, View, windowSize, type JS
 import { tr, type Locale } from "../../i18n";
 import { isDesktopPlatform } from "../../platform";
 import { Icon, type IconName } from "../Icon";
-import { GLASS_POPOVER_STYLE } from "./glass";
+import { GLASS_POPOVER_STYLE, glassPopoverSurfaceClass } from "./glass";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
 
 export type ActionMenuItem =
@@ -224,7 +224,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
             focusable={false}
             accessible={false}
             accessibilityLabel={menu()?.title ?? tr(props.locale(), "chatExtra.messageActions")}
-            class="absolute w-56 rounded-2xl bg-popover/85 border border-border/80 shadow-xl p-1.5 flex-col gap-0.5"
+            class={`absolute w-56 p-1.5 flex-col gap-0.5 ${glassPopoverSurfaceClass()}`}
             style={{ ...GLASS_POPOVER_STYLE, ...desktopPosition() }}
             onPress={() => {}}
           >

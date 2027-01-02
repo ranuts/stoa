@@ -17,6 +17,12 @@ export interface GlobalShortcutContext {
   selectSession: (id: string) => void;
   /** Deletes at once; the notice that follows offers to undo it. */
   deleteActiveSession?: () => void;
+  /** Opens a new native desktop window (`⌘⇧N`). */
+  onNewWindow?: () => void;
+  /** Toggles the integrated Terminal tab in the Right Dock (`⌘J`). */
+  onToggleTerminalTab?: () => void;
+  /** Switches directly to an open tab by 0-based index (`⌘1`–`⌘6`). */
+  onSelectTabIndex?: (idx: number) => void;
   /** Whether a page that only the app knows of lies over the conversation. */
   isCovered?: () => boolean;
   showNotice: (msg: string) => void;
@@ -173,6 +179,25 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
     () => store.workspacePanelOpen.update((v) => !v),
     { when: "always", overFocused: true },
   );
+  if (isDesktopPlatform()) {
+    safeBind(
+      "mod+shift+n",
+      () => ctx.onNewWindow?.(),
+      { when: "always", overFocused: true },
+    );
+    safeBind(
+      "mod+j",
+      () => ctx.onToggleTerminalTab?.(),
+      { when: "always", overFocused: true },
+    );
+    for (let idx = 0; idx < 6; idx++) {
+      safeBind(
+        `mod+${idx + 1}`,
+        () => ctx.onSelectTabIndex?.(idx),
+        { when: "always", overFocused: true },
+      );
+    }
+  }
   safeBind("mod+o", () => ctx.chooseWorkspaceDir(), { when: "always", overFocused: true });
   safeBind(
     "mod+t",

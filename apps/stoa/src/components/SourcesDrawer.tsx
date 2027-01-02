@@ -4,6 +4,7 @@ import { tr, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 import { BottomSheet } from "./ui/BottomSheet";
+import { GLASS_PILL_STYLE, glassClusterClass, glassDockCardClass } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
@@ -100,7 +101,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
   return (
     <View
       class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
-        props.open() ? "w-72 opacity-100 pr-2 pb-2" : "w-0 opacity-0"
+        props.open() ? "w-72 opacity-100 pr-2" : "w-0 opacity-0"
       }`}
     >
       <View class="w-full shrink-0 flex-col">
@@ -119,13 +120,14 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/60 active:scale-95 transition-all shrink-0"
+            class={`w-7 h-7 rounded-lg items-center justify-center hover:bg-background/50 active:scale-95 transition-all shrink-0 ${glassClusterClass()}`}
+            style={GLASS_PILL_STYLE}
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>
           </View>
         </View>
-        <View class="flex-1 min-h-0 rounded-2xl bg-card border border-border/75 shadow-xs overflow-hidden flex-col">
+        <View class={`flex-1 min-h-0 flex-col ${glassDockCardClass()}`}>
           {renderLinks()}
         </View>
       </View>

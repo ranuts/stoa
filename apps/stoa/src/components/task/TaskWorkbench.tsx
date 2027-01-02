@@ -1,4 +1,4 @@
-import { batch, computed, effect, signal, Text, View, windowSize, type JSX } from "nsh";
+import { batch, computed, effect, Scroll, signal, Text, View, windowSize, type JSX, type PressEvent } from "nsh";
 import { Tooltip } from "nsh/base";
 import { isCloudConfigReady } from "../../inference/cloud-presets";
 import { tr, type I18nKey } from "../../i18n";
@@ -13,6 +13,7 @@ import type { Session } from "../../types";
 import { Icon } from "../Icon";
 import { isActionMenuOpen, openActionMenu } from "../ui/ActionMenu";
 import { Enter, LiveDot } from "../ui/Enter";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass } from "../ui/glass";
 import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
@@ -43,7 +44,13 @@ export interface TaskWorkbenchProps {
   renderComposer: (placement: "up" | "down", task: TaskComposerOptions) => JSX.Element;
   scheduledPage: () => JSX.Element;
   onNew: () => void;
+  onNewInWorkspace?: (dir: string) => void;
   onSelect: (id: string) => void;
+  openTabIds?: () => string[];
+  onCloseTab?: (id: string) => void;
+  sidebarWidth?: () => number;
+  onStartResizeSidebar?: (e: PressEvent) => void;
+  onResetSidebarWidth?: () => void;
   onSend: () => void;
   onDelete: (ids: string[]) => void;
   onExport: (id: string) => void;
@@ -75,7 +82,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   /** Conversations ticked for deletion, or null outside that mode. */
   const selectedIds = signal<string[] | null>(null);
   const scheduleOff = signal(false);
-  const mac = detectPlatform() === "macos";
+  const platform = detectPlatform();
+  const mac = platform === "macos";
 
   const activity = store.taskActivity;
   const queuedTextsOf = (id: string) =>
@@ -256,7 +264,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     onSend: send,
   };
 
-  const headerButton = "w-7 h-7 rounded-lg hover:bg-background/60 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring";
+  const headerButton = "w-7 h-7 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring";
+  const openTabs = computed(() => {
+    const ids = props.openTabIds?.() ?? [];
+    const byId = new Map(store.sessions().map((s) => [s.id, s]));
+    return ids.map((id) => byId.get(id)).filter((s): s is Session => Boolean(s));
+  });
 
   return (
     <View class="flex-1 flex-row min-w-0">
@@ -269,8 +282,10 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           titleOf={titleOf}
           scheduledTasks={store.scheduledTasks}
           scheduledOpen={isScheduledPage}
+          width={props.sidebarWidth}
           onSearch={() => store.searchOpen.set(true)}
           onNew={props.onNew}
+          onNewInWorkspace={props.onNewInWorkspace}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onSelect={props.onSelect}
           onMenu={openItemMenu}
@@ -286,18 +301,35 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
             selectedIds.set(null);
           }}
         />
+        <If when={Boolean(props.onStartResizeSidebar)}>
+          <View
+            accessibilityLabel={L("desktopShell.resetPaneWidth")}
+            tooltip={<Tooltip>{L("desktopShell.resetPaneWidth")}</Tooltip>}
+            class="w-1.5 h-full items-center justify-center group"
+            style={{ cursor: "col-resize" }}
+            onPressDown={(e) => {
+              if (e.clickCount >= 2) props.onResetSidebarWidth?.();
+              else props.onStartResizeSidebar?.(e);
+            }}
+          >
+            <View class="w-0.5 h-16 rounded-full bg-transparent group-hover:bg-foreground/20 transition-colors" />
+          </View>
+        </If>
       </If>
 
-      {/* Center Column: unified h-11 glass top chrome + floating rounded canvas card */}
-      <View class={`flex-1 min-w-0 flex-col pr-2 pb-2 ${store.sidebarOpen() ? "" : "pl-2"}`}>
+      {/* Center Column: unified h-11 Liquid Glass top chrome + multi-session tabs + floating canvas card */}
+      <View class={`flex-1 min-w-0 flex-col pr-2 ${store.sidebarOpen() ? "" : "pl-2"}`}>
         <View
           desktop={{ windowDrag: true }}
-          class={`h-11 pr-1 flex-row items-center justify-between gap-2 ${
-            store.sidebarOpen() ? "pl-1" : mac ? "pl-20" : "pl-1"
+          class={`h-11 pr-0.5 flex-row items-center justify-between gap-2 ${
+            store.sidebarOpen() ? "pl-0.5" : mac ? "pl-20" : "pl-0.5"
           }`}
         >
           <If when={!store.sidebarOpen()}>
-            <View class="flex-row items-center gap-1 shrink-0">
+            <View
+              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+              style={GLASS_PILL_STYLE}
+            >
               <View
                 role="button"
                 accessibilityLabel={L("a11y.toggleSidebar")}
@@ -305,7 +337,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 class={headerButton}
                 onPress={() => store.sidebarOpen.update((v) => !v)}
               >
-                <Icon name="panel-left" size={15} tone="muted" />
+                <Icon name="panel-left" size={14} tone="muted" />
               </View>
               <View
                 role="button"
@@ -314,7 +346,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 class={headerButton}
                 onPress={props.onNew}
               >
-                <Icon name="plus" size={15} tone="muted" />
+                <Icon name="plus" size={14} tone="muted" />
               </View>
               <View
                 role="button"
@@ -323,27 +355,105 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 class={headerButton}
                 onPress={props.onOpenSettings}
               >
-                <Icon name="settings" size={15} tone="muted" />
+                <Icon name="settings" size={14} tone="muted" />
               </View>
             </View>
           </If>
-          <If when={!isBlank() && !isScheduledPage()} else={<View class="flex-1" />}>
-            <TaskTitle
-              locale={store.locale}
-              title={heading}
-              meta={meta}
-              renaming={() => renamingId() === session().id}
-              onStartRename={() => renamingId.set(session().id)}
-              onRename={rename}
-            />
+
+          {/* Multi-Session Liquid Glass Tab Bar (falls back to single TaskTitle when <= 1 tab or renaming) */}
+          <If
+            when={!isScheduledPage() && openTabs().length > 1 && renamingId() === null}
+            else={
+              <If when={!isBlank() && !isScheduledPage()} else={<View class="flex-1" />}>
+                <TaskTitle
+                  locale={store.locale}
+                  title={heading}
+                  meta={meta}
+                  renaming={() => renamingId() === session().id}
+                  onStartRename={() => renamingId.set(session().id)}
+                  onRename={rename}
+                />
+              </If>
+            }
+          >
+            <View class="flex-1 min-w-0 flex-row items-center gap-1">
+              <Scroll horizontal class="shrink min-w-0">
+                <View class="flex-row items-center gap-1 py-0.5">
+                  <Each of={openTabs()} key={(tab) => tab.id}>
+                    {(tab) => {
+                      const active = () => tab().id === session().id && !isScheduledPage();
+                      const tabState = () => taskStateOf(tab().id, activity());
+                      return (
+                        <View
+                          role="tab"
+                          accessibilityState={{ selected: active() }}
+                          class={`h-7 pl-2.5 pr-1.5 rounded-xl flex-row items-center gap-1.5 max-w-44 transition-all ${
+                            active()
+                              ? mac
+                                ? "bg-background/35 border border-white/50 dark:border-white/15 shadow-xs"
+                                : "bg-background/95 border border-border/80 shadow-xs"
+                              : "bg-transparent border border-transparent hover:bg-background/30"
+                          }`}
+                          style={active() && mac ? GLASS_CHROME_STYLE : undefined}
+                          onPress={(e) => {
+                            if (active() && e.clickCount >= 2) {
+                              renamingId.set(tab().id);
+                            } else {
+                              props.onSelect(tab().id);
+                            }
+                          }}
+                        >
+                          <If when={tabState() === "running" || tabState() === "waiting"}>
+                            <View
+                              class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                tabState() === "waiting" ? "bg-amber-500" : "bg-accent"
+                              }`}
+                            />
+                          </If>
+                          <Text
+                            class={`text-xs shrink min-w-0 ${
+                              active() ? "font-semibold text-foreground" : "text-muted-foreground"
+                            }`}
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {titleOf(tab())}
+                          </Text>
+                          <If when={Boolean(props.onCloseTab)}>
+                            <View
+                              role="button"
+                              accessibilityLabel={L("desktopShell.closeTab")}
+                              class="w-4 h-4 rounded-md hover:bg-foreground/10 items-center justify-center shrink-0"
+                              onPress={() => props.onCloseTab?.(tab().id)}
+                            >
+                              <Text class="text-xs text-muted-foreground">×</Text>
+                            </View>
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </Scroll>
+              <View
+                role="button"
+                accessibilityLabel={L("task.newItem")}
+                tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
+                class="w-7 h-7 rounded-lg hover:bg-background/45 items-center justify-center active:scale-95 transition-all shrink-0"
+                onPress={props.onNew}
+              >
+                <Icon name="plus" size={13} tone="muted" />
+              </View>
+            </View>
           </If>
-          <View class="flex-row items-center gap-1 shrink-0">
+
+          <View class="flex-row items-center gap-1.5 shrink-0">
             <If when={!store.sidebarOpen() && otaState() === "ready" && Boolean(otaReadyInfo())}>
               <View
                 role="button"
                 accessibilityLabel={L("ota.restartPill")}
                 tooltip={<Tooltip>{`${L("ota.restartPill")} (#${otaReadyInfo()?.build ?? ""})`}</Tooltip>}
-                class="h-7 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                class="h-7 px-2.5 rounded-xl bg-accent/20 border border-accent/30 hover:bg-accent/30 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                style={mac ? GLASS_PILL_STYLE : undefined}
                 onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
@@ -351,43 +461,48 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               </View>
             </If>
             <View
-              role="button"
-              accessibilityLabel={L("notifications.title")}
-              tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
-              class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-background/80 shadow-xs" : ""}`}
-              onPress={props.onToggleNotifications}
+              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
+              style={GLASS_PILL_STYLE}
             >
-              <Icon name="bell" size={15} tone={props.notificationsOpen() ? "foreground" : "muted"} />
-              <If when={props.unreadNotifications() > 0}>
-                <View class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent" />
-              </If>
-            </View>
-            <If when={!isScheduledPage()}>
               <View
                 role="button"
-                accessibilityLabel={L("a11y.toggleWorkspaceDock")}
-                tooltip={<Tooltip>{L("a11y.toggleWorkspaceDock")}</Tooltip>}
-                class={`${headerButton} ${store.workspacePanelOpen() ? "bg-background/80 shadow-xs" : ""}`}
-                onPress={props.onToggleFiles}
+                accessibilityLabel={L("notifications.title")}
+                tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
+                class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-background/70 shadow-xs" : ""}`}
+                onPress={props.onToggleNotifications}
               >
-                <Icon name="folder" size={15} tone={store.workspacePanelOpen() ? "foreground" : "muted"} />
+                <Icon name="bell" size={14} tone={props.notificationsOpen() ? "foreground" : "muted"} />
+                <If when={props.unreadNotifications() > 0}>
+                  <View class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent" />
+                </If>
               </View>
-              <If when={!isBlank()}>
+              <If when={!isScheduledPage()}>
                 <View
                   role="button"
-                  accessibilityLabel={L("task.more")}
-                  class={headerButton}
-                  onPress={(e) => openItemMenu(session(), e.pagePosition)}
+                  accessibilityLabel={L("a11y.toggleWorkspaceDock")}
+                  tooltip={<Tooltip>{L("a11y.toggleWorkspaceDock")}</Tooltip>}
+                  class={`${headerButton} ${store.workspacePanelOpen() ? "bg-background/70 shadow-xs" : ""}`}
+                  onPress={props.onToggleFiles}
                 >
-                  <Text class="text-xs font-medium text-muted-foreground">···</Text>
+                  <Icon name="folder" size={14} tone={store.workspacePanelOpen() ? "foreground" : "muted"} />
                 </View>
+                <If when={!isBlank()}>
+                  <View
+                    role="button"
+                    accessibilityLabel={L("task.more")}
+                    class={headerButton}
+                    onPress={(e) => openItemMenu(session(), e.pagePosition)}
+                  >
+                    <Text class="text-xs font-medium text-muted-foreground">···</Text>
+                  </View>
+                </If>
               </If>
-            </If>
+            </View>
           </View>
         </View>
 
-        {/* Floating Elevated Main Canvas Card (top y=44px, bottom windowHeight-8px) */}
-        <View class="flex-1 min-h-0 flex-col rounded-2xl bg-background border border-border/75 shadow-xs overflow-hidden">
+        {/* Floating Elevated Main Canvas Card (top y=44px, bottom flush above StatusStrip) */}
+        <View class={`flex-1 min-h-0 flex-col ${glassCanvasCardClass(platform)}`}>
         <If when={waitingElsewhere() !== null}>
           <View class="px-6 pt-3 pb-1">
             <View class="w-full max-w-2xl mx-auto pl-3.5 pr-1.5 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex-row items-center gap-3">

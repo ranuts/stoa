@@ -1,0 +1,205 @@
+import { cleanup, computed, effect, signal, Text, View } from "nsh";
+import { Tooltip } from "nsh/base";
+import { listLocalDevPorts, type LocalDevPort } from "../../dev-ports";
+import { readGitWorkspaceSummary, type GitWorkspaceSummary } from "../../git-summary";
+import { tr, type I18nKey, type Locale } from "../../i18n";
+import { detectPlatform } from "../../platform";
+import { simulatorDevices } from "../../simulator";
+import { Icon } from "../Icon";
+
+export interface StatusStripProps {
+  locale: () => Locale;
+  workspaceDir: () => string;
+  runningCount: () => number;
+  contextPercent: () => number;
+  contextLabel: () => string;
+  engineOnline: () => boolean;
+  isCloudRoute: () => boolean;
+  modelLabel: () => string;
+  onOpenChanges: () => void;
+  onOpenPreview: () => void;
+  onOpenTerminal: () => void;
+  onOpenSimulator: () => void;
+  onOpenModels: () => void;
+  onChooseFolder: () => void;
+  onCompactContext?: () => void;
+  onNewWindow?: () => void;
+}
+
+/**
+ * Minimalist bottom telemetry strip (Ait / Cursor / Zed style) living flush on the
+ * translucent Liquid Glass shell below the floating workspace cards.
+ */
+export function StatusStrip(props: StatusStripProps) {
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const gitSummary = signal<GitWorkspaceSummary | null>(null);
+  const devPorts = signal<LocalDevPort[]>([]);
+  const mac = detectPlatform() === "macos";
+
+  const refreshTelemetry = (force = false) => {
+    const dir = props.workspaceDir().trim();
+    if (dir) {
+      void readGitWorkspaceSummary(dir, { force }).then((res) => gitSummary.set(res));
+    } else {
+      gitSummary.set(null);
+    }
+    void listLocalDevPorts().then((list) => devPorts.set(list)).catch(() => undefined);
+  };
+
+  // Refresh when workspaceDir changes or a turn finishes (runningCount drops)
+  effect(() => {
+    props.workspaceDir();
+    props.runningCount();
+    refreshTelemetry(false);
+    const timer = setInterval(() => refreshTelemetry(false), 18_000);
+    cleanup(() => clearInterval(timer));
+  });
+
+  const folderName = computed(() => {
+    const dir = props.workspaceDir().trim();
+    return dir ? (dir.split(/[/\\]/).filter(Boolean).pop() ?? dir) : "";
+  });
+
+  const bootedSim = computed(() => simulatorDevices().find((d) => d.state === "booted") ?? null);
+  const pct = () => Math.max(0, Math.min(100, props.contextPercent()));
+  const pillBtn =
+    "h-5 px-1.5 rounded-md hover:bg-background/50 active:scale-95 flex-row items-center gap-1 transition-all";
+
+  return (
+    <View class="h-7 px-3 flex-row items-center justify-between gap-3 shrink-0">
+      {/* Left Cluster: Workspace + Git Branch + Dev Ports + Terminal Quick Launch */}
+      <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+        <View
+          role="button"
+          class={pillBtn}
+          onPress={() => (folderName() ? props.onOpenChanges() : props.onChooseFolder())}
+        >
+          <Icon name="folder" size={11} tone="muted" />
+          <Text class="text-xs text-foreground/80 max-w-32" style={{ numberOfLines: 1 }}>
+            {folderName() || L("desktopShell.statusNoFolder")}
+          </Text>
+        </View>
+
+        <If when={gitSummary() !== null}>
+          <View
+            role="button"
+            class={pillBtn}
+            onPress={props.onOpenChanges}
+          >
+            <Icon name="git-branch" size={11} tone="muted" />
+            <Text class="text-xs font-medium text-foreground/85 max-w-36" style={{ numberOfLines: 1 }}>
+              {gitSummary()!.branch}
+            </Text>
+            <If when={gitSummary()!.dirtyCount > 0}>
+              <View class="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              <Text class="text-xs text-muted-foreground">
+                {L("desktopShell.statusDirty", { count: gitSummary()!.dirtyCount })}
+              </Text>
+            </If>
+          </View>
+        </If>
+
+        <If when={devPorts().length > 0}>
+          <View
+            role="button"
+            class={pillBtn}
+            onPress={props.onOpenPreview}
+          >
+            <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <Text class="text-xs text-foreground/80">
+              {L("desktopShell.statusPorts", { count: devPorts().length })}
+            </Text>
+          </View>
+        </If>
+
+        <View
+          role="button"
+          tooltip={<Tooltip>{L("desktopShell.terminalTab")}</Tooltip>}
+          class={pillBtn}
+          onPress={props.onOpenTerminal}
+        >
+          <Icon name="terminal" size={11} tone="muted" />
+          <Text class="text-xs text-muted-foreground">{L("desktopShell.terminalTab")}</Text>
+        </View>
+      </View>
+
+      {/* Right Cluster: Active Tasks + Booted Sim + Live Context Meter + Model Status + New Window */}
+      <View class="flex-row items-center gap-1.5 shrink-0">
+        <If when={props.runningCount() > 0}>
+          <View class="h-5 px-2 rounded-full bg-accent/15 flex-row items-center gap-1">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+            <Text class="text-xs font-medium text-accent dark:text-foreground">
+              {L("desktopShell.statusRunning", { count: props.runningCount() })}
+            </Text>
+          </View>
+        </If>
+
+        <If when={bootedSim() !== null}>
+          <View
+            role="button"
+            tooltip={<Tooltip>{bootedSim()!.name}</Tooltip>}
+            class={pillBtn}
+            onPress={props.onOpenSimulator}
+          >
+            <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <Text class="text-xs text-foreground/80">{L("desktopShell.statusSimReady")}</Text>
+          </View>
+        </If>
+
+        {/* Live Context Meter (always visible when active; amber warning >= 75%) */}
+        <If when={Boolean(props.contextLabel())}>
+          <View
+            role="button"
+            tooltip={<Tooltip>{props.contextLabel()}</Tooltip>}
+            class={pillBtn}
+            onPress={() => {
+              if (pct() >= 50) props.onCompactContext?.();
+            }}
+          >
+            <View class="w-10 h-1.5 rounded-full bg-foreground/15 overflow-hidden">
+              <View
+                class={`h-full rounded-full ${pct() >= 75 ? "bg-amber-500" : "bg-accent"}`}
+                style={{ width: `${Math.max(4, pct())}%` }}
+              />
+            </View>
+            <Text
+              class={`text-xs ${
+                pct() >= 75 ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+              }`}
+            >
+              {`${pct()}%`}
+            </Text>
+          </View>
+        </If>
+
+        <View
+          role="button"
+          class={pillBtn}
+          onPress={props.onOpenModels}
+        >
+          <View
+            class={`w-1.5 h-1.5 rounded-full ${
+              props.isCloudRoute() || props.engineOnline() ? "bg-emerald-500" : "bg-muted-foreground/40"
+            }`}
+          />
+          <Text class="text-xs text-foreground/80 max-w-36" style={{ numberOfLines: 1 }}>
+            {props.modelLabel()}
+          </Text>
+        </View>
+
+        <If when={Boolean(props.onNewWindow)}>
+          <View
+            role="button"
+            accessibilityLabel={L("desktopShell.newWindow")}
+            tooltip={<Tooltip>{`${L("desktopShell.newWindow")} ${mac ? "⌘⇧N" : "Ctrl+Shift+N"}`}</Tooltip>}
+            class={pillBtn}
+            onPress={() => props.onNewWindow?.()}
+          >
+            <Icon name="plus" size={11} tone="muted" />
+            <Text class="text-xs text-muted-foreground">{L("desktopShell.newWindow")}</Text>
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}

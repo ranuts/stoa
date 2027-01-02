@@ -69,7 +69,12 @@
     "statusBar": true,
     "windows": true,
     "webview": {
-      "hosts": []
+      "hosts": [
+        "localhost",
+        "127.0.0.1",
+        "*.localhost"
+      ],
+      "runtimeOrigin": true
     },
     "openUrl": {
       "schemes": [
