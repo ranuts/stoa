@@ -25,6 +25,7 @@ import type { AttachedDocument } from "../harness/rag";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerPopoverId } from "../store/useAppStore";
 import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from "../types";
+import { GLASS_CHROME_STYLE, GLASS_MOBILE_BAR_IOS, glassMobileComposerClass } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
@@ -664,11 +665,13 @@ export function Composer(props: ComposerProps) {
       <View
         class={`w-full transition-colors duration-200 ease-out ${
           phone
-            ? "rounded-3xl bg-muted px-1.5 py-1.5"
+            ? glassMobileComposerClass()
             : `rounded-2xl border bg-card shadow-xs px-4 pt-3 pb-2.5 ${
                 inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/20" : "border-border/85"
               }`
         }`}
+        style={phone ? GLASS_CHROME_STYLE : undefined}
+        ios={phone ? GLASS_MOBILE_BAR_IOS : undefined}
       >
         {/* Attached Docs / Images Row (only shown when non-empty) */}
         <If
@@ -680,7 +683,11 @@ export function Composer(props: ComposerProps) {
           <View class={`flex-row flex-wrap gap-1.5 ${phone ? "px-1.5 pt-1.5 pb-2" : "mb-2.5"}`}>
             <Each of={props.attachedDocs()} key={(d) => d.id}>
               {(doc) => (
-                <View class="max-w-full px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
+                <View
+                  class={`max-w-full px-2.5 py-1 rounded-lg flex-row items-center gap-1.5 ${
+                    phone ? "bg-background/85 border border-border/70" : "bg-muted"
+                  }`}
+                >
                   <Icon name="paperclip" size={12} tone="muted" />
                   <Text class="shrink min-w-0 max-w-80 text-xs text-foreground" style={{ numberOfLines: 1 }}>
                     {doc().name}
@@ -756,27 +763,31 @@ export function Composer(props: ComposerProps) {
             >
               <View class="flex-col gap-1.5">
                 <If when={props.webSearchEnabled() || props.enableThinking()}>
-                  <View class="flex-row items-center gap-1.5 px-1 flex-wrap">
+                  <View class="flex-row items-center gap-1 px-1 flex-wrap">
                     <If when={props.webSearchEnabled()}>
                       <View
                         role="button"
                         accessibilityLabel={L("composer.webSearch")}
-                        class="h-6 px-2 rounded-full bg-accent/15 flex-row items-center gap-1 active:opacity-80"
+                        class="min-h-11 justify-center active:opacity-80"
                         onPress={props.onToggleWebSearch}
                       >
-                        <Icon name="search" size={11} tone="accent" />
-                        <Text class="text-xs font-medium text-accent">{L("composer.webSearch")}</Text>
+                        <View class="h-7 px-2.5 rounded-full bg-accent/15 flex-row items-center gap-1">
+                          <Icon name="search" size={11} tone="accent" />
+                          <Text class="text-xs font-medium text-accent">{L("composer.webSearch")}</Text>
+                        </View>
                       </View>
                     </If>
                     <If when={props.enableThinking()}>
                       <View
                         role="button"
                         accessibilityLabel={L("common.thinking")}
-                        class="h-6 px-2 rounded-full bg-accent/15 flex-row items-center gap-1 active:opacity-80"
+                        class="min-h-11 justify-center active:opacity-80"
                         onPress={props.onToggleThinking}
                       >
-                        <Icon name="sparkles" size={11} tone="accent" />
-                        <Text class="text-xs font-medium text-accent">{L("common.thinking")}</Text>
+                        <View class="h-7 px-2.5 rounded-full bg-accent/15 flex-row items-center gap-1">
+                          <Icon name="sparkles" size={11} tone="accent" />
+                          <Text class="text-xs font-medium text-accent">{L("common.thinking")}</Text>
+                        </View>
                       </View>
                     </If>
                   </View>

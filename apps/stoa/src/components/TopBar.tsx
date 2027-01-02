@@ -2,6 +2,7 @@ import { safeArea, Text, View } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon } from "./Icon";
+import { GLASS_MOBILE_BAR_IOS, GLASS_PILL_STYLE, glassMobilePillClass } from "./ui/glass";
 
 export interface TopBarProps {
   t: () => UiStrings;
@@ -39,7 +40,9 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleSidebar")}
-            class="relative w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
+            class={`relative w-11 h-11 rounded-full active:scale-95 items-center justify-center transition-all ${glassMobilePillClass()}`}
+            style={GLASS_PILL_STYLE}
+            ios={GLASS_MOBILE_BAR_IOS}
             onPress={() => props.onToggleSidebar()}
           >
             <Icon name="menu" size={22} tone="foreground" />
@@ -80,7 +83,9 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
-            class="min-h-11 py-0.5 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
+            class={`min-h-11 py-0.5 px-3.5 rounded-full active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all ${glassMobilePillClass()}`}
+            style={GLASS_PILL_STYLE}
+            ios={GLASS_MOBILE_BAR_IOS}
             onPress={() => {
               if (props.isModelReady?.()) {
                 props.onOpenModels();
@@ -113,7 +118,9 @@ export function TopBar(props: TopBarProps) {
             <View
               role="button"
               accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.chooseDesktopModel")}
-              class="min-h-11 py-0.5 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
+              class="min-h-11 py-0.5 px-3.5 rounded-full bg-background/55 dark:bg-card/60 shadow-sm active:scale-95 items-center justify-center max-w-full transition-all"
+              style={GLASS_PILL_STYLE}
+              ios={GLASS_MOBILE_BAR_IOS}
               onPress={() => {
                 if (props.remoteConnected?.()) props.onOpenRemoteModels?.();
                 else props.onOpenNetwork?.();
@@ -147,7 +154,9 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={props.t().newThread}
-            class="w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
+            class={`w-11 h-11 rounded-full active:scale-95 items-center justify-center transition-all ${glassMobilePillClass()}`}
+            style={GLASS_PILL_STYLE}
+            ios={GLASS_MOBILE_BAR_IOS}
             onPress={() => props.onNewThread?.()}
           >
             <Icon name="pen-line" size={19} tone="foreground" />

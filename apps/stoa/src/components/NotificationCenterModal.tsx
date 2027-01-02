@@ -112,12 +112,21 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           accessibilityLabel={L("notifications.title")}
           focusable={false}
           accessible={false}
-          class={
-            props.desktop
-              ? `w-96 h-96 flex-col ${glassPopoverSurfaceClass()}`
-              : "w-full h-3/4 rounded-t-3xl bg-card border-t border-border shadow-2xl flex-col overflow-hidden"
-          }
-          style={props.desktop ? GLASS_POPOVER_STYLE : { paddingBottom: Math.max(safeArea().bottom, 12) }}
+            class={
+              props.desktop
+                ? `w-96 h-96 flex-col ${glassPopoverSurfaceClass()}`
+                : "w-full h-3/4 rounded-t-3xl bg-card/85 border-t border-white/50 dark:border-white/12 shadow-2xl flex-col overflow-hidden"
+            }
+            style={
+              props.desktop
+                ? GLASS_POPOVER_STYLE
+                : {
+                    ...GLASS_POPOVER_STYLE,
+                    paddingLeft: safeArea().left,
+                    paddingRight: safeArea().right,
+                    paddingBottom: Math.max(safeArea().bottom, 12),
+                  }
+            }
           onPress={() => {}}
         >
           <View

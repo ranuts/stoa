@@ -15,6 +15,9 @@
 /download
   Cache-Control: no-cache
 
+/download/
+  Cache-Control: no-cache
+
 /download/index.html
   Cache-Control: no-cache
 
@@ -37,4 +40,7 @@
   Cache-Control: public, max-age=31536000, immutable
 
 /download/main.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/download/maple-mono.woff2
   Cache-Control: public, max-age=31536000, immutable

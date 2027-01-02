@@ -71,7 +71,8 @@ async function discoverPorts(): Promise<LocalDevPort[]> {
     const res = await runCmd("netstat.exe", ["-ano", "-p", "TCP"], 3000);
     return res.code === 0 ? parseNetstatListeningPorts(res.stdout) : [];
   }
-  const lsof = await runCmd("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], 3000);
+  const lsofBin = (await whichBin("lsof")) ?? "/usr/sbin/lsof";
+  const lsof = await runCmd(lsofBin, ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], 3000);
   if (lsof.code === 0 && lsof.stdout.trim()) return parseLsofListeningPorts(lsof.stdout);
   if (process.platform === "linux") {
     const ss = await runCmd("ss", ["-tlnpH"], 3000);
@@ -156,7 +157,7 @@ export function buildGuideText(): string {
 }
 
 async function runDoctor() {
-  const bins = ["bun", "nsh", "git", "gh", "llama-server", "whisper-cli", "ffmpeg", "adb", "maestro"];
+  const bins = ["bun", "nsh", "git", "gh", "llama-server", "whisper-cli", "ffmpeg", "adb", "maestro", "adeck", "claude", "codex"];
   const [gw, ports, sims, ...resolved] = await Promise.all([
     probeGatewayHealth(),
     discoverPorts(),
@@ -193,12 +194,12 @@ async function runDoctor() {
   };
 }
 
-function emit(asJson: boolean, payload: unknown, plainText?: string): void {
-  if (asJson) {
-    console.log(maskSecretsForCloud(JSON.stringify(payload, null, 2)).text);
-  } else {
-    console.log(maskSecretsForCloud(plainText ?? JSON.stringify(payload, null, 2)).text);
-  }
+function emit(asJson: boolean, payload: unknown, plainText?: string, isError = false): void {
+  const out = asJson
+    ? maskSecretsForCloud(JSON.stringify(payload, null, 2)).text
+    : maskSecretsForCloud(plainText ?? JSON.stringify(payload, null, 2)).text;
+  if (isError && !asJson) console.error(out);
+  else console.log(out);
 }
 
 async function main(): Promise<void> {
@@ -206,6 +207,13 @@ async function main(): Promise<void> {
   const asJson = rawArgs.includes("--json");
   const args = rawArgs.filter((a) => a !== "--json");
   const cmd = args[0] ?? "guide";
+
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") {
+    const pkgRaw = await fs.readFile(new URL("../package.json", import.meta.url), "utf8").catch(() => "{}");
+    const version = (JSON.parse(pkgRaw) as { version?: string }).version ?? "0.0.0";
+    emit(asJson, { ok: true, name: "stoa", version }, `stoa v${version}`);
+    return;
+  }
 
   if (cmd === "guide" || cmd === "--help" || cmd === "-h" || cmd === "help") {
     const text = buildGuideText();
@@ -285,33 +293,79 @@ async function main(): Promise<void> {
     if (sub === "open") {
       const targetUrl = args[2];
       if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-        emit(asJson, { ok: false, error: "Provide an http:// or https:// URL" });
+        emit(asJson, { ok: false, error: "Provide an http:// or https:// URL" }, "Error: Provide an http:// or https:// URL", true);
         process.exit(1);
       }
-      const res = await runCmd("/usr/bin/xcrun", ["simctl", "openurl", "booted", targetUrl], 10_000);
-      emit(
-        asJson,
-        { ok: res.code === 0, url: targetUrl, error: res.code === 0 ? undefined : res.stderr.trim() },
-        res.code === 0 ? `Opened ${targetUrl} in booted simulator` : `Failed: ${res.stderr.trim()}`,
-      );
-      if (res.code !== 0) process.exit(1);
-      return;
+      const devices = await listSimulators();
+      const bootedIos = process.platform === "darwin" ? devices.find((d) => d.platform === "ios" && d.state === "booted") : null;
+      const bootedAndroid = devices.find((d) => d.platform === "android" && d.state === "booted");
+      if (bootedIos) {
+        const res = await runCmd("/usr/bin/xcrun", ["simctl", "openurl", bootedIos.id, targetUrl], 10_000);
+        emit(
+          asJson,
+          { ok: res.code === 0, platform: "ios", url: targetUrl, error: res.code === 0 ? undefined : res.stderr.trim() },
+          res.code === 0 ? `Opened ${targetUrl} in iOS Simulator (${bootedIos.name})` : `Failed: ${res.stderr.trim()}`,
+          res.code !== 0,
+        );
+        if (res.code !== 0) process.exit(1);
+        return;
+      }
+      if (bootedAndroid) {
+        const adbPath = (await whichBin("adb")) ?? "adb";
+        const res = await runCmd(adbPath, ["-s", bootedAndroid.id, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", targetUrl], 10_000);
+        emit(
+          asJson,
+          { ok: res.code === 0, platform: "android", url: targetUrl, error: res.code === 0 ? undefined : res.stderr.trim() },
+          res.code === 0 ? `Opened ${targetUrl} in Android Emulator (${bootedAndroid.name})` : `Failed: ${res.stderr.trim()}`,
+          res.code !== 0,
+        );
+        if (res.code !== 0) process.exit(1);
+        return;
+      }
+      emit(asJson, { ok: false, error: "No booted iOS Simulator or Android Emulator found." }, "Error: No booted iOS Simulator or Android Emulator found.", true);
+      process.exit(1);
     }
     if (sub === "screenshot") {
       const outPath = args[2] || `${os.tmpdir()}/stoa-sim-${Date.now()}.png`;
-      const res = await runCmd("/usr/bin/xcrun", ["simctl", "io", "booted", "screenshot", outPath], 10_000);
-      const exists = res.code === 0 && (await fs.stat(outPath).then(() => true, () => false));
-      emit(
-        asJson,
-        { ok: exists, path: exists ? outPath : undefined, error: exists ? undefined : res.stderr.trim() },
-        exists ? `Saved simulator screenshot to ${outPath}` : `Failed: ${res.stderr.trim()}`,
-      );
-      if (!exists) process.exit(1);
-      return;
+      const devices = await listSimulators();
+      const bootedIos = process.platform === "darwin" ? devices.find((d) => d.platform === "ios" && d.state === "booted") : null;
+      const bootedAndroid = devices.find((d) => d.platform === "android" && d.state === "booted");
+      if (bootedIos) {
+        const res = await runCmd("/usr/bin/xcrun", ["simctl", "io", bootedIos.id, "screenshot", outPath], 10_000);
+        const exists = res.code === 0 && (await fs.stat(outPath).then(() => true, () => false));
+        emit(
+          asJson,
+          { ok: exists, platform: "ios", path: exists ? outPath : undefined, error: exists ? undefined : res.stderr.trim() },
+          exists ? `Saved iOS simulator screenshot to ${outPath}` : `Failed: ${res.stderr.trim()}`,
+          !exists,
+        );
+        if (!exists) process.exit(1);
+        return;
+      }
+      if (bootedAndroid) {
+        const adbPath = (await whichBin("adb")) ?? "adb";
+        const proc = Bun.spawn([adbPath, "-s", bootedAndroid.id, "exec-out", "screencap", "-p"], { stdout: "pipe", stderr: "pipe" });
+        const bytes = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
+        const code = await proc.exited;
+        const ok = code === 0 && bytes.length > 64;
+        if (ok) await fs.writeFile(outPath, bytes);
+        emit(
+          asJson,
+          { ok, platform: "android", path: ok ? outPath : undefined, error: ok ? undefined : "Android screencap failed" },
+          ok ? `Saved Android simulator screenshot to ${outPath}` : "Failed: Android screencap failed",
+          !ok,
+        );
+        if (!ok) process.exit(1);
+        return;
+      }
+      emit(asJson, { ok: false, error: "No booted iOS Simulator or Android Emulator found." }, "Error: No booted iOS Simulator or Android Emulator found.", true);
+      process.exit(1);
     }
+    emit(asJson, { ok: false, error: `Unknown sim subcommand: ${sub}. Expected list|boot|open|screenshot.` }, `Error: Unknown sim subcommand: ${sub}. Expected list|boot|open|screenshot.`, true);
+    process.exit(1);
   }
 
-  emit(asJson, { ok: false, error: `Unknown command: ${cmd}. Run \`stoa guide\` for usage.` });
+  emit(asJson, { ok: false, error: `Unknown command: ${cmd}. Run \`stoa guide\` for usage.` }, `Error: Unknown command: ${cmd}. Run \`stoa guide\` for usage.`, true);
   process.exit(1);
 }
 

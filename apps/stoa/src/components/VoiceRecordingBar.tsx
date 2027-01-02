@@ -29,9 +29,39 @@ export function VoiceRecordingBar(props: VoiceRecordingBarProps) {
   if (isPhone) {
     const transcript = () => (props.liveTranscript?.() ?? "").trim();
     return (
-      <View class="flex-col gap-2.5 px-1 py-1.5">
+      <View class="flex-col gap-2 px-1 py-1.5">
+        {/* Top row: live timer + optional language pill (keeps bottom row <= 260px on 360px phones) */}
+        <View class="px-2 flex-row items-center justify-between gap-2">
+          <View class="flex-row items-center gap-1.5 shrink-0">
+            <View
+              class="w-2 h-2 rounded-full bg-destructive transition-opacity duration-150"
+              style={{
+                opacity: props.wavePhase() % 12 < 6 ? 1 : 0.4,
+              }}
+            />
+            <Text
+              class="text-xs font-medium text-foreground"
+              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+            >
+              {formatRecTimer(props.elapsedSec())}
+            </Text>
+          </View>
+          <If when={Boolean(props.onCycleVoiceLang)}>
+            <View
+              role="button"
+              accessibilityLabel={L("a11y.switchSpeechLang")}
+              class="min-h-11 -my-2 px-3 rounded-full items-center justify-center active:scale-95 transition-all shrink-0"
+              onPress={() => props.onCycleVoiceLang?.()}
+            >
+              <View class="h-7 px-2.5 rounded-full bg-secondary border border-border/60 items-center justify-center">
+                <Text class="text-xs font-medium text-muted-foreground">{props.voiceLangLabel()}</Text>
+              </View>
+            </View>
+          </If>
+        </View>
+
         {/* Live streaming speech-to-text preview (ChatGPT / Claude mobile pattern) */}
-        <View class="px-2 pt-0.5 min-h-7" accessibilityLiveRegion="polite">
+        <View class="px-2 min-h-7" accessibilityLiveRegion="polite">
           <If
             when={transcript().length > 0}
             else={
@@ -46,7 +76,7 @@ export function VoiceRecordingBar(props: VoiceRecordingBarProps) {
           </If>
         </View>
 
-        {/* Thumb-friendly 44px controls: Cancel · Live Waveform + Timer + Lang · Insert / Send */}
+        {/* Thumb-friendly 44px controls: Cancel · Live Waveform · Insert / Send */}
         <View class="flex-row items-center justify-between gap-2">
           <View
             role="button"
@@ -57,53 +87,25 @@ export function VoiceRecordingBar(props: VoiceRecordingBarProps) {
             <Text class="text-base text-muted-foreground">×</Text>
           </View>
 
-          <View class="flex-1 min-w-0 flex-row items-center justify-center gap-2.5">
-            <View class="flex-row items-center gap-1.5 shrink-0">
-              <View
-                class="w-2 h-2 rounded-full bg-destructive transition-opacity duration-150"
-                style={{
-                  opacity: props.wavePhase() % 12 < 6 ? 1 : 0.4,
-                }}
-              />
-              <Text
-                class="text-xs font-medium text-foreground"
-                style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-              >
-                {formatRecTimer(props.elapsedSec())}
-              </Text>
-            </View>
-
-            <View class="flex-row items-center gap-1 h-6 shrink-0">
-              {Array.from({ length: 12 }, (_, idx) => {
-                const centerDist = Math.abs(idx - 5.5) / 5.5;
-                const envelope = Math.max(0.25, 1 - centerDist * centerDist * 0.75);
-                const barHeight = () => {
-                  const t = props.wavePhase() * 0.42;
-                  const wave =
-                    0.5 +
-                    0.32 * Math.sin(t + idx * 0.65) +
-                    0.18 * Math.cos(t * 1.65 - idx * 0.9);
-                  return Math.max(4, Math.round(4 + 18 * envelope * wave));
-                };
-                return (
-                  <View
-                    class="w-0.5 rounded-full bg-foreground/75 transition-all duration-100"
-                    style={{ height: barHeight() }}
-                  />
-                );
-              })}
-            </View>
-
-            <If when={Boolean(props.onCycleVoiceLang)}>
-              <View
-                role="button"
-                accessibilityLabel={L("a11y.switchSpeechLang")}
-                class="h-11 px-3 rounded-full bg-secondary border border-border/60 items-center justify-center active:scale-95 transition-all shrink-0"
-                onPress={() => props.onCycleVoiceLang?.()}
-              >
-                <Text class="text-xs font-medium text-muted-foreground">{props.voiceLangLabel()}</Text>
-              </View>
-            </If>
+          <View class="flex-1 min-w-0 flex-row items-center justify-center h-6 gap-1">
+            {Array.from({ length: 8 }, (_, idx) => {
+              const centerDist = Math.abs(idx - 3.5) / 3.5;
+              const envelope = Math.max(0.28, 1 - centerDist * centerDist * 0.72);
+              const barHeight = () => {
+                const t = props.wavePhase() * 0.42;
+                const wave =
+                  0.5 +
+                  0.32 * Math.sin(t + idx * 0.75) +
+                  0.18 * Math.cos(t * 1.65 - idx * 0.95);
+                return Math.max(4, Math.round(4 + 18 * envelope * wave));
+              };
+              return (
+                <View
+                  class="w-0.5 rounded-full bg-foreground/75 transition-all duration-100"
+                  style={{ height: barHeight() }}
+                />
+              );
+            })}
           </View>
 
           <View class="flex-row items-center gap-1.5 shrink-0">

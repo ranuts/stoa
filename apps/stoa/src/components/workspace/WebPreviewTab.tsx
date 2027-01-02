@@ -277,7 +277,7 @@ export function WebPreviewTab(props: WebPreviewTabProps) {
                   class="flex-1 w-full"
                   src={activeUrl()}
                   allowOrigin={activeOrigin()}
-                  allowNavigation={["localhost", "127.0.0.1", "*.localhost"]}
+                  allowNavigation={["localhost", "127.0.0.1", "::1", "*.localhost"]}
                   onError={(e) => {
                     if (
                       e.code === "ERR_ACCESS_DENIED" ||

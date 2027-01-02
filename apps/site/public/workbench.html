@@ -169,7 +169,7 @@
     .wb-shell {
       display: flex;
       height: 100dvh;
-      width: 100vw;
+      width: 100%;
       overflow: hidden;
       background: var(--bg);
       position: relative;
@@ -490,7 +490,7 @@
     .key-vis-btn { flex-shrink: 0; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--rule-strong); background: var(--bg-soft); color: var(--fg-muted); font-size: 12px; font-weight: 500; }
     .key-vis-btn:hover { color: var(--fg); background: var(--bg-hover); }
     .wb-main { position: relative; }
-    .jump-bottom-btn { position: absolute; left: 50%; bottom: 138px; transform: translateX(-50%); z-index: 20; width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--rule-strong); background: var(--bg-elevated); color: var(--fg); font-size: 16px; line-height: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.14s, background 0.14s; }
+    .jump-bottom-btn { position: absolute; left: 50%; bottom: calc(140px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 20; width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--rule-strong); background: color-mix(in srgb, var(--bg-elevated) 78%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: var(--fg); font-size: 16px; line-height: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.14s, background 0.14s; }
     .jump-bottom-btn:hover { background: var(--bg-soft); transform: translateX(-50%) translateY(-1px); }
     .jump-bottom-btn[hidden] { display: none; }
     .cut-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--fg-muted); }

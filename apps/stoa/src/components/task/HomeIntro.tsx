@@ -96,7 +96,7 @@ export function HomeIntro(props: {
       <If when={recent().length > 0}>
         <View class="flex-col gap-2">
           <Text class="px-1 text-xs font-medium text-muted-foreground">{L("home.goOn")}</Text>
-          <View class="flex-row gap-3">
+          <View class={windowSize().width < 430 ? "flex-col gap-2" : "flex-row gap-3"}>
             <Each of={recent()} key={(s) => s.id}>
               {(s) => {
                 const state = () => taskStateOf(s().id, props.activity());

@@ -44,6 +44,8 @@ function OverlayContent(props: OverlayModalProps) {
         zIndex,
         ...motion.style,
         paddingTop: Math.max(safeArea().top, 16),
+        paddingLeft: Math.max(safeArea().left, 16),
+        paddingRight: Math.max(safeArea().right, 16),
         paddingBottom: props.respectKeyboard
           ? Math.max(keyboardFrame().height, safeArea().bottom, 16)
           : Math.max(safeArea().bottom, 16),

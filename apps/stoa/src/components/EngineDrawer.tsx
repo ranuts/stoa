@@ -23,7 +23,7 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, desktopShellClass, glassCanvasCardClass, glassClusterClass } from "./ui/glass";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, desktopShellClass, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -311,6 +311,12 @@ export function EngineDrawer(props: SettingsModalProps) {
               paddingLeft: safeArea().left,
               paddingRight: safeArea().right,
             }}
+            onPanEnd={(e) => {
+              if (!e.cancelled && e.origin.x < 44 && e.translation.x > 64 && Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.3) {
+                if (mobileDetailOpen()) setMobileDetailOpen(false);
+                else props.onClose();
+              }
+            }}
           >
             <View
               class="bg-background px-3 pb-1.5"
@@ -354,9 +360,9 @@ export function EngineDrawer(props: SettingsModalProps) {
                                 {L(item().labelKey)}
                               </Text>
                             </View>
-                            <View class="flex-row items-center gap-1.5 shrink-0">
+                            <View class="flex-row items-center gap-1.5 shrink">
                               <Text
-                                class="text-sm text-muted-foreground max-w-40"
+                                class="text-sm text-muted-foreground max-w-28"
                                 style={{ numberOfLines: 1 }}
                               >
                                 {mobileRowSummary(item().id)}
@@ -392,9 +398,9 @@ export function EngineDrawer(props: SettingsModalProps) {
                                 {L(item().labelKey)}
                               </Text>
                             </View>
-                            <View class="flex-row items-center gap-1.5 shrink-0">
+                            <View class="flex-row items-center gap-1.5 shrink">
                               <Text
-                                class="text-sm text-muted-foreground max-w-40"
+                                class="text-sm text-muted-foreground max-w-28"
                                 style={{ numberOfLines: 1 }}
                               >
                                 {mobileRowSummary(item().id)}
@@ -487,10 +493,11 @@ export function EngineDrawer(props: SettingsModalProps) {
           {/* Left Settings Rail (w-60 over Liquid Glass shell matching TaskSidebar) */}
           <View class="w-60 shrink-0 flex-col justify-between">
             <View class="flex-1 flex-col min-h-0">
-              {/* Unified h-11 top bar aligned with macOS traffic lights (y=22px center) */}
+              {/* Unified h-11 top bar aligned with dynamic OS window buttons */}
               <View
                 desktop={{ windowDrag: true }}
-                class={`h-11 px-2.5 flex-row items-center justify-between ${props.isMac ? "pl-20" : ""}`}
+                class="h-11 pr-2.5 flex-row items-center justify-between"
+                style={{ paddingLeft: Math.max(10, titleBarInsets().left) }}
               >
                 <View
                   role="button"
@@ -655,7 +662,8 @@ export function EngineDrawer(props: SettingsModalProps) {
           <View class="flex-1 min-w-0 flex-col pr-2 pb-2">
             <View
               desktop={{ windowDrag: true }}
-              class="h-11 px-2 flex-row items-center justify-between"
+              class="h-11 pl-2 flex-row items-center justify-between"
+              style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
             >
               <Text class="text-sm font-semibold text-foreground">
                 {L(NAV_ITEMS.find((n) => n.id === props.activeTab())?.labelKey ?? "settings.tabGeneral")}

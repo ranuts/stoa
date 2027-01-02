@@ -16,10 +16,12 @@ import {
   type InputRef,
 } from "nsh";
 import { Dialog, Input } from "nsh/base";
+import { Haptics, isAvailable as isMobileNative } from "nsh/mobile";
 import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
+import { GLASS_MOBILE_SHEET_IOS } from "./ui/glass";
 import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
@@ -562,15 +564,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       android={{ statusBarTranslucent: true }}
       class="w-full h-full bg-zinc-950 flex-col"
       style={{
-        paddingTop: Math.max(safeArea().top, 14),
-        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
         paddingLeft: safeArea().left,
         paddingRight: safeArea().right,
       }}
     >
       <If when={props.open()}>
-        {/* Top Remote Control Header */}
-        <View class="px-3 py-2 border-b border-zinc-800/90 flex-row items-center justify-between gap-2">
+        {/* Top Remote Control Header (edge-to-edge safeArea top + dark Liquid Glass pills) */}
+        <View
+          class="px-3 pb-2 border-b border-zinc-800/90 bg-zinc-900/90 flex-row items-center justify-between gap-2"
+          style={{ paddingTop: Math.max(safeArea().top, 12) }}
+        >
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <View
               class={`w-2 h-2 rounded-full shrink-0 ${
@@ -598,20 +601,38 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               accessibilityLabel={`${zoomScale()}x`}
-              class={`h-11 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
-                zoomed() ? "bg-sky-700" : "bg-zinc-800"
+              class={`h-11 px-2.5 rounded-xl border items-center justify-center active:scale-95 transition-all ${
+                zoomed() ? "bg-sky-700/80 border-sky-400/40" : "bg-zinc-800/70 border-white/15"
               }`}
-              onPress={cycleZoom}
+              style={{ glassEffect: "regular interactive", backdropFilter: "blur(20px)" }}
+              ios={GLASS_MOBILE_SHEET_IOS}
+              onPress={() => {
+                try {
+                  if (isMobileNative) Haptics.selection();
+                } catch {
+                  // ignore
+                }
+                cycleZoom();
+              }}
             >
               <Text class="text-xs font-medium text-zinc-100">{`${zoomScale()}×`}</Text>
             </View>
             <View
               role="button"
               accessibilityState={{ selected: liveMode() }}
-              class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
-                liveMode() ? "bg-emerald-700" : "bg-zinc-800"
+              class={`h-11 px-3 rounded-xl border items-center justify-center active:scale-95 transition-all ${
+                liveMode() ? "bg-emerald-700/80 border-emerald-400/40" : "bg-zinc-800/70 border-white/15"
               }`}
-              onPress={() => liveMode.update((v) => !v)}
+              style={{ glassEffect: "regular interactive", backdropFilter: "blur(20px)" }}
+              ios={GLASS_MOBILE_SHEET_IOS}
+              onPress={() => {
+                try {
+                  if (isMobileNative) Haptics.selection();
+                } catch {
+                  // ignore
+                }
+                liveMode.update((v) => !v);
+              }}
             >
               <Text class="text-xs font-medium text-zinc-100">
                 {L("remote.liveBtn")}
@@ -619,7 +640,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="h-11 px-3.5 rounded-lg bg-zinc-700 items-center justify-center active:scale-95"
+              class="h-11 px-3.5 rounded-xl bg-zinc-700/80 border border-white/15 items-center justify-center active:scale-95 transition-all"
+              style={{ glassEffect: "regular interactive", backdropFilter: "blur(20px)" }}
+              ios={GLASS_MOBILE_SHEET_IOS}
               onPress={() => props.onClose()}
             >
               <Text class="text-xs font-medium text-white">{L("remote.done")}</Text>
@@ -636,7 +659,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               <If when={Boolean(props.onRetryConnection)}>
                 <View
                   role="button"
-                  class="min-h-8 px-3 rounded-lg bg-amber-600 items-center justify-center active:scale-95"
+                  class="min-h-11 px-3.5 rounded-lg bg-amber-600 items-center justify-center active:scale-95"
                   onPress={() => props.onRetryConnection?.()}
                 >
                   <Text class="text-xs font-medium text-white">{L("task.retry")}</Text>
@@ -839,13 +862,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </If>
           </If>
 
-          <If when={Boolean(frame()?.dataUrl) && keyboardFrame().height === 0}>
+          <If when={Boolean(frame()?.dataUrl) && !zoomed() && keyboardFrame().height === 0}>
             <Text class="text-xs text-zinc-400 mt-2">{L("remote.gestureHint")}</Text>
           </If>
         </View>
 
-        {/* Bottom Quick Keys & Remote Keyboard Bar */}
-        <View class="border-t border-zinc-800/90 bg-zinc-900/95 px-3 pt-2 pb-2.5 flex-col gap-2">
+        {/* Bottom Quick Keys & Remote Keyboard Bar (extends edge-to-edge into home-indicator inset) */}
+        <View
+          class="border-t border-zinc-800/90 bg-zinc-900/95 px-3 pt-2 flex-col gap-2"
+          style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 10) }}
+        >
           <Scroll horizontal>
             <View class="flex-row items-center gap-1.5">
               <View

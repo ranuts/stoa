@@ -7,7 +7,7 @@ import { groupSessionsByWorkspace, groupTasks, type TaskActivity } from "../../t
 import type { DownloadProgress } from "../../inference/engine";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassClusterClass } from "../ui/glass";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassClusterClass, titleBarInsets } from "../ui/glass";
 
 const DONE_LIMIT = 12;
 
@@ -178,10 +178,11 @@ export function TaskSidebar(props: TaskSidebarProps) {
       class={`${props.width ? "shrink-0" : "w-60"} h-full flex-col`}
       style={props.width ? { width: props.width() } : undefined}
     >
-      {/* Unified h-11 Liquid Glass top bar aligned with macOS traffic lights (y=22px center) */}
+      {/* Unified h-11 Liquid Glass top bar aligned with dynamic OS window buttons */}
       <View
         desktop={{ windowDrag: true }}
-        class={`h-11 px-2.5 flex-row items-center justify-end gap-1 ${mac ? "pl-20" : ""}`}
+        class="h-11 pr-2.5 flex-row items-center justify-end gap-1"
+        style={{ paddingLeft: Math.max(10, titleBarInsets().left) }}
       >
         <View
           class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}

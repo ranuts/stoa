@@ -24,7 +24,13 @@ export async function detectHardwareProfile(): Promise<HardwareProfile> {
     }
   } else if (platform === "linux") {
     try {
-      const meminfo = await fs.readFile("/proc/meminfo", "utf8");
+      let meminfo = "";
+      try {
+        meminfo = await fs.readFile("/proc/meminfo", "utf8");
+      } catch {
+        const res = await run("/usr/bin/env", ["cat", "/proc/meminfo"], { timeoutMs: 2000 }).catch(() => null);
+        meminfo = res?.code === 0 ? res.stdout : "";
+      }
       const match = meminfo.match(/MemTotal:\s+(\d+)\s+kB/);
       if (match) {
         const kb = Number(match[1]);

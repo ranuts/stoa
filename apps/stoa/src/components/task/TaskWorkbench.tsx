@@ -13,7 +13,7 @@ import type { Session } from "../../types";
 import { Icon } from "../Icon";
 import { isActionMenuOpen, openActionMenu } from "../ui/ActionMenu";
 import { Enter, LiveDot } from "../ui/Enter";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass } from "../ui/glass";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "../ui/glass";
 import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
@@ -51,6 +51,8 @@ export interface TaskWorkbenchProps {
   sidebarWidth?: () => number;
   onStartResizeSidebar?: (e: PressEvent) => void;
   onResetSidebarWidth?: () => void;
+  /** True when no right dock/sources drawer is open, so this header touches the window's right edge (Windows/Linux caption buttons). */
+  touchesWindowRight?: () => boolean;
   onSend: () => void;
   onDelete: (ids: string[]) => void;
   onExport: (id: string) => void;
@@ -321,9 +323,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
       <View class={`flex-1 min-w-0 flex-col pr-2 ${store.sidebarOpen() ? "" : "pl-2"}`}>
         <View
           desktop={{ windowDrag: true }}
-          class={`h-11 pr-0.5 flex-row items-center justify-between gap-2 ${
-            store.sidebarOpen() ? "pl-0.5" : mac ? "pl-20" : "pl-0.5"
-          }`}
+          class="h-11 flex-row items-center justify-between gap-2"
+          style={{
+            paddingLeft: store.sidebarOpen() ? 2 : Math.max(2, titleBarInsets().left),
+            paddingRight:
+              props.touchesWindowRight?.() === false ? 2 : Math.max(2, titleBarInsets().right),
+          }}
         >
           <If when={!store.sidebarOpen()}>
             <View

@@ -1,14 +1,15 @@
 import type { ViewStyle } from "nsh";
-import { detectPlatform, type StoaPlatform } from "../../platform";
+import { titleBar, type TitleBarArea, type WindowRef } from "nsh/desktop";
+import { detectPlatform, isDesktopPlatform, type StoaPlatform } from "../../platform";
 
 /**
  * Apple Liquid Glass (macOS 26/27+ / iOS 26+ / Android 13+) with automatic
  * frosted-blur fallback on earlier OSes and non-glass platforms.
  *
  * IMPORTANT: `glassEffect` renders BEHIND a view's `backgroundColor`. Avoid
- * painting heavy `/85`+ opaque backgrounds on top of glass views on macOS —
- * keep them transparent or lightly tinted so Apple's specular refraction and
- * edge highlights stay clearly visible.
+ * painting heavy `/85`+ opaque backgrounds on top of glass views on glass-capable
+ * platforms — keep them transparent or lightly tinted so Apple's specular
+ * refraction and edge highlights stay clearly visible.
  */
 export const GLASS_CHROME_STYLE: ViewStyle = {
   glassEffect: "regular",
@@ -39,6 +40,30 @@ export const SPRING_TRANSITION_STYLE: ViewStyle = {
   transitionTimingFunction: "spring(360, 32)",
 };
 
+/** iOS UIBlurEffect material fallbacks paired with Liquid Glass on iOS < 26. */
+export const GLASS_MOBILE_BAR_IOS = { backdropMaterial: "regular" as const };
+export const GLASS_MOBILE_SHEET_IOS = { backdropMaterial: "thick" as const };
+
+/** True on platforms that natively render Apple/Android Liquid Glass. */
+export function isGlassPlatform(platform: StoaPlatform = detectPlatform()): boolean {
+  return platform === "macos" || platform === "ios" || platform === "android";
+}
+
+/**
+ * Reactive hidden-titlebar insets (`left` for macOS traffic lights / left GTK,
+ * `right` for Windows Min/Max/Close / right GTK; collapses to 0 in macOS Full Screen).
+ */
+export function titleBarInsets(win?: WindowRef | null): TitleBarArea {
+  if (!isDesktopPlatform()) return { height: 0, left: 0, right: 0 };
+  try {
+    const area = win ? win.titleBar() : titleBar();
+    if (area.height > 0 || area.left > 0 || area.right > 0) return area;
+  } catch {
+    // Headless test runner without active native window
+  }
+  return { height: 44, left: detectPlatform() === "macos" ? 78 : 0, right: 0 };
+}
+
 /**
  * Outer desktop window shell background.
  * On macOS, `bg-transparent` lets `<Window backdrop="sidebar">` native
@@ -51,13 +76,16 @@ export function desktopShellClass(platform: StoaPlatform = detectPlatform()): st
 }
 
 /**
- * Surface fill paired with `GLASS_POPOVER_STYLE`: light tint on macOS so
- * Liquid Glass refraction shows clearly while text maintains WCAG contrast;
+ * Surface fill paired with `GLASS_POPOVER_STYLE`: light tint on glass platforms
+ * so Liquid Glass refraction shows clearly while text maintains WCAG contrast;
  * solid fallback on other platforms.
  */
 export function glassPopoverSurfaceClass(platform: StoaPlatform = detectPlatform()): string {
   if (platform === "macos") {
     return "rounded-2xl bg-popover/50 border border-white/45 dark:border-white/15 shadow-2xl overflow-hidden";
+  }
+  if (platform === "ios" || platform === "android") {
+    return "rounded-2xl bg-popover/72 dark:bg-popover/78 border border-white/45 dark:border-white/15 shadow-xl overflow-hidden";
   }
   return "rounded-2xl bg-popover/95 border border-border/85 shadow-xl overflow-hidden";
 }
@@ -69,6 +97,9 @@ export function glassPopoverSurfaceClass(platform: StoaPlatform = detectPlatform
 export function glassClusterClass(platform: StoaPlatform = detectPlatform()): string {
   if (platform === "macos") {
     return "bg-background/20 border border-white/45 dark:border-white/15 shadow-xs";
+  }
+  if (platform === "ios" || platform === "android") {
+    return "bg-background/55 dark:bg-card/60 border border-white/55 dark:border-white/15 shadow-sm";
   }
   return "bg-card/85 border border-border/75 shadow-xs";
 }
@@ -87,4 +118,19 @@ export function glassDockCardClass(platform: StoaPlatform = detectPlatform()): s
     return "rounded-2xl bg-card/95 dark:bg-card/92 border border-white/60 dark:border-white/10 shadow-sm overflow-hidden";
   }
   return "rounded-2xl bg-card border border-border/80 shadow-xs overflow-hidden";
+}
+
+/** Mobile floating Liquid Glass capsule for TopBar buttons and scroll FABs. */
+export function glassMobilePillClass(): string {
+  return "bg-background/55 dark:bg-card/60 border border-white/55 dark:border-white/15 shadow-sm";
+}
+
+/** Mobile floating Liquid Glass Composer shell. */
+export function glassMobileComposerClass(): string {
+  return "rounded-3xl bg-card/75 dark:bg-card/80 border border-white/55 dark:border-white/15 shadow-md px-1.5 py-1.5";
+}
+
+/** Mobile Liquid Glass BottomSheet surface. */
+export function glassMobileSheetClass(): string {
+  return "w-full rounded-t-3xl bg-card/82 dark:bg-card/88 border-t border-white/50 dark:border-white/12 shadow-2xl px-3 pt-2.5 flex-col gap-2";
 }

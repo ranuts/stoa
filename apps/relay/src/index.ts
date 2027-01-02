@@ -89,6 +89,7 @@ function json(body: unknown, status = 200): Response {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }
@@ -309,12 +310,26 @@ export class StoaRoom {
         ? ["Stoa is waiting for you", "Open Stoa on your phone to answer."]
         : ["Stoa is done", "Open Stoa on your phone to see the result."];
     try {
-      await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, body, source: "stoa-relay", ts: Date.now() }),
-        signal: AbortSignal.timeout(5000),
-      });
+      const parsed = new URL(webhookUrl);
+      const isNtfy = parsed.hostname === "ntfy.sh" || parsed.hostname.endsWith(".ntfy.sh");
+      if (isNtfy) {
+        await fetch(webhookUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            Title: title,
+          },
+          body,
+          signal: AbortSignal.timeout(5000),
+        });
+      } else {
+        await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body, message: body, source: "stoa-relay", ts: Date.now() }),
+          signal: AbortSignal.timeout(5000),
+        });
+      }
     } catch {
       // non-fatal push webhook failure
     }
@@ -355,6 +370,11 @@ export class StoaRoom {
   /** Nobody can use this room again: its credentials were replaced. */
   private async retire(): Promise<void> {
     await this.ctx.storage.put("retired", true);
+    await this.ctx.storage.delete(pendingPushKey("approval"));
+    await this.ctx.storage.delete(pendingPushKey("reply"));
+    if (typeof this.ctx.storage.deleteAlarm === "function") {
+      await this.ctx.storage.deleteAlarm();
+    }
     this.latestState = null;
     this.lastDesktopSeenAt = 0;
     for (const sock of this.ctx.getWebSockets()) {
@@ -705,18 +725,19 @@ export class StoaRoom {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const relaySecret = (env.RELAY_SECRET ?? "").trim();
     if (url.pathname === "/health") {
       return json({
         ok: true,
         service: "stoa-relay",
         transport: "ws-hibernation+http",
         authRequired: true,
-        configured: Boolean(env.RELAY_SECRET),
+        configured: Boolean(relaySecret),
       });
     }
 
     // Owner-only gate at the Worker edge (blocks unauthorized traffic before touching any DO)
-    if (!env.RELAY_SECRET) {
+    if (!relaySecret) {
       return refuse(
         503,
         "not_configured",
@@ -725,7 +746,7 @@ export default {
     }
     const provided =
       (request.headers.get("X-Relay-Secret") ?? "").trim() || readProtocolCredential(request, "key");
-    if (!provided || !(await safeEqualSecret(provided, env.RELAY_SECRET))) {
+    if (!provided || !(await safeEqualSecret(provided, relaySecret))) {
       return refuse(403, "relay_secret", "Forbidden: invalid relay secret");
     }
 

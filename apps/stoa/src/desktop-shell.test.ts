@@ -2,6 +2,7 @@ import { describe, expect, test } from "nsh/test";
 import { parseGitPorcelainSummary } from "./git-summary";
 import { groupSessionsByWorkspace } from "./task-state";
 import { normalizeLocalPreviewUrl } from "./components/workspace/WebPreviewTab";
+import { formatArtifactFeedbackMessage } from "./components/ArtifactPreview";
 import type { Session } from "./types";
 
 describe("parseGitPorcelainSummary", () => {
@@ -61,5 +62,35 @@ describe("normalizeLocalPreviewUrl", () => {
     expect(normalizeLocalPreviewUrl("https://example.com")).toBeNull();
     expect(normalizeLocalPreviewUrl("javascript:alert(1)")).toBeNull();
     expect(normalizeLocalPreviewUrl("file:///etc/passwd")).toBeNull();
+  });
+});
+
+describe("formatArtifactFeedbackMessage", () => {
+  test("formats Artboard pick, pin comment, verify verdict, and submit payloads", () => {
+    expect(
+      formatArtifactFeedbackMessage(
+        JSON.stringify({ __stoa_artifact: true, kind: "pick", option: "Option B", note: "Keep compact header" }),
+        "Retry UX Board",
+      ),
+    ).toBe("[Retry UX Board] Selected: Option B\nNote: Keep compact header");
+
+    expect(
+      formatArtifactFeedbackMessage(
+        JSON.stringify({ __stoa_artifact: true, kind: "comment", target: 'button#save ("Save")', note: "Align right" }),
+        "Settings",
+      ),
+    ).toBe('[Settings] Comment on button#save ("Save"): Align right');
+
+    expect(
+      formatArtifactFeedbackMessage(
+        JSON.stringify({ __stoa_artifact: true, kind: "verify", claim: "Dark contrast", passed: false, note: "Too faint" }),
+        "Verify Report",
+      ),
+    ).toBe("[Verify Report] Verify REJECT — Dark contrast\nNote: Too faint");
+  });
+
+  test("ignores non-stoa or malformed WebView messages", () => {
+    expect(formatArtifactFeedbackMessage("not-json", "Test")).toBeNull();
+    expect(formatArtifactFeedbackMessage(JSON.stringify({ foo: "bar" }), "Test")).toBeNull();
   });
 });

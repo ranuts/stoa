@@ -52,6 +52,7 @@ For release or structural changes, also verify `bun run build`.
 
 ## 4. Architecture & Security Invariants
 
+- **Design System (`DESIGN.md`)**: Always follow `DESIGN.md` for color tokens, Liquid Glass elevation tiers, dynamic `titleBar()` / `safeArea()` insets, 44pt mobile touch targets, and anti-patterns (no heavy opaque fills over `glassEffect`, no ghosting transparent overlays).
 - **Zero type escapes**: keep `@ts-ignore`, `@ts-expect-error`, and `as any` at zero.
 - **Standard Tailwind CSS tokens only (Zero JIT arbitrary syntax)**: never use Tailwind arbitrary-value bracket syntax (e.g. `text-[13px]`, `rounded-[10px]`, `w-[384px]`, `bg-accent/[0.04]`, `active:scale-[0.96]`). Always use standard Tailwind design tokens (`text-sm`, `text-xs`, `rounded-xl`, `w-96`, `bg-accent/5`, `active:scale-95`, etc.).
 - **Fine-grained `nsh` reactivity**: memoize derived row/list signals with `computed()`, always provide stable `key` props on `<Each>`, and batch multi-signal hydration/preset updates with `batch()`.

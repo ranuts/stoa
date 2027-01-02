@@ -8,6 +8,7 @@ import { ArtifactPreview, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
 import { CommitPanel } from "./task/CommitPanel";
 import { DiffLines } from "./task/DiffLines";
+import { GLASS_MOBILE_SHEET_IOS, GLASS_POPOVER_STYLE } from "./ui/glass";
 import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 import type { DiffComments } from "./workspace/LineComment";
 import { clearComments, commentsMessage, fileComments, reviewOf, sentReviewLines } from "./workspace/review";
@@ -58,14 +59,20 @@ export function WorkSheet(props: {
           onPress={() => sheet.close()}
         />
         <View
-          class={`w-full max-w-3xl self-center rounded-t-2xl bg-card border-t border-border flex-col ${
+          class={`w-full max-w-3xl self-center rounded-t-3xl bg-card/85 border-t border-white/50 dark:border-white/12 shadow-2xl flex-col ${
             artifactView() ? "h-11/12" : "max-h-11/12"
           }`}
           role="dialog"
           focusable={false}
           accessible={false}
           accessibilityLabel={heading()}
-          style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+          ios={GLASS_MOBILE_SHEET_IOS}
+          style={{
+            ...GLASS_POPOVER_STYLE,
+            paddingLeft: safeArea().left,
+            paddingRight: safeArea().right,
+            paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+          }}
           onPress={() => {}}
         >
           <View

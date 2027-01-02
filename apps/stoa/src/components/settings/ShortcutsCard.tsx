@@ -15,6 +15,8 @@ const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
   ["shortcuts.chooseWorkspace", "⌘O"],
   ["shortcuts.toggleSidebar", "⌘\\"],
   ["shortcuts.toggleWorkspaceDock", "⌘⇧B"],
+  ["desktopShell.terminalTab", "⌘J"],
+  ["desktopShell.newWindow", "⌘⇧N"],
   ["shortcuts.copyLastReply", "⌘⇧C"],
   ["shortcuts.deleteThread", "⌘⌫"],
   ["shortcuts.toggleThinking", "⌘T"],

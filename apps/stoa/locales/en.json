@@ -1608,5 +1608,9 @@
     "noServers": "No local dev server detected. Start one (e.g. bun dev / vite) or enter a localhost URL above.",
     "blockedNotice": "Live WebView for localhost requires a freshly built desktop app; use Open in Browser or Simulator below.",
     "onlyLocalhost": "Inline preview only loads local http://localhost or 127.0.0.1 URLs for safety."
+  },
+  "artifactLoop": {
+    "annotate": "Annotate",
+    "feedbackSent": "Sent artifact feedback to Stoa."
   }
 }

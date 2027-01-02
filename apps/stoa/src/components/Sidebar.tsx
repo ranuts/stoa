@@ -8,6 +8,7 @@ import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
+import { GLASS_CHROME_STYLE, GLASS_MOBILE_SHEET_IOS } from "./ui/glass";
 
 export interface SidebarProps {
   t: () => UiStrings;
@@ -176,8 +177,9 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View
-      class="w-80 shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative"
-      style={{ paddingLeft: safeArea().left }}
+      class="w-full shrink-0 bg-sidebar/85 border-r border-white/40 dark:border-white/10 flex-col relative"
+      style={{ ...GLASS_CHROME_STYLE, paddingLeft: safeArea().left }}
+      ios={GLASS_MOBILE_SHEET_IOS}
     >
       {/* Safe area + brand mark */}
       <View

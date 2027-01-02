@@ -1668,7 +1668,10 @@ function App() {
         });
       }}
     >
-      <View class={`flex-1 flex-row min-h-0 min-w-0 relative`}>
+      <View
+        class="flex-1 flex-row min-h-0 min-w-0 relative"
+        style={desktop && store.drawerOpen() ? { visibility: "hidden", pointerEvents: "none" } : undefined}
+      >
       <If when={mobile && store.sidebarOpen()}>
         <Enter motion="fadeIn" duration={180} class="absolute inset-0 z-20">
           <View
@@ -1699,6 +1702,7 @@ function App() {
           sidebarWidth={sidebarWidth}
           onStartResizeSidebar={startResizeSidebar}
           onResetSidebarWidth={() => sidebarWidth.set(240)}
+          touchesWindowRight={() => !store.workspacePanelOpen() && !Boolean(activeSourcesPanel())}
           onSend={() => void sendPrompt()}
           onDelete={deleteSessions}
           onExport={(id) => void actions.handleExportSession(id)}
@@ -1726,7 +1730,7 @@ function App() {
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
             ? store.sidebarOpen()
-              ? "absolute top-0 bottom-0 left-0 z-30 w-80 opacity-100 shadow-2xl"
+              ? "absolute top-0 bottom-0 left-0 z-30 w-5/6 max-w-80 opacity-100 shadow-2xl"
               : "w-0 opacity-0"
             : store.sidebarOpen()
               ? "w-60 opacity-100"
@@ -2075,6 +2079,7 @@ function App() {
           devices={store.remoteDevices}
           activeDevice={store.remoteDesktop}
           connected={store.remoteConnected}
+          rttMs={store.remoteRttMs}
           lastError={store.remoteLastError}
           waitingTitle={() => {
             const s = waitingThread();
@@ -2106,7 +2111,46 @@ function App() {
         />
       </If>
 
-      {/* Settings: two columns on desktop, list then detail on phones */}
+      </View>
+
+      {/* Bottom Desktop Liquid Glass Telemetry Status Strip (hidden cleanly while Settings is open) */}
+      <If when={desktop && !store.drawerOpen()}>
+        <StatusStrip
+          locale={store.locale}
+          workspaceDir={store.openFolder}
+          runningCount={() => store.runningIds().length}
+          contextPercent={store.contextPercent}
+          contextLabel={store.contextOccupancyLabel}
+          engineOnline={() => store.status().state === "online"}
+          isCloudRoute={() => store.routeTarget() === "cloud"}
+          modelLabel={store.currentModelDisplay}
+          onOpenChanges={() =>
+            batch(() => {
+              store.rightDockTab.set("changes");
+              store.workspacePanelOpen.set(true);
+            })
+          }
+          onOpenPreview={() =>
+            batch(() => {
+              store.rightDockTab.set("preview");
+              store.workspacePanelOpen.set(true);
+            })
+          }
+          onOpenTerminal={toggleIntegratedTerminal}
+          onOpenSimulator={openSimulatorPanel}
+          onOpenModels={() => openDrawer("models")}
+          onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
+          onCompactContext={() => {
+            const s = store.activeSession();
+            const shorter = compactSession(s) !== s;
+            if (shorter) updateSession(s.id, compactSession);
+            showNotice(tr(store.locale(), shorter ? "notices.contextCompacted" : "notices.nothingToCompact"));
+          }}
+          onNewWindow={openSecondaryWindow}
+        />
+      </If>
+
+      {/* Settings: sibling of main workbench so hiding workbench gives pure zero-ghosting Liquid Glass */}
       <SettingsHost
           mobileDetailOpen={settingsDetailOpen}
           onSetMobileDetailOpen={(v) => settingsDetailOpen.set(v)}
@@ -2181,44 +2225,6 @@ function App() {
         }}
         onClose={() => remoteModelSheetOpen.set(false)}
       />
-      </View>
-
-      {/* Bottom Desktop Liquid Glass Telemetry Status Strip */}
-      <If when={desktop}>
-        <StatusStrip
-          locale={store.locale}
-          workspaceDir={store.openFolder}
-          runningCount={() => store.runningIds().length}
-          contextPercent={store.contextPercent}
-          contextLabel={store.contextOccupancyLabel}
-          engineOnline={() => store.status().state === "online"}
-          isCloudRoute={() => store.routeTarget() === "cloud"}
-          modelLabel={store.currentModelDisplay}
-          onOpenChanges={() =>
-            batch(() => {
-              store.rightDockTab.set("changes");
-              store.workspacePanelOpen.set(true);
-            })
-          }
-          onOpenPreview={() =>
-            batch(() => {
-              store.rightDockTab.set("preview");
-              store.workspacePanelOpen.set(true);
-            })
-          }
-          onOpenTerminal={toggleIntegratedTerminal}
-          onOpenSimulator={openSimulatorPanel}
-          onOpenModels={() => openDrawer("models")}
-          onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
-          onCompactContext={() => {
-            const s = store.activeSession();
-            const shorter = compactSession(s) !== s;
-            if (shorter) updateSession(s.id, compactSession);
-            showNotice(tr(store.locale(), shorter ? "notices.contextCompacted" : "notices.nothingToCompact"));
-          }}
-          onNewWindow={openSecondaryWindow}
-        />
-      </If>
 
       {/* Full-window drag capture overlay while resizing Sidebar or Right Dock */}
       <If when={desktop && resizingPane() !== null}>
@@ -2237,6 +2243,7 @@ function App() {
           }}
           onMouseUp={() => resizingPane.set(null)}
           onPressUp={() => resizingPane.set(null)}
+          onMouseLeave={() => resizingPane.set(null)}
         />
       </If>
 

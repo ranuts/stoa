@@ -20,6 +20,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
 
   return (
     <Scroll
+      keyboardShouldPersistTaps="handled"
       class="flex-1"
       contentClass={
         mobileKeyboardOpen()

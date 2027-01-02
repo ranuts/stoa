@@ -16,6 +16,7 @@ export interface MobileRemoteHubProps {
   devices: () => RemoteDesktopConfig[];
   activeDevice: () => RemoteDesktopConfig | null;
   connected: () => boolean;
+  rttMs?: () => number | null;
   lastError?: () => string;
   /** The thread that waits for an answer, by title. */
   waitingTitle: () => string | null;
@@ -155,11 +156,16 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const status = () => {
     if (props.connected()) {
       const info = activeInfo();
-      return [L("remote.online"), info ? (info.isRelay ? L("remote.viaRelay") : "Wi-Fi") : ""]
+      const rtt = props.rttMs?.();
+      return [
+        L("remote.online"),
+        info ? (info.isRelay ? L("remote.viaRelay") : "Wi-Fi") : "",
+        typeof rtt === "number" && rtt > 0 ? `${Math.round(rtt)}ms` : "",
+      ]
         .filter(Boolean)
         .join(" · ");
     }
-    return L(props.lastError?.() ? "remote.cannotReach" : "mobileNav.pinConnectingBtn");
+    return L(props.lastError?.() ? "remote.cannotReach" : "remote.connecting");
   };
 
   const renderRow = (label: string, value: () => string, onPress: () => void) => (
@@ -212,6 +218,11 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         paddingLeft: safeArea().left,
         paddingRight: safeArea().right,
       }}
+      onPanEnd={(e) => {
+        if (!e.cancelled && e.origin.x < 44 && e.translation.x > 64 && Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.3) {
+          props.onBack();
+        }
+      }}
     >
       <View class="px-3 pb-1.5" style={{ paddingTop: Math.max(safeArea().top, 12) }}>
         <PageHeader
@@ -251,7 +262,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   }`}
                 >
                   <Icon
-                    name="terminal"
+                    name="monitor"
                     size={20}
                     tone={props.connected() ? "foreground" : "muted"}
                   />
@@ -357,7 +368,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
                     onPress={() => props.onOpenRemoteScreen()}
                   >
-                    <Icon name="terminal" size={16} tone="primary-foreground" />
+                    <Icon name="monitor" size={16} tone="primary-foreground" />
                     <Text class="text-sm font-semibold text-primary-foreground">
                       {L("mobileHub.openRemoteScreenBtn")}
                     </Text>

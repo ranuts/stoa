@@ -1,4 +1,5 @@
 import { createMotion, keyboardFrame, safeArea, View, type JSX } from "nsh";
+import { GLASS_MOBILE_SHEET_IOS, GLASS_POPOVER_STYLE, glassMobileSheetClass } from "./glass";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
 
 export interface BottomSheetProps {
@@ -55,12 +56,13 @@ function SheetContent(props: BottomSheetProps) {
         focusable={false}
         accessible={false}
         accessibilityLabel={props.titleLabel?.()}
-        class={
-          props.sheetClass ??
-          "w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
-        }
+        class={props.sheetClass ?? glassMobileSheetClass()}
+        ios={GLASS_MOBILE_SHEET_IOS}
         style={{
+          ...GLASS_POPOVER_STYLE,
           ...rise.style,
+          paddingLeft: Math.max(safeArea().left, 12),
+          paddingRight: Math.max(safeArea().right, 12),
           paddingBottom: props.respectKeyboard
             ? Math.max(keyboardFrame().height, safeArea().bottom, minBottom)
             : Math.max(safeArea().bottom, minBottom),

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "process";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import { detectPlatform, safeHomedir } from "../../platform";
+import { detectPlatform, safeHomedir, userProgramEnv } from "../../platform";
 import { getMonoFontFamily } from "../../theme";
 import { Icon } from "../Icon";
 
@@ -19,7 +19,10 @@ interface TerminalEntry {
 const MAX_ENTRIES = 30;
 const MAX_OUTPUT_CHARS = 24_000;
 const ANSI_ESCAPE_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
-const QUICK_PRESETS = ["git status -sb", "bun test", "ls -la"] as const;
+const QUICK_PRESETS =
+  detectPlatform() === "windows"
+    ? (["git status -sb", "bun test", "dir"] as const)
+    : (["git status -sb", "bun test", "ls -la"] as const);
 
 function stripAnsi(raw: string): string {
   return raw.replace(ANSI_ESCAPE_RE, "");
@@ -77,7 +80,7 @@ export function TerminalTab(props: TerminalTabProps) {
 
   cleanup(stopRunning);
 
-  const runCommand = (rawCmd: string) => {
+  const runCommand = async (rawCmd: string) => {
     const cmd = rawCmd.trim();
     if (!cmd) return;
     if (activeChild) stopRunning();
@@ -96,12 +99,13 @@ export function TerminalTab(props: TerminalTabProps) {
     runningId.set(id);
 
     const plat = detectPlatform();
+    const envArgs = plat === "windows" ? [] : await userProgramEnv().catch(() => []);
     let child: ChildProcess;
     try {
       child =
         plat === "windows"
-          ? spawn("cmd.exe", ["/c", cmd], { cwd })
-          : spawn("/usr/bin/env", ["sh", "-c", cmd], { cwd });
+          ? spawn("cmd.exe", ["/c", cmd], { cwd, lines: true })
+          : spawn("/usr/bin/env", [...envArgs, "sh", "-c", cmd], { cwd, lines: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       runningId.set(null);
@@ -124,10 +128,15 @@ export function TerminalTab(props: TerminalTabProps) {
 
     child.on("stdout", pushLine);
     child.on("stderr", pushLine);
-    child.on("exit", (code) => {
+    child.on("exit", (res) => {
       if (activeChild === child) activeChild = null;
       if (runningId() === id) runningId.set(null);
-      const exitCode = typeof code === "number" ? code : 0;
+      const exitCode =
+        typeof res?.code === "number"
+          ? res.code
+          : res?.signal || res?.error
+            ? 1
+            : 0;
       entries.update((list) =>
         list.map((e) =>
           e.id === id

@@ -662,8 +662,8 @@ if (appRoot) {
                       ),
                     View("img")
                       .class("plate-img")
-                      .attr("width", "1440")
-                      .attr("height", "900")
+                      .attr("width", "2240")
+                      .attr("height", "1480")
                       .attr("src", () =>
                         previewDark() ? "/download/screenshot-dark.png" : "/download/screenshot-light.png",
                       )

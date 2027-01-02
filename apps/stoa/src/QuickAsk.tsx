@@ -1,6 +1,7 @@
 import { Clipboard, computed, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { currentWindow, Window } from "nsh/desktop";
+import { desktopShellClass, GLASS_PILL_STYLE, glassClusterClass, titleBarInsets } from "./components/ui/glass";
 import { explainError } from "./harness/error-help";
 import { isUnreachableError } from "./inference/provider-pool";
 import { isCutOff, isRefusal, streamChat } from "./inference/client";
@@ -197,10 +198,14 @@ export function QuickAskPanel(props: QuickAskProps) {
         }
       }}
     >
-      <View class="flex-1 bg-background/75 flex-col">
+      <View class={`flex-1 flex-col ${desktopShellClass()}`}>
         <View
           desktop={{ windowDrag: true }}
-          class="h-11 pl-20 pr-4 flex-row items-center justify-between gap-2"
+          class="h-11 flex-row items-center justify-between gap-2"
+          style={{
+            paddingLeft: Math.max(16, titleBarInsets(currentWindow()).left + 8),
+            paddingRight: Math.max(16, titleBarInsets(currentWindow()).right + 8),
+          }}
         >
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <Text class="text-sm font-semibold text-foreground shrink-0">{props.t().quickAskTitle}</Text>
@@ -208,18 +213,21 @@ export function QuickAskPanel(props: QuickAskProps) {
               {props.modelName()}
             </Text>
           </View>
-          <View class="shrink-0 flex-row items-center gap-1.5">
+          <View
+            class={`shrink-0 h-8 px-1 rounded-xl flex-row items-center gap-1 ${glassClusterClass()}`}
+            style={GLASS_PILL_STYLE}
+          >
             <View
               role="button"
               onPress={() => void handlePasteImage()}
-              class="h-7 px-2.5 rounded-lg border border-border/80 bg-background/70 hover:bg-background items-center justify-center active:scale-95 transition-all"
+              class="h-6 px-2 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all"
             >
               <Text class="text-xs text-foreground">{props.t().quickAskPaste}</Text>
             </View>
             <View
               role="button"
               onPress={() => void handlePickImage()}
-              class="h-7 px-2.5 rounded-lg border border-border/80 bg-background/70 hover:bg-background items-center justify-center active:scale-95 transition-all"
+              class="h-6 px-2 rounded-lg hover:bg-background/50 items-center justify-center active:scale-95 transition-all"
             >
               <Text class="text-xs text-foreground">{props.t().quickAskPick}</Text>
             </View>

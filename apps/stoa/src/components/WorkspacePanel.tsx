@@ -14,7 +14,7 @@ import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
-import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, SPRING_TRANSITION_STYLE, glassClusterClass, glassDockCardClass } from "./ui/glass";
+import { GLASS_CHROME_STYLE, GLASS_PILL_STYLE, SPRING_TRANSITION_STYLE, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 import { SimulatorTab } from "./workspace/SimulatorTab";
 import { TerminalTab } from "./workspace/TerminalTab";
@@ -84,6 +84,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
   const wideDock = signal(false);
   const artifactViewport = signal<"desktop" | "tablet" | "mobile">("desktop");
+  const artifactAnnotate = signal(false);
   const devPorts = signal<LocalDevPort[]>([]);
   const platform = detectPlatform();
 
@@ -313,10 +314,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} pr-2 flex-col`}
       style={dockWidthStyle()}
     >
-      {/* Unified h-11 Liquid Glass top chrome aligned with traffic lights & center tabs (y=22px center) */}
+      {/* Unified h-11 Liquid Glass top chrome aligned with traffic lights & Windows/Linux caption buttons */}
       <View
         desktop={{ windowDrag: true }}
         class="h-11 flex-row items-center justify-between gap-2"
+        style={{ paddingRight: Math.max(0, titleBarInsets().right) }}
       >
         <Scroll horizontal class="flex-1 min-w-0">
           <View
@@ -786,26 +788,47 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   </View>
                 </If>
                 <If when={isPreviewableArtifact(props.artifact()) && artifactMode() === "preview"}>
-                  <View class="p-0.5 rounded-md bg-muted flex-row items-center">
-                    <Each of={["desktop", "tablet", "mobile"] as const} key={(v) => v}>
-                      {(vp) => (
-                        <View
-                          role="button"
-                          class={`px-1.5 py-0.5 rounded ${
-                            artifactViewport() === vp() ? "bg-card shadow-xs" : ""
-                          }`}
-                          onPress={() => artifactViewport.set(vp())}
-                        >
-                          <Text class="text-xs text-foreground">
-                            {vp() === "desktop"
-                              ? L("desktopShell.viewportDesktop")
-                              : vp() === "tablet"
-                                ? L("desktopShell.viewportTablet")
-                                : L("desktopShell.viewportMobile")}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
+                  <View class="flex-row items-center gap-1.5">
+                    <View
+                      role="button"
+                      accessibilityState={{ selected: artifactAnnotate() }}
+                      class={`px-2 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all ${
+                        artifactAnnotate()
+                          ? "bg-accent/20 border border-accent/40"
+                          : "bg-muted hover:bg-muted/80 border border-transparent"
+                      }`}
+                      onPress={() => artifactAnnotate.update((v) => !v)}
+                    >
+                      <Icon name="pen-line" size={11} tone={artifactAnnotate() ? "accent" : "muted"} />
+                      <Text
+                        class={`text-xs font-medium ${
+                          artifactAnnotate() ? "text-accent dark:text-foreground" : "text-foreground"
+                        }`}
+                      >
+                        {L("artifactLoop.annotate")}
+                      </Text>
+                    </View>
+                    <View class="p-0.5 rounded-md bg-muted flex-row items-center">
+                      <Each of={["desktop", "tablet", "mobile"] as const} key={(v) => v}>
+                        {(vp) => (
+                          <View
+                            role="button"
+                            class={`px-1.5 py-0.5 rounded ${
+                              artifactViewport() === vp() ? "bg-card shadow-xs" : ""
+                            }`}
+                            onPress={() => artifactViewport.set(vp())}
+                          >
+                            <Text class="text-xs text-foreground">
+                              {vp() === "desktop"
+                                ? L("desktopShell.viewportDesktop")
+                                : vp() === "tablet"
+                                  ? L("desktopShell.viewportTablet")
+                                  : L("desktopShell.viewportMobile")}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
                   </View>
                 </If>
                 <View
@@ -890,6 +913,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     lang: props.artifact()?.lang ?? "",
                     content: activeArtifactContent(),
                   })}
+                  annotate={artifactAnnotate}
+                  onFeedback={(msg) => {
+                    artifactAnnotate.set(false);
+                    props.onSendComments?.(msg);
+                    props.onNotice(L("artifactLoop.feedbackSent"));
+                  }}
                   fallback={() => (
                     <View class="flex-1 items-center justify-center p-6 gap-2.5">
                       <Text class="text-xs text-muted-foreground text-center">

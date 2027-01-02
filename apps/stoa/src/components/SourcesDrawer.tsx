@@ -4,7 +4,7 @@ import { tr, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 import { BottomSheet } from "./ui/BottomSheet";
-import { GLASS_PILL_STYLE, glassClusterClass, glassDockCardClass } from "./ui/glass";
+import { GLASS_PILL_STYLE, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
@@ -38,7 +38,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
               <Link
                 href={src().url || null}
                 class={`px-2.5 py-2.5 rounded-xl flex-col gap-1 transition-colors ${
-                  desktop ? "hover:bg-sidebar-accent" : "hover:bg-muted/70"
+                  desktop ? "hover:bg-sidebar-accent" : "min-h-11 justify-center hover:bg-muted/70"
                 }`}
               >
                 <View class="flex-row items-center justify-between gap-2">
@@ -107,7 +107,8 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
       <View class="w-full shrink-0 flex-col">
         <View
           desktop={{ windowDrag: true }}
-          class="h-11 px-1 flex-row items-center justify-between gap-2"
+          class="h-11 pl-1 flex-row items-center justify-between gap-2"
+          style={{ paddingRight: Math.max(4, titleBarInsets().right) }}
         >
           <View class="flex-row items-center gap-2 min-w-0">
             <Icon name="book-open" size={13} tone="muted" />

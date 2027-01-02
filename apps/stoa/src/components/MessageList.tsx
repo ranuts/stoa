@@ -13,6 +13,7 @@ import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { ConnectionNote } from "./ConnectionNote";
 import { Icon } from "./Icon";
+import { GLASS_MOBILE_BAR_IOS, GLASS_PILL_STYLE, glassMobilePillClass } from "./ui/glass";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import type { NewestResult } from "../controllers/newest-result";
@@ -1117,7 +1118,9 @@ export function MessageList(props: MessageListProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.scrollToLatestMessage")}
-            class={`relative ${isPhone ? "w-11 h-11" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
+            class={`relative ${isPhone ? "w-11 h-11" : "w-10 h-10"} rounded-full shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform ${glassMobilePillClass()}`}
+            style={GLASS_PILL_STYLE}
+            ios={GLASS_MOBILE_BAR_IOS}
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);

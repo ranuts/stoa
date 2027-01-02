@@ -1,12 +1,12 @@
 import { computed, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { currentWindow, Window } from "nsh/desktop";
 import { tr, type I18nKey } from "../../i18n";
 import { detectPlatform } from "../../platform";
 import { titleOf, type AppStore } from "../../store/useAppStore";
 import { taskHeading, taskStateOf } from "../../task-state";
 import { Icon } from "../Icon";
-import { desktopShellClass, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass } from "../ui/glass";
+import { desktopShellClass, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "../ui/glass";
 import { TaskPage } from "./TaskPage";
 import type { TurnActions } from "./TurnView";
 
@@ -32,7 +32,6 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
   const { store } = props;
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(store.locale(), k, p);
   const platform = detectPlatform();
-  const mac = platform === "macos";
   const localDraft = signal("");
 
   const session = computed(
@@ -71,10 +70,14 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
       }}
     >
       <View class={`flex-1 flex-col px-2 pb-2 ${desktopShellClass(platform)}`}>
-        {/* Unified h-11 Liquid Glass Top Bar */}
+        {/* Unified h-11 Liquid Glass Top Bar (respects macOS left & Windows/Linux right caption buttons) */}
         <View
           desktop={{ windowDrag: true }}
-          class={`h-11 flex-row items-center justify-between gap-2 ${mac ? "pl-20 pr-1" : "px-1"}`}
+          class="h-11 flex-row items-center justify-between gap-2"
+          style={{
+            paddingLeft: Math.max(4, titleBarInsets(currentWindow()).left),
+            paddingRight: Math.max(4, titleBarInsets(currentWindow()).right),
+          }}
         >
           <Text class="flex-1 min-w-0 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
             {heading()}

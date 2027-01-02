@@ -1608,5 +1608,9 @@
     "noServers": "未检测到本地开发服务。启动 dev server（如 bun dev / vite）或直接在上方输入 localhost 地址。",
     "blockedNotice": "内置 localhost 实时预览需要新版桌面安装包；可先点下方在浏览器或模拟器中打开。",
     "onlyLocalhost": "出于安全考虑，内置预览仅允许加载本机 http://localhost 或 127.0.0.1 地址。"
+  },
+  "artifactLoop": {
+    "annotate": "点选批注",
+    "feedbackSent": "已将画板批注发送给 Stoa。"
   }
 }
