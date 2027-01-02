@@ -166,10 +166,10 @@ function saveSettings(): boolean {
 }
 
 function saveThreads(change?: { remove?: readonly string[]; restore?: readonly string[] }): void {
-  ({ threads, unsaved } = writeThreads(localStorage, threads, { ...change, liveId: live?.msg.id }));
+  ({ threads, unsaved } = writeThreads(safeLocal, threads, { ...change, liveId: live?.msg.id }));
   ensureActiveThread();
   try {
-    localStorage.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
+    safeLocal.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
   } catch {
     unsaved = "all";
   }
@@ -185,7 +185,7 @@ function saveAndRepaint(): void {
 /** Takes over what another tab saved or deleted, without disturbing what is being typed here. */
 function followOtherTabs(): void {
   const before = getActiveThread();
-  threads = syncThreads(localStorage, threads, live?.msg.id);
+  threads = syncThreads(safeLocal, threads, live?.msg.id);
   ensureActiveThread();
   repaintThreads(before);
   watchOtherWriter();
@@ -219,7 +219,7 @@ function repaintThreads(before: WebThread): void {
 
 /** The open conversation as other tabs left it: an empty one when they deleted it. */
 function syncActiveThread(): WebThread {
-  threads = syncThreads(localStorage, threads, live?.msg.id);
+  threads = syncThreads(safeLocal, threads, live?.msg.id);
   if (!threads.some((t) => t.id === activeThreadId)) {
     const t = createEmptyThread();
     threads = [t, ...threads];
@@ -1074,7 +1074,7 @@ function captureSettingsFormDrafts(): void {
 function discardUnsavedSettingsIfOpen(): void {
   if (!settingsOpen) return;
   settingsOpen = false;
-  settings = loadWebSettings(localStorage, sessionStorage);
+  settings = loadWebSettings(safeLocal, safeSession);
 }
 
 document.addEventListener("click", (e) => {
@@ -1307,7 +1307,9 @@ function runAction(act: string): void {
       void continueLast();
       break;
     case "openrouter-oauth":
-      void startOpenRouterOAuth();
+      void startOpenRouterOAuth().catch((err) => {
+        showToast(err instanceof Error ? err.message : String(err));
+      });
       break;
     case "save-cloud": {
       const keyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
@@ -1474,7 +1476,7 @@ window.addEventListener("storage", (e) => {
   if (e.key !== STORAGE_SETTINGS_KEY) return;
   if (settingsOpen) return;
   const moved = settings.keyStorage;
-  settings = followWebSettings(settings, localStorage, sessionStorage);
+  settings = followWebSettings(settings, safeLocal, safeSession);
   // The keys move to where the other tab chose to keep them.
   if (settings.keyStorage !== moved) saveSettings();
   const typing = document.activeElement?.id === "composer-ta";

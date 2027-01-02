@@ -377,6 +377,9 @@ export class LocalRfbClient {
     }
     this.socket = null;
     this.reader = null;
+    this.bgra = Buffer.alloc(0);
+    this.width = 0;
+    this.height = 0;
     this.hasFullFrame = false;
     this.frameRev = 0;
   }

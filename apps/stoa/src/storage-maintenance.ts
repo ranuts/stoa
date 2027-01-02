@@ -124,8 +124,8 @@ async function scanDirRecursive(
     }
     for (const name of entries) {
       const full = `${cur}/${name}`;
-      const st = await fs.stat(full).catch(() => null);
-      if (!st) continue;
+      const st = await fs.lstat(full).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
       if (st.isDirectory()) {
         await walk(full, depth - 1);
       } else if (st.isFile()) {
@@ -287,9 +287,10 @@ async function removeTree(dir: string, maxDepth = 4): Promise<void> {
   if (!entries) return;
   for (const name of entries) {
     const full = `${dir}/${name}`;
-    const st = await fs.stat(full).catch(() => null);
+    const st = await fs.lstat(full).catch(() => null);
     if (!st) continue;
-    if (st.isDirectory()) await removeTree(full, maxDepth - 1);
+    if (st.isSymbolicLink()) await fs.unlink(full).catch(() => undefined);
+    else if (st.isDirectory()) await removeTree(full, maxDepth - 1);
     else await fs.unlink(full).catch(() => undefined);
   }
   await fs.rmdir(dir).catch(() => undefined);
@@ -876,8 +877,11 @@ export async function runStartupStorageMaintenance(
     for (const name of entries) {
       if (parent.endsWith("/backups") && !name.endsWith(UNFINISHED)) continue;
       const full = `${parent}/${name}`;
-      const st = await fs.stat(full).catch(() => null);
-      if (st?.isDirectory() && st.mtimeMs < tempCutoff) {
+      const st = await fs.lstat(full).catch(() => null);
+      if (!st) continue;
+      if (st.isSymbolicLink() && st.mtimeMs < tempCutoff) {
+        await fs.unlink(full).catch(() => undefined);
+      } else if (st.isDirectory() && st.mtimeMs < tempCutoff) {
         await removeTree(full, 3);
       }
     }

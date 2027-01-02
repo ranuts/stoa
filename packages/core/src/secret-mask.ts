@@ -95,8 +95,24 @@ export function maskSecretsInPayload(val: unknown): unknown {
   }
   if (Array.isArray(val)) return val.map(maskSecretsInPayload);
   if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    // Preserve Anthropic signed thinking blocks and OpenRouter encrypted reasoning intact
+    if (
+      obj.type === "thinking" ||
+      obj.type === "redacted_thinking" ||
+      obj.type === "reasoning.encrypted"
+    ) {
+      return val;
+    }
+    // Preserve raw base64 media payloads (Anthropic image/document `source: { type: "base64", data }`)
+    if (obj.type === "base64" && typeof obj.data === "string") {
+      return val;
+    }
     return Object.fromEntries(
-      Object.entries(val).map(([k, v]) => [k, maskSecretsInPayload(v)]),
+      Object.entries(obj).map(([k, v]) => [
+        k,
+        k === "extra_content" || k === "signature" ? v : maskSecretsInPayload(v),
+      ]),
     );
   }
   return val;

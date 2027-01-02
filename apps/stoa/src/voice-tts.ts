@@ -500,6 +500,14 @@ export function speakText(
               const orphan = await nextPromise;
               if (orphan) void fs.unlink(orphan).catch(() => undefined);
             }
+            if (gen === speakGeneration) {
+              if (i === 0) {
+                speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+              } else {
+                speakingActive = false;
+                opts?.onEnd?.();
+              }
+            }
             return;
           }
         }

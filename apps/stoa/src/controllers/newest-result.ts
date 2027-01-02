@@ -47,6 +47,7 @@ export function createNewestResult(opts: {
     const messageId = id();
     files();
     if (!messageId || !store.remoteDesktop() || !isReachable()) return;
+    if (untracked(givenUp) === messageId) givenUp.set(null);
     untracked(() => ask());
     const timer = setTimeout(() => givenUp.set(messageId), ASKING_MS);
     cleanup(() => clearTimeout(timer));

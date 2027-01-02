@@ -430,10 +430,28 @@ function connect(): void {
     // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
     clearInterval(pingTimer);
     pingTimer = setInterval(() => {
-      if (sock.readyState !== WebSocket.OPEN) return;
-      sock.send("ping");
+      if (isGone || sock.readyState !== WebSocket.OPEN) return;
+      try {
+        sock.send("ping");
+      } catch {
+        try {
+          sock.close();
+        } catch {
+          // ignore
+        }
+        onDisconnect(1006);
+        return;
+      }
       clearTimeout(pongTimer);
-      pongTimer = setTimeout(() => sock.close(), PONG_TIMEOUT_MS);
+      pongTimer = setTimeout(() => {
+        if (isGone || ws !== sock) return;
+        try {
+          sock.close();
+        } catch {
+          // ignore
+        }
+        onDisconnect(1006);
+      }, PONG_TIMEOUT_MS);
     }, PING_INTERVAL_MS);
   });
   sock.addEventListener("message", (ev) => {

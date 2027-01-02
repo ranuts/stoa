@@ -204,8 +204,12 @@ const OAUTH_STATE_KEY = "stoa.or.state";
  */
 export async function startOpenRouterOAuth(): Promise<void> {
   const { verifier, challenge, state } = await createOpenRouterPkceChallenge();
-  sessionStorage.setItem(OAUTH_VERIFIER_KEY, verifier);
-  sessionStorage.setItem(OAUTH_STATE_KEY, state);
+  try {
+    sessionStorage.setItem(OAUTH_VERIFIER_KEY, verifier);
+    sessionStorage.setItem(OAUTH_STATE_KEY, state);
+  } catch {
+    throw new Error("Browser storage is unavailable in this context; cannot start OpenRouter sign-in.");
+  }
   const callbackUrl = `${window.location.origin}/?state=${state}`;
   window.location.assign(buildOpenRouterAuthUrl(callbackUrl, challenge));
 }
@@ -214,10 +218,17 @@ export async function completeOpenRouterOAuthIfPresent(): Promise<string | null>
   const params = new URLSearchParams(window.location.search);
   const code = params.get("code");
   if (!code) return null;
-  const verifier = sessionStorage.getItem(OAUTH_VERIFIER_KEY);
-  const state = sessionStorage.getItem(OAUTH_STATE_KEY);
-  sessionStorage.removeItem(OAUTH_VERIFIER_KEY);
-  sessionStorage.removeItem(OAUTH_STATE_KEY);
+  let verifier: string | null = null;
+  let state: string | null = null;
+  try {
+    verifier = sessionStorage.getItem(OAUTH_VERIFIER_KEY);
+    state = sessionStorage.getItem(OAUTH_STATE_KEY);
+    sessionStorage.removeItem(OAUTH_VERIFIER_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_KEY);
+  } catch {
+    verifier = null;
+    state = null;
+  }
   // Clean `?code=...&state=...` from URL bar without reload
   const cleanUrl = `${window.location.pathname}${window.location.hash}`;
   window.history.replaceState({}, "", cleanUrl);
@@ -228,7 +239,13 @@ export async function completeOpenRouterOAuthIfPresent(): Promise<string | null>
 }
 
 const DECLINED_PARAMS_KEY = "stoa.web.declined_params.v1";
-if (typeof localStorage !== "undefined") {
+let hasBrowserLocalStorage = false;
+try {
+  hasBrowserLocalStorage = typeof localStorage !== "undefined";
+} catch {
+  hasBrowserLocalStorage = false;
+}
+if (hasBrowserLocalStorage) {
   configureDeclinedParamStore({
     load: () => {
       try {

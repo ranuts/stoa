@@ -746,10 +746,10 @@ async function streamAnthropicChat(
         }
       : {}),
     // Without `display` the text of the thinking stays empty, and the wait looks like a hang
-    ...(explicitEffort === "none"
-      ? {}
-      : { thinking: { type: "adaptive", display: "summarized" } }),
-    ...(explicitEffort && explicitEffort !== "none"
+    ...(params.enableThinking && explicitEffort !== "none"
+      ? { thinking: { type: "adaptive", display: "summarized" } }
+      : {}),
+    ...(params.enableThinking && explicitEffort && explicitEffort !== "none"
       ? { output_config: { effort: explicitEffort === "xhigh" ? "max" : explicitEffort } }
       : {}),
     ...(useCache ? CACHED : {}),
@@ -1309,7 +1309,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
   let timings: LlamaTimings | undefined;
   let finishReason: string | undefined;
-  const toolAcc = new Map<number, { id: string; name: string; args: string; extra?: unknown }>();
+  const toolAcc = new Map<
+    string,
+    { order: number; id: string; hasExplicitId: boolean; name: string; args: string; extra?: unknown }
+  >();
   let text = "";
   let reasoningContent: string | undefined;
   let reasoningDetails: ReasoningDetail[] = [];
@@ -1324,8 +1327,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     const reasoning = readReasoning(part);
     if (part.content || reasoning) params.onDelta({ content: part.content ?? undefined, reasoning });
   };
-  const toolIdToIdx = new Map<string, number>();
-  let nextSyntheticToolIdx = 0;
+  const slotToKey = new Map<number, string>();
+  let latestToolKey: string | null = null;
+  let nextToolOrder = 0;
   let streamChunkError: string | null = null;
   // Some providers send only one of the two, so either will do
   let sawEnd = false;
@@ -1367,27 +1371,39 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       }
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
-          let idx: number;
-          if (typeof tc.index === "number") {
-            idx = tc.index;
-          } else if (tc.id && toolIdToIdx.has(tc.id)) {
-            idx = toolIdToIdx.get(tc.id)!;
-          } else if (tc.id) {
-            idx = nextSyntheticToolIdx++;
-            toolIdToIdx.set(tc.id, idx);
+          let key: string;
+          if (tc.id) {
+            const existingSlotKey = typeof tc.index === "number" ? slotToKey.get(tc.index) : undefined;
+            if (existingSlotKey && toolAcc.get(existingSlotKey)?.hasExplicitId === false) {
+              key = existingSlotKey;
+            } else {
+              key = `id:${tc.id}`;
+            }
+            if (typeof tc.index === "number") slotToKey.set(tc.index, key);
+          } else if (typeof tc.index === "number") {
+            key = slotToKey.get(tc.index) ?? `slot:${tc.index}`;
+            slotToKey.set(tc.index, key);
           } else {
-            idx = Math.max(0, nextSyntheticToolIdx - 1);
+            key = latestToolKey ?? `synth:${nextToolOrder}`;
           }
-          const prev = toolAcc.get(idx) ?? {
+          latestToolKey = key;
+          const prev = toolAcc.get(key) ?? {
+            order: nextToolOrder++,
             id: tc.id || `call_${crypto.randomUUID()}`,
+            hasExplicitId: Boolean(tc.id),
             name: "",
             args: "",
           };
           if (tc.extra_content) prev.extra = tc.extra_content;
-          if (tc.id) prev.id = tc.id;
-          if (tc.function?.name) prev.name += tc.function.name;
+          if (tc.id) {
+            prev.id = tc.id;
+            prev.hasExplicitId = true;
+          }
+          if (tc.function?.name && !(prev.name && tc.function.name === prev.name)) {
+            prev.name += tc.function.name;
+          }
           if (tc.function?.arguments) prev.args += tc.function.arguments;
-          toolAcc.set(idx, prev);
+          toolAcc.set(key, prev);
         }
       }
       if (chunk.timings) {
@@ -1412,8 +1428,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     if (msg) takeParts(msg);
     if (msg?.tool_calls) {
       msg.tool_calls.forEach((tc, idx) => {
-        toolAcc.set(idx, {
+        toolAcc.set(`msg:${idx}`, {
+          order: idx,
           id: tc.id || `call_${crypto.randomUUID()}`,
+          hasExplicitId: Boolean(tc.id),
           name: tc.function?.name ?? "",
           args: tc.function?.arguments ?? "",
           extra: tc.extra_content,
@@ -1433,9 +1451,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     !isCutOff(finishReason) &&
     !isRefusal(finishReason) &&
     finishReason !== "repetition_loop";
-  const calls = Array.from(toolAcc.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([, tc]) => tc)
+  const calls = Array.from(toolAcc.values())
+    .sort((a, b) => a.order - b.order)
     .filter((tc) => canRunTools && Boolean(tc.name));
   const toolCalls: ToolCallRecord[] = calls.map(({ id, name, args }) => ({ id, name, args }));
   const plainTurn = assistantTurnOf(text, toolCalls);

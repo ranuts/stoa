@@ -9,7 +9,7 @@ import { assessToolRisk } from "./harness/hitl";
 import { registerMcpToolAnnotations } from "./harness/tools/registry";
 import { isMutatingTool } from "./harness/tools/schema";
 import { isSensitivePath, normalizePosixPath, resolveToolPath, runsLater } from "./harness/tools/sandbox";
-import { shellCommandIn } from "./harness/tools/os-sandbox";
+import { buildSeatbeltProfile, selectBwrapReadonlyPaths, shellCommandIn } from "./harness/tools/os-sandbox";
 import { buildWindowsProcessScript, quoteWindowsArg } from "./harness/work-copy";
 import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./harness/write-backups";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
@@ -294,4 +294,29 @@ test("assessToolRisk catches attached curl -Tfile, --url= remote bypass, and ~/ 
     "/tmp",
   );
   expect(envHomeSecret.level).toBe("high");
+});
+
+test("OS sandbox rules deny .git/worktrees/* writes in Seatbelt and protect overlapping ~/.config startup paths in bwrap", () => {
+  const profile = buildSeatbeltProfile("workspace-write", "/Users/alice/repo", [], {
+    homeDir: "/Users/alice",
+    dataDir: "/Users/alice/.stoa",
+  });
+  const gitDenyLine = profile.split("\n").find((l) => l.includes("[wW][oO][rR][kK][tT][rR][eE][eE][sS]"));
+  expect(gitDenyLine).toBeDefined();
+  const match = gitDenyLine?.match(/#"([^"]+)"/);
+  expect(match?.[1]).toBeDefined();
+  const re = new RegExp(match![1]!);
+  expect(re.test("/Users/alice/repo/.git/worktrees/wt1/commondir")).toBe(true);
+  expect(re.test("/Users/alice/repo/.git/WORKTREES/wt1/hooks/pre-commit")).toBe(true);
+  expect(re.test("/Users/alice/repo/.git/worktrees/wt1/config.worktree")).toBe(true);
+  expect(re.test("/Users/alice/repo/src/index.ts")).toBe(false);
+
+  const roForConfig = selectBwrapReadonlyPaths("/home/alice", "/home/alice/.config");
+  expect(roForConfig).toContain("/home/alice/.config/git");
+  expect(roForConfig).toContain("/home/alice/.config/fish");
+  expect(roForConfig).not.toContain("/home/alice/.bashrc");
+
+  const roForHome = selectBwrapReadonlyPaths("/home/alice", "/home/alice");
+  expect(roForHome).toContain("/home/alice/.bashrc");
+  expect(roForHome).toContain("/home/alice/.config/git");
 });

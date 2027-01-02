@@ -158,6 +158,8 @@ export function EngineDrawer(props: SettingsModalProps) {
   const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
 
   const selectedHitIdx = signal(0);
+  const searchFocused = signal(false);
+  const hasSearchQuery = computed(() => searchQuery().trim().length > 0);
   const localMobileDetailOpen = signal(false);
   const mobileDetailOpen = () =>
     props.mobileDetailOpen ? props.mobileDetailOpen() : localMobileDetailOpen();
@@ -194,6 +196,7 @@ export function EngineDrawer(props: SettingsModalProps) {
   };
 
   effect(() => {
+    if (!props.desktop) return;
     const offFind = keymap.bind(
       "mod+f",
       () => {
@@ -201,35 +204,34 @@ export function EngineDrawer(props: SettingsModalProps) {
       },
       { when: "always", overFocused: true },
     );
-    const hasQuery = searchQuery().trim().length > 0;
-    const offDown = hasQuery
-      ? keymap.bind(
-          "down",
-          () => {
-            const hits = searchHits();
-            if (hits.length > 0) {
-              selectedHitIdx.set((selectedHitIdx() + 1) % hits.length);
-            }
-          },
-          { when: "always", overFocused: true },
-        )
-      : null;
-    const offUp = hasQuery
-      ? keymap.bind(
-          "up",
-          () => {
-            const hits = searchHits();
-            if (hits.length > 0) {
-              selectedHitIdx.set((selectedHitIdx() - 1 + hits.length) % hits.length);
-            }
-          },
-          { when: "always", overFocused: true },
-        )
-      : null;
+    cleanup(offFind);
+  });
+
+  effect(() => {
+    if (!props.desktop || !searchFocused() || !hasSearchQuery()) return;
+    const offDown = keymap.bind(
+      "down",
+      () => {
+        const hits = searchHits();
+        if (hits.length > 0) {
+          selectedHitIdx.set((selectedHitIdx() + 1) % hits.length);
+        }
+      },
+      { when: "always", overFocused: true },
+    );
+    const offUp = keymap.bind(
+      "up",
+      () => {
+        const hits = searchHits();
+        if (hits.length > 0) {
+          selectedHitIdx.set((selectedHitIdx() - 1 + hits.length) % hits.length);
+        }
+      },
+      { when: "always", overFocused: true },
+    );
     cleanup(() => {
-      offFind();
-      offDown?.();
-      offUp?.();
+      offDown();
+      offUp();
     });
   });
 
@@ -504,6 +506,8 @@ export function EngineDrawer(props: SettingsModalProps) {
                     class="flex-1 text-xs text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}
+                    onFocus={() => searchFocused.set(true)}
+                    onBlur={() => searchFocused.set(false)}
                     onChange={(e) => {
                       setSearchQuery(e.value);
                       selectedHitIdx.set(0);

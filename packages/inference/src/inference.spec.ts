@@ -5,6 +5,7 @@ import {
   buildModelSpecFromHfFile,
   classifyFinishReason,
   createRepetitionGuard,
+  detectCloudProvider,
   estimateKvCacheGbFromGguf,
   estimateTokens,
   evaluateModelFit,
@@ -306,5 +307,118 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     expect(buildChatUrl(gemini)).toBe(`${gemini}/chat/completions`);
     expect(versionedApiBase("https://api.openai.com")).toBe("https://api.openai.com/v1");
     expect(buildChatUrl("https://api.openai.com")).toBe("https://api.openai.com/v1/chat/completions");
+  });
+
+  test("streamChat keeps parallel index:0 tool calls distinct, deduplicates repeated names, and handles indexless chunks", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\\"path\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":"\\"a.ts\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","function":{"name":"read_file","arguments":"{\\"path\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\\"b.ts\\"}"}}]}}]}',
+        'data: {"choices":[{"finish_reason":"tool_calls","delta":{}}]}',
+        "data: [DONE]",
+        "",
+      ].join("\n\n");
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const res = await streamChat({
+        route: "cloud",
+        baseUrl: "https://example.invalid/v1",
+        apiKey: "test-key",
+        modelId: "test-model",
+        systemPrompt: "",
+        history: [{ id: "u1", role: "user", content: "read both files" }],
+        enableThinking: false,
+        cachePrompt: false,
+        maxTokens: 128,
+        signal: new AbortController().signal,
+        onDelta: () => {},
+      });
+      expect(res.toolCalls).toEqual([
+        { id: "call_a", name: "read_file", args: '{"path":"a.ts"}' },
+        { id: "call_b", name: "read_file", args: '{"path":"b.ts"}' },
+      ]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("recommendRoute filters out fits:false models on hard and long tiers and detectCloudProvider enforces URL boundaries", () => {
+    const models = [
+      { id: "fits-8b", ramGb: 6, maxContextTokens: 32768, fits: true },
+      { id: "oom-70b", ramGb: 42, maxContextTokens: 131072, fits: false },
+    ];
+    expect(
+      recommendRoute("Debug this complex async race condition and refactor", false, {
+        cachedLocalModels: models,
+        hasReadyCloud: false,
+      }).suggestedModelId,
+    ).toBe("fits-8b");
+    expect(
+      recommendRoute("x".repeat(16000), false, {
+        cachedLocalModels: models,
+        hasReadyCloud: false,
+      }).suggestedModelId,
+    ).toBe("fits-8b");
+
+    const customUrls = { custom: "http://127.0.0.1:808", "local-gateway": "http://127.0.0.1:8080/v1" };
+    expect(detectCloudProvider("http://127.0.0.1:8080/v1", customUrls)?.id).toBe("local-gateway");
+    expect(detectCloudProvider("http://127.0.0.1:808/v1", customUrls)?.id).toBe("custom");
+  });
+
+  test("streamChat omits Anthropic thinking and output_config when enableThinking is false", async () => {
+    const origFetch = globalThis.fetch;
+    let sentBody: Record<string, unknown> | null = null;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const sse = [
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "",
+      ].join("\n\n");
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      await streamChat({
+        route: "cloud",
+        baseUrl: "https://api.anthropic.com/v1",
+        apiKey: "test-key",
+        modelId: "claude-opus-4-6",
+        systemPrompt: "",
+        history: [{ id: "u1", role: "user", content: "hi" }],
+        enableThinking: false,
+        reasoningEffort: "high",
+        cachePrompt: false,
+        maxTokens: 128,
+        signal: new AbortController().signal,
+        onDelta: () => {},
+      });
+      expect(sentBody).not.toBeNull();
+      expect(sentBody!["thinking"]).toBeUndefined();
+      expect(sentBody!["output_config"]).toBeUndefined();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

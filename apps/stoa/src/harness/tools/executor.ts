@@ -793,6 +793,7 @@ export async function executeLocalTool(
         const timeoutSec = shellTimeoutSec(args.timeoutSec);
         const MAX_SHELL_BUF = 512 * 1024;
         let activeProc: ReturnType<typeof spawn> | null = null;
+        let clearShellTimer: (() => void) | null = null;
         const output = await withToolTimeout(
           "run_shell",
           // Ends the command itself below, to keep what it printed
@@ -831,6 +832,10 @@ export async function executeLocalTool(
                   `${buf.trim()}\n[Stopped after ${timeoutSec}s because the command had not finished. Above is what it printed until then. If it needs longer, set timeoutSec (max ${MAX_SHELL_TIMEOUT_SEC}).]`.trim(),
                 );
               }, timeoutSec * 1000);
+              clearShellTimer = () => {
+                hasEnded = true;
+                clearTimeout(timer);
+              };
               child.on("stdout", (line) => {
                 appendLine(line);
                 emit();
@@ -852,6 +857,7 @@ export async function executeLocalTool(
               });
             }),
           () => {
+            clearShellTimer?.();
             try {
               activeProc?.kill();
             } catch {

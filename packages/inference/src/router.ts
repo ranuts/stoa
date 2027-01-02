@@ -75,10 +75,13 @@ function pickLocalModel(
   if (!cached || cached.length === 0) {
     return tier === "long" ? CATALOG_SEED_MODEL.hard : CATALOG_SEED_MODEL[tier];
   }
-  // A small model answers noticeably worse, so it is only suggested when it has to be
-  const larger = cached.filter((m) => (m.ramGb ?? 6) >= SMALL_MODEL_GB && m.fits !== false);
-  const canAnswer = tier === "chat" ? larger.length > 0 : tier === "vision" && larger.some((m) => m.supportsVision);
-  const pool = canAnswer ? larger : cached;
+  // Never prefer a cached model that overflows RAM when a fitting model exists;
+  // among fitting models, avoid tiny models unless no larger model can answer.
+  const fitting = cached.filter((m) => m.fits !== false);
+  const base = fitting.length > 0 ? fitting : cached;
+  const larger = base.filter((m) => (m.ramGb ?? 6) >= SMALL_MODEL_GB);
+  const canAnswer = tier === "vision" ? larger.some((m) => m.supportsVision) : larger.length > 0;
+  const pool = canAnswer ? larger : base;
   const scored = pool.map((m) => {
     let score = 0;
     const ram = m.ramGb ?? 6;

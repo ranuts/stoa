@@ -711,8 +711,9 @@ export function connectRemoteDesktopWs(
         clearTimeout(link.answerTimer);
         link.answerTimer = undefined;
       }
-      end(spare);
+      const staleSpare = spare;
       spare = null;
+      end(staleSpare);
     },
     check: (awayMs = 0) => {
       if (closed) return;
@@ -720,8 +721,9 @@ export function connectRemoteDesktopWs(
       backoffMs = MIN_BACKOFF_MS;
       if (link) {
         // One from before the app was left may have died as well
-        end(spare);
+        const staleSpare = spare;
         spare = null;
+        end(staleSpare);
         if (link.isOpen) {
           const probeLimit = awayMs >= AWAY_FAST_PROBE_MS ? RETURN_AWAY_PONG_TIMEOUT_MS : RETURN_PONG_TIMEOUT_MS;
           expectAnswer(link, probeLimit, openSpare);
@@ -907,13 +909,17 @@ async function deliverCommand(
     const timeoutMs = body.length > 64 * 1024 ? 15_000 : 6000;
     return withRemoteResponse(cfg, "/stoa/v1/command", { method: "POST", body }, timeoutMs, async (res) => {
       if (res.status === 409) {
-        const ack = await decryptE2eeJson<CommandAck>(await res.json(), e2eeKey, "ack", {
-          allowStale: true,
-        });
-        if (ack?.id === envelope.iv) {
-          rememberRun(cfg, ack);
-          return ack;
+        const bodyJson = await res.json().catch(() => null);
+        if (bodyJson) {
+          const ack = await decryptE2eeJson<CommandAck>(bodyJson, e2eeKey, "ack", {
+            allowStale: true,
+          }).catch(() => null);
+          if (ack?.id === envelope.iv) {
+            rememberRun(cfg, ack);
+            return ack;
+          }
         }
+        throw toRemoteHttpErrorFromBody(res.status, bodyJson);
       }
       if (!res.ok && res.status !== 400) throw await toRemoteHttpError(res);
       try {
@@ -954,17 +960,22 @@ async function deliverCommand(
   });
 }
 
-async function toRemoteHttpError(res: Response): Promise<RemoteHttpError> {
-  const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+function toRemoteHttpErrorFromBody(status: number, rawBody: unknown): RemoteHttpError {
+  const body = rawBody as { error?: { code?: unknown } } | null;
   // Only pictures get that large, and the desktop did not read far enough to say so
-  const fallback = res.status === 413 ? "images_too_large" : "";
+  const fallback = status === 413 ? "images_too_large" : "";
   const code = typeof body?.error?.code === "string" ? body.error.code : fallback;
-  const isUnknownPhone = !code && (res.status === 401 || res.status === 403);
+  const isUnknownPhone = !code && (status === 401 || status === 403);
   return new RemoteHttpError(
-    res.status,
+    status,
     refusalText(code) ?? (isUnknownPhone ? tr(locale, "remoteProblem.pairingEnded") : undefined),
     code,
   );
+}
+
+async function toRemoteHttpError(res: Response): Promise<RemoteHttpError> {
+  const body = await res.json().catch(() => null);
+  return toRemoteHttpErrorFromBody(res.status, body);
 }
 
 async function fetchRemoteJson<T>(
@@ -1032,6 +1043,11 @@ async function withRemoteResponse<T>(
   }
   try {
     return await read(res);
+  } catch (err) {
+    if (err instanceof RemoteHttpError || err instanceof UnconfirmedError) throw err;
+    const isCommand = init?.method === "POST";
+    const text = tr(locale, isCommand && timedOut ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable");
+    throw isCommand ? new UnconfirmedError(text, { cause: err }) : new Error(text, { cause: err });
   } finally {
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener("abort", onExternalAbort);

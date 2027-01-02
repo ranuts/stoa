@@ -167,6 +167,7 @@ export function ModelsTab(props: SettingsModalProps) {
   const effectiveBaseUrl = (prov: CloudProviderPreset) =>
     props.cloudProviderUrls()[prov.id]?.trim() || prov.baseUrl;
 
+  let fetchModelsSeq = 0;
   const handleFetchModels = async (prov: CloudProviderPreset) => {
     const key = (props.cloudProviderKeys()[prov.id] ?? "").trim();
     const url = effectiveBaseUrl(prov);
@@ -175,14 +176,19 @@ export function ModelsTab(props: SettingsModalProps) {
       props.onNotice(L("models.enterKeyFirst", { provider: label }));
       return;
     }
+    const seq = ++fetchModelsSeq;
     fetchingProviderId.set(prov.id);
     try {
       const res = await fetchProviderModels(url, key, {
         cliModelProbe: probeCliModelsByBaseUrl,
       });
-      // The key or the address may have changed meanwhile
-      const isCurrent = (props.cloudProviderKeys()[prov.id] ?? "").trim() === key && effectiveBaseUrl(prov) === url;
-      if (key && isCurrent) recordKeyCheck({ providerId: prov.id, url, key }, res);
+      // The key, address, or another fetch may have superseded this request meanwhile
+      const isCurrent =
+        seq === fetchModelsSeq &&
+        (props.cloudProviderKeys()[prov.id] ?? "").trim() === key &&
+        effectiveBaseUrl(prov) === url;
+      if (!isCurrent) return;
+      if (key) recordKeyCheck({ providerId: prov.id, url, key }, res);
       if (res.ok && res.models.length > 0) {
         props.onSetProviderModels(prov.id, res.models);
         props.onNotice(L("models.fetchSuccess", { provider: label, count: res.models.length }));
@@ -193,7 +199,9 @@ export function ModelsTab(props: SettingsModalProps) {
         );
       }
     } finally {
-      fetchingProviderId.set(null);
+      if (seq === fetchModelsSeq && fetchingProviderId() === prov.id) {
+        fetchingProviderId.set(null);
+      }
     }
   };
 

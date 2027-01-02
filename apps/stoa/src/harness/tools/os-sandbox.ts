@@ -176,7 +176,7 @@ export function buildSeatbeltProfile(
     if (!allowCredentials) {
       // What is planted there runs at the next `git` command, in a terminal or after an approved push.
       // Case-insensitive EREs protect case-insensitive APFS (`.MCP.json`, `.git/HOOKS`, `.Claude/...`).
-      const ciGitPath = caseInsensitiveEre("\\.git/(modules/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)");
+      const ciGitPath = caseInsensitiveEre("\\.git/((modules|worktrees)/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)");
       const ciGitDir = caseInsensitiveEre("\\.git$");
       const ciStartupFiles = caseInsensitiveEre(AI_STARTUP_FILES);
       const ciStartupDirs = AI_STARTUP_DIRS.map((d) => caseInsensitiveEre(regexOf(d))).join("|");
@@ -374,6 +374,17 @@ export function shellCommandIn(dir: string, command: string, platform = detectPl
     : `cd '${dir.replaceAll("'", "'\\''")}' && ${command}`;
 }
 
+/** Returns home startup paths that overlap `realWorkspace` so Linux `bwrap` re-binds them read-only. */
+export function selectBwrapReadonlyPaths(
+  realHome: string | undefined,
+  realWorkspace: string | undefined,
+): string[] {
+  if (!realHome) return [];
+  return HOME_STARTUP_PATHS.map((rel) => `${realHome}/${rel}`).filter(
+    (p) => !realWorkspace || realWorkspace === p || realWorkspace.startsWith(`${p}/`) || p.startsWith(`${realWorkspace}/`),
+  );
+}
+
 /**
  * Wraps a shell command invocation in an OS-level sandbox when supported:
  * - macOS: `/usr/bin/sandbox-exec -p <profile> sh -c <cmd>`
@@ -444,10 +455,7 @@ export async function wrapCommandWithOsSandbox(
       if ((await canonicalizePath(file)) === file) readable.push(file);
     }
     const unsharePid = await canUnsharePid();
-    const readonlyPaths =
-      realHome && realWorkspace && (realWorkspace === realHome || realHome.startsWith(`${realWorkspace}/`))
-        ? HOME_STARTUP_PATHS.map((rel) => `${realHome}/${rel}`)
-        : [];
+    const readonlyPaths = selectBwrapReadonlyPaths(realHome, realWorkspace);
     return {
       bin: BWRAP_BIN,
       args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden, readable, { unsharePid, readonlyPaths }),

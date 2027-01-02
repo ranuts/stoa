@@ -342,7 +342,7 @@ export function detectCloudProvider(
   if (customUrls) {
     for (const p of CLOUD_PROVIDERS) {
       const ov = customUrls[p.id]?.trim().replace(/\/+$/, "").toLowerCase();
-      if (ov && (lower === ov || lower.startsWith(ov))) return p;
+      if (ov && (lower === ov || lower.startsWith(`${ov}/`) || lower.startsWith(`${ov}?`))) return p;
     }
   }
   // 1. Match `cli://` schemes declaratively from preset `baseUrl`

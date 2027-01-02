@@ -70,6 +70,14 @@ export function leaveComputer(store: AppStore): void {
     store.remoteWorkspaceDir.set("");
     store.remoteFolders.set(null);
     store.remotePlaces.set({});
+    store.remotePermissionLocked.set(false);
+    store.remoteCliPermission.set(null);
+    store.remotePermissionMode.set("ask");
+    store.remoteHostCapabilities.set(null);
+    store.remoteClockGap.set(0);
+    store.remoteAutoRoute.set(true);
+    store.remoteWebSearchEnabled.set(false);
+    store.remoteEnableThinking.set(true);
     store.workActions.set({});
     store.terminalSessions.set({ state: "idle", list: [] });
     store.awaitedReports.set([]);

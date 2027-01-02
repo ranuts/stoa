@@ -395,10 +395,17 @@ async function loadThreadMessages(
     const liveRaw = await fs.readFile(liveFile, "utf8").catch(() => "");
     const liveMsg = parseThreadLines(liveRaw).messages[0];
     if (liveMsg) {
-      hasLiveSidecar = true;
       const idx = messages.findIndex((m) => m.id === liveMsg.id);
-      if (idx >= 0) messages[idx] = liveMsg;
-      else messages.push(liveMsg);
+      if (idx >= 0) {
+        // Only merge sidecar over an interrupted record; a finalized `.jsonl` message wins over a stale sidecar
+        if (messages[idx].interrupted) {
+          hasLiveSidecar = true;
+          messages[idx] = liveMsg;
+        }
+      } else {
+        hasLiveSidecar = true;
+        messages.push(liveMsg);
+      }
     }
   }
   // The next save drops unparsable lines, so keep the original next to it.

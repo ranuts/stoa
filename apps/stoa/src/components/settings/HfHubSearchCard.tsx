@@ -32,22 +32,26 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
+  let searchSeq = 0;
   const handleSearchHf = async () => {
     const q = hfQuery().trim();
     if (!q) return;
+    const seq = ++searchSeq;
     hfSearching.set(true);
     hfExpandedRepo.set(null);
     hfFiles.set([]);
     try {
       const repos = await searchHuggingFaceGgufRepos(q, 6);
+      if (seq !== searchSeq) return;
       hfRepos.set(repos);
       if (repos.length === 0) {
         props.onNotice(L("hf.noRepos"));
       }
     } catch (err) {
+      if (seq !== searchSeq) return;
       props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`, true);
     } finally {
-      hfSearching.set(false);
+      if (seq === searchSeq) hfSearching.set(false);
     }
   };
 

@@ -647,7 +647,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
       }
       return;
     }
-    if (fromComposer) forgetRunRequest(targetSessionId ?? composerId);
+    const targetIdForCheck = targetSessionId ?? composerId;
+    if (fromComposer && !isWaiting(targetIdForCheck) && !runs.has(targetIdForCheck)) {
+      forgetRunRequest(targetIdForCheck);
+    }
 
     if (store.isLaunching() || isAwaitingComputer) {
       // The model, its key and the paired computer are not known yet
@@ -827,7 +830,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
       await runAssistantTurn(run, text, images, folder, workspaceDir);
     } catch (err) {
-      if (run.entry && ownThread(sessionId)) returnToComposer(sessionId, text, images);
+      if (run.entry && ownThread(sessionId) && !cancelRunRequest(store, sessionId)) {
+        returnToComposer(sessionId, text, images);
+      }
       await copies.settle(sessionId).catch(() => undefined);
       showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {

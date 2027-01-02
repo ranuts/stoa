@@ -589,7 +589,15 @@ export async function transcribeAudioFile(
   if (backend?.kind === "cloud-whisper" && backend.cloudUrl && backend.cloudKey) {
     const sttCaps = resolveProviderCapabilities(backend.cloudUrl).stt;
     const sttPath = sttCaps?.endpointPath ?? "/audio/transcriptions";
-    const endpoint = `${versionedApiBase(backend.cloudUrl)}${sttPath}`;
+    const base = versionedApiBase(backend.cloudUrl);
+    let endpoint = `${base}${sttPath}`;
+    try {
+      const u = new URL(base);
+      u.pathname = `${u.pathname.replace(/\/+$/, "")}${sttPath}`;
+      endpoint = u.toString();
+    } catch {
+      // keep raw concatenation fallback
+    }
     const model = sttCaps?.model ?? "whisper-1";
     // Pass Authorization header via curl stdin (`-K -`) so the API key never appears in `ps` args
     const escapedKey = backend.cloudKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");

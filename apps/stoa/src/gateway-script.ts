@@ -1331,6 +1331,9 @@ class LocalRfbClient {
     } catch {}
     this.socket = null;
     this.reader = null;
+    this.bgra = Buffer.alloc(0);
+    this.width = 0;
+    this.height = 0;
     this.hasFullFrame = false;
     this.frameRev = 0;
   }
@@ -2900,11 +2903,26 @@ function connect() {
     notifyRelay();
     clearInterval(pingTimer);
     pingTimer = setInterval(() => {
-      if (sock.readyState !== WebSocket.OPEN)
+      if (isGone || sock.readyState !== WebSocket.OPEN)
         return;
-      sock.send("ping");
+      try {
+        sock.send("ping");
+      } catch {
+        try {
+          sock.close();
+        } catch {}
+        onDisconnect(1006);
+        return;
+      }
       clearTimeout(pongTimer);
-      pongTimer = setTimeout(() => sock.close(), PONG_TIMEOUT_MS);
+      pongTimer = setTimeout(() => {
+        if (isGone || ws !== sock)
+          return;
+        try {
+          sock.close();
+        } catch {}
+        onDisconnect(1006);
+      }, PONG_TIMEOUT_MS);
     }, PING_INTERVAL_MS);
   });
   sock.addEventListener("message", (ev) => {
@@ -3085,7 +3103,17 @@ function maskSecretsInPayload(val) {
   if (Array.isArray(val))
     return val.map(maskSecretsInPayload);
   if (val && typeof val === "object") {
-    return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, maskSecretsInPayload(v)]));
+    const obj = val;
+    if (obj.type === "thinking" || obj.type === "redacted_thinking" || obj.type === "reasoning.encrypted") {
+      return val;
+    }
+    if (obj.type === "base64" && typeof obj.data === "string") {
+      return val;
+    }
+    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [
+      k,
+      k === "extra_content" || k === "signature" ? v : maskSecretsInPayload(v)
+    ]));
   }
   return val;
 }
@@ -3362,7 +3390,7 @@ function detectCloudProvider(baseUrl, customUrls) {
   if (customUrls) {
     for (const p of CLOUD_PROVIDERS) {
       const ov = customUrls[p.id]?.trim().replace(/\\/+$/, "").toLowerCase();
-      if (ov && (lower === ov || lower.startsWith(ov)))
+      if (ov && (lower === ov || lower.startsWith(\`\${ov}/\`) || lower.startsWith(\`\${ov}?\`)))
         return p;
     }
   }

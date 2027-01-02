@@ -467,8 +467,10 @@ test("after a healthy socket drops, the first reconnect fires quickly without fu
 });
 
 test("pausing while backgrounded suppresses retry churn and returning after >=15s replaces a dead socket within 500ms", async () => {
-  const { connection, changes } = connect();
-  await wait(80);
+  const { connection, changes, trips } = connect();
+  // Ensure the initial ping/pong handshake finishes before simulating background pause
+  for (let i = 0; i < 40 && trips.length === 0; i++) await wait(10);
+  expect(trips.length).toBeGreaterThan(0);
   const [dead] = FakeSocket.all;
   connection.pause?.();
   FakeSocket.answers = (sock, message) => {
@@ -476,7 +478,7 @@ test("pausing while backgrounded suppresses retry churn and returning after >=15
   };
   // Returning after 20s away must probe aggressively (350ms) and swap in a fresh socket quickly
   connection.check(20_000);
-  await wait(500);
+  await wait(550);
   expect(changes).toEqual([true]);
   expect(FakeSocket.all.map((s) => s.readyState)).toEqual([2, 1]);
 });

@@ -336,4 +336,30 @@ describe("@stoa/core pure package", () => {
       ok: true,
     });
   });
+
+  test("maskSecretsInPayload preserves signed thinking blocks, base64 image data, and provider signature keys", () => {
+    const payload = {
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "sk-1234567890abcdef1234567890abcdef", signature: "sig_sk-1234567890abcdef1234567890abcdef" },
+            { type: "redacted_thinking", data: "sk-1234567890abcdef1234567890abcdef" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA_sk-1234567890abcdef1234567890abcdef" } },
+            { type: "text", text: "Leaked key sk-1234567890abcdef1234567890abcdef" },
+          ],
+          reasoning_details: [{ type: "reasoning.encrypted", data: "enc_sk-1234567890abcdef1234567890abcdef" }],
+          extra_content: { thought_signature: "ts_sk-1234567890abcdef1234567890abcdef" },
+        },
+      ],
+    };
+    const masked = maskSecretsInPayload(payload);
+    const msg = masked.messages[0]!;
+    expect(msg.content[0]).toEqual(payload.messages[0]!.content[0]);
+    expect(msg.content[1]).toEqual(payload.messages[0]!.content[1]);
+    expect(msg.content[2]).toEqual(payload.messages[0]!.content[2]);
+    expect((msg.content[3] as { text: string }).text).toContain("[REDACTED_OPENAI_KEY]");
+    expect(msg.reasoning_details).toEqual(payload.messages[0]!.reasoning_details);
+    expect(msg.extra_content).toEqual(payload.messages[0]!.extra_content);
+  });
 });

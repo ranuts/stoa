@@ -6,6 +6,7 @@ import {
   Scroll,
   signal,
   Text,
+  untracked,
   View,
   windowSize,
   type InputRef,
@@ -179,7 +180,7 @@ export function Composer(props: ComposerProps) {
   // Terminal-style ↑/↓ prompt history recall ONLY when composer is focused & empty (or actively recalling),
   // so multiline arrow-key cursor navigation works natively whenever the user is editing text.
   effect(() => {
-    if (!inputFocused()) return;
+    if (!inputFocused() || props.isCovered?.()) return;
     const sLen = props.slashMatches().length;
     const mLen = props.atMentionMatches().length;
     if (sLen > 0 || mLen > 0) return;
@@ -287,10 +288,13 @@ export function Composer(props: ComposerProps) {
 
   // Keyboard ↑/↓/Tab navigation for inline `/` slash commands & `@` file mentions
   effect(() => {
+    if (!inputFocused() || props.isCovered?.()) return;
     const sLen = props.slashMatches().length;
     const mLen = props.atMentionMatches().length;
-    if (slashIdx() >= sLen) slashIdx.set(0);
-    if (mentionIdx() >= mLen) mentionIdx.set(0);
+    untracked(() => {
+      if (slashIdx() >= sLen) slashIdx.set(0);
+      if (mentionIdx() >= mLen) mentionIdx.set(0);
+    });
     if (sLen === 0 && mLen === 0) return;
 
     const offDown = keymap.bind(

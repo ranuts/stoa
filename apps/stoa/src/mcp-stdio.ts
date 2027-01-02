@@ -430,7 +430,25 @@ export function parseChromeSearchEvalOutput(evalOut: string): WebSearchResult[] 
  * `chrome-devtools-mcp`, selecting the search tab explicitly so
  * `evaluate_script` always targets it, then closing the temporary tab cleanly.
  */
+/** Serializes Chrome search tab creation/selection/close so concurrent `web_search` calls never collide. */
+let chromeSearchQueue: Promise<void> = Promise.resolve();
+
 export async function searchInConnectedChrome(query: string, limit = 5): Promise<WebSearchResult[]> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const wait = chromeSearchQueue;
+  chromeSearchQueue = wait.then(() => gate);
+  await wait;
+  try {
+    return await searchInConnectedChromeExclusive(query, limit);
+  } finally {
+    release();
+  }
+}
+
+async function searchInConnectedChromeExclusive(query: string, limit = 5): Promise<WebSearchResult[]> {
   if (!isChromeMcpConnected()) {
     lastSearchDiagnostic = "Chrome MCP not connected";
     return [];
@@ -535,10 +553,10 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
         "chrome__new_page",
         JSON.stringify({ url: searchUrl, timeout: 10000 }),
       );
-      openedPageId = extractPageId(newPageOut, hostHint);
+      openedPageId = extractPageId(newPageOut, searchUrl) ?? extractPageId(newPageOut, hostHint);
       if (openedPageId === null) {
         const listOut = await callChromeMcpTool("chrome__list_pages", "{}");
-        openedPageId = extractPageId(listOut, hostHint);
+        openedPageId = extractPageId(listOut, searchUrl) ?? extractPageId(listOut, hostHint);
       }
       if (openedPageId === null) {
         errors.push(`${label}: could not resolve pageId`);
@@ -564,7 +582,7 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
       return [];
     } finally {
       if (openedPageId !== null) {
-        void callChromeMcpTool("chrome__close_page", JSON.stringify({ pageId: openedPageId })).catch(
+        await callChromeMcpTool("chrome__close_page", JSON.stringify({ pageId: openedPageId })).catch(
           () => undefined,
         );
       }
