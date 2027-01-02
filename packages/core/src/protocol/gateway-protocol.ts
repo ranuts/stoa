@@ -329,6 +329,7 @@ export type RemoteIncomingCommand =
       message: string;
       branch: string;
       opensPr: boolean;
+      indexToken?: string;
       requestId?: string;
     }
   | { type: "select_model"; modelId: string }

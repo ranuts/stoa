@@ -3,6 +3,8 @@ export interface CommitRequest {
   /** The branch the user was shown. */
   branch: string;
   opensPr: boolean;
+  /** Atomic repository index fingerprint captured at review time (`CommitOffer.indexToken`). */
+  indexToken?: string;
 }
 
 const MAX_SUGGESTED_CHARS = 72;

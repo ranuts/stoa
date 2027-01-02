@@ -11,7 +11,14 @@ import {
   toAsciiSafeJson,
 } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
-import { heldOf, joinSessionParts, joinText, type RemoteIncomingCommand, type StreamedText } from "@stoa/core/protocol";
+import {
+  heldOf,
+  isNewerStateVersion,
+  joinSessionParts,
+  joinText,
+  type RemoteIncomingCommand,
+  type StreamedText,
+} from "@stoa/core/protocol";
 import { detectPlatform } from "./platform";
 import type { ImageAttachment } from "./types";
 
@@ -783,9 +790,9 @@ async function openRemoteState(
     { allowStale: true },
   );
   if (!state) return null;
-  rememberRun(cfg, state);
   // After a short break, what the relay kept can be older than what is shown
   if (isKept && (state.sentAt ?? Infinity) < (held.sentAt ?? 0)) return null;
+  rememberRun(cfg, state);
   held.sentAt = state.sentAt;
   const { sessionParts: parts } = state;
   const joined = parts && parts.base === held.sessionsRev ? joinSessionParts(held.sessions ?? [], parts) : null;
@@ -1098,6 +1105,7 @@ export async function fetchRemoteDesktopStatus(
   held: HeldRemoteState = {},
   signal?: AbortSignal,
   waitMs = 0,
+  retiredEpochs?: ReadonlySet<string>,
 ): Promise<{
   ok: boolean;
   lanIp: string | null;
@@ -1125,6 +1133,17 @@ export async function fetchRemoteDesktopStatus(
     },
     effectiveWait > 0 ? effectiveWait + 4000 : 3500,
   );
+  // Guard BEFORE mutating `held` so stale/out-of-order LAN responses never roll back incremental delta state
+  if (res.state && knownVersion && res.version && !isNewerStateVersion(res.version, knownVersion, retiredEpochs)) {
+    return {
+      ok: res.ok,
+      lanIp: res.lanIp,
+      version: knownVersion,
+      capabilities: res.capabilities,
+      state: null,
+      rttMs: effectiveWait > 0 ? undefined : Math.max(1, Date.now() - t0),
+    };
+  }
   const state = await openRemoteState(cfg, res.state, held);
   return {
     ok: res.ok,

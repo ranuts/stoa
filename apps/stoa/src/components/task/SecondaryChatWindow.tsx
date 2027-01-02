@@ -1,6 +1,7 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { currentWindow, Window } from "nsh/desktop";
+import type { CommitRequest } from "../../commit-request";
 import { tr, type I18nKey } from "../../i18n";
 import { detectPlatform } from "../../platform";
 import { titleOf, type AppStore } from "../../store/useAppStore";
@@ -20,6 +21,8 @@ export interface SecondaryChatWindowProps {
   onNewSession: () => string;
   onSendPrompt: (text: string, threadId: string) => void;
   onAbort: (threadId: string) => void;
+  onLookAtWork: (sessionId: string, messageId: string) => void;
+  onCommitWork: (sessionId: string, messageId: string, wanted: CommitRequest) => Promise<void>;
   onClose: () => void;
 }
 
@@ -33,10 +36,21 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(store.locale(), k, p);
   const platform = detectPlatform();
   const localDraft = signal("");
+  const isFocused = signal(true);
 
-  const session = computed(
-    () => store.sessions().find((s) => s.id === props.sessionId()) ?? store.activeSession(),
-  );
+  const ownSession = computed(() => store.sessions().find((s) => s.id === props.sessionId()) ?? null);
+
+  // If this window's session was deleted from the main window, allocate a fresh thread rather than hijacking main's activeSession()
+  effect(() => {
+    if (ownSession() === null) {
+      untracked(() => {
+        const replacement = props.onNewSession();
+        props.onSelectSession(replacement);
+      });
+    }
+  });
+
+  const session = computed(() => ownSession() ?? store.activeSession());
   const state = computed(() => taskStateOf(session().id, store.taskActivity()));
   const running = computed(() => store.runningIds().includes(session().id));
   const overlay = computed(() => store.overlays()[session().id] ?? null);
@@ -55,6 +69,39 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
     props.onSendPrompt(text, session().id);
   };
 
+  // Window-scoped TurnActions so clicking Continue / Quote / Look / Commit mutates THIS window's session & draft
+  const windowTurnActions: TurnActions = {
+    ...props.turnActions,
+    onContinue: () => props.onSendPrompt(tr(store.locale(), "chatExtra.continuePrompt"), session().id),
+    onQuote: (text) => {
+      const quoted = text
+        .trim()
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n");
+      if (!quoted) return;
+      localDraft.update((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`));
+    },
+    onLookAtWork: (messageId) => props.onLookAtWork(session().id, messageId),
+    onCommit: (messageId, wanted) => props.onCommitWork(session().id, messageId, wanted),
+    onRegenerate: (messageId) => {
+      store.activeSessionId.set(session().id);
+      props.turnActions.onRegenerate(messageId);
+    },
+    onEditAndBranch: (messageId, newText) => {
+      store.activeSessionId.set(session().id);
+      props.turnActions.onEditAndBranch(messageId, newText);
+    },
+    onFork: (messageId) => {
+      store.activeSessionId.set(session().id);
+      props.turnActions.onFork(messageId);
+    },
+    onSwitchVersion: (messageId, delta) => {
+      store.activeSessionId.set(session().id);
+      props.turnActions.onSwitchVersion(messageId, delta);
+    },
+  };
+
   return (
     <Window
       id={props.windowId}
@@ -65,6 +112,7 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
       smoothWheel={true}
       defaultSize={{ width: 820, height: 680 }}
       defaultPosition="center"
+      onFocusChange={(e) => isFocused.set(Boolean(e.focused))}
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
@@ -119,14 +167,14 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
               const q = store.pendingAskUser();
               return q?.sessionId === session().id ? q : null;
             }}
-            covered={() => false}
+            covered={() => !isFocused() || Boolean(localDraft().trim())}
             speakingMsgId={props.speakingMsgId}
             processView={store.processView}
             jumpTo={() => null}
             onJumped={() => {}}
             starting={() => store.startingIds().includes(session().id)}
             engineLog={store.engineLog}
-            actions={props.turnActions}
+            actions={windowTurnActions}
           />
           <View class="px-5 pb-4 pt-2">
             <View class="max-w-2xl w-full self-center rounded-2xl border border-border/85 bg-card shadow-xs px-3.5 py-2 flex-row items-end gap-2">

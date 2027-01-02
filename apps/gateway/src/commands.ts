@@ -121,9 +121,18 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
     }
     const text = String(cmd.message || "").trim();
     const branch = clippedText(cmd.branch, 250);
+    const indexToken = clippedId(cmd.indexToken, 64);
     if (text.length > MAX_COMMIT_CHARS) return "too_long";
     return text && branch
-      ? { __stoa_remote: type, sessionId, messageId, text, branch, opensPr: cmd.opensPr === true }
+      ? {
+          __stoa_remote: type,
+          sessionId,
+          messageId,
+          text,
+          branch,
+          opensPr: cmd.opensPr === true,
+          ...(indexToken ? { indexToken } : {}),
+        }
       : null;
   }
   if (type === "select_model") {

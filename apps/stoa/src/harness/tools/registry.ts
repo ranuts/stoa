@@ -251,6 +251,7 @@ const BUILTIN_DESCRIPTORS = new Map<string, ToolDescriptor>([
     {
       name: "sim__describe_ui",
       mutating: false,
+      sensitiveRead: true,
       display: { icon: "monitor", verbKey: "tools.simDescribe" },
     },
   ],
@@ -259,6 +260,7 @@ const BUILTIN_DESCRIPTORS = new Map<string, ToolDescriptor>([
     {
       name: "sim__screenshot",
       mutating: false,
+      sensitiveRead: true,
       display: { icon: "monitor", verbKey: "tools.simScreenshot" },
     },
   ],

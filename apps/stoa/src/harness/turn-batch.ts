@@ -1,4 +1,4 @@
-import { decodeToolMediaResult } from "@stoa/inference";
+import { decodeToolMediaResult, isMediaCapableTool } from "@stoa/inference";
 import {
   checkReadPathSecurity,
   isReadFsTool,
@@ -104,7 +104,9 @@ export async function executeToolCallBatch(opts: {
     for (let i = 0; i < toolCalls.length; i++) {
       const tc = toolCalls[i];
       const raw = batchResults[i] ?? "[Aborted before tool execution completed]";
-      const decoded = decodeToolMediaResult(raw);
+      const decoded = isMediaCapableTool(tc.name)
+        ? decodeToolMediaResult(raw)
+        : { text: raw, images: [] };
       extraMessages.push({
         role: "tool",
         tool_call_id: tc.id,

@@ -1117,19 +1117,29 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
         // The user may well ask for the same step again
         guard = new RepeatCallGuard(responseLang);
       }
-      try {
-        if (suppressToolImages) {
-          extraMessages = extraMessages.map((em) => {
-            if (!("_toolImages" in em)) return em;
-            const { _toolImages: _drop, ...rest } = em;
-            return rest;
-          });
+      // Prune older `_toolImages` in RAM to keep at most the newest 2 tool results with images
+      let retainedToolImgCount = 0;
+      for (let idx = extraMessages.length - 1; idx >= 0; idx--) {
+        const em = extraMessages[idx];
+        if (!Array.isArray(em._toolImages) || em._toolImages.length === 0) continue;
+        if (suppressToolImages || retainedToolImgCount >= 2) {
+          const { _toolImages: _drop, ...rest } = em;
+          extraMessages[idx] = rest;
+        } else {
+          retainedToolImgCount++;
         }
+      }
+      try {
         currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
       } catch (stepErr) {
         const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
         const hasToolImages = extraMessages.some((em) => Array.isArray(em._toolImages) && em._toolImages.length > 0);
-        if (hasToolImages && /image|vision|multimodal|media|unsupported.*content|cannot.*read/i.test(stepMsg)) {
+        if (
+          hasToolImages &&
+          /image|vision|multimodal|media|image_url|content must be a string|expected string|invalid content|unsupported.*content|cannot.*read/i.test(
+            stepMsg,
+          )
+        ) {
           // Active model is text-only (e.g. DeepSeek or llama-server without mmproj): drop tool screenshots and continue
           suppressToolImages = true;
           extraMessages = extraMessages.map((em) => {

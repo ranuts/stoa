@@ -577,7 +577,35 @@ export function forgetLlamaServer(): void {
   knownLlamaServer = null;
 }
 
-export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> {
+const RUNTIME_DEPS_TTL_MS = 10_000;
+let runtimeDepsCache: { at: number; value: RuntimeDepStatus[] } | null = null;
+let runtimeDepsInflight: Promise<RuntimeDepStatus[]> | null = null;
+
+/** Clears cached runtime dependency inspection results (call after installing/uninstalling tools). */
+export function invalidateRuntimeDependenciesCache(): void {
+  runtimeDepsCache = null;
+  runtimeDepsInflight = null;
+}
+
+export async function inspectRuntimeDependencies(opts?: { force?: boolean }): Promise<RuntimeDepStatus[]> {
+  const now = Date.now();
+  if (!opts?.force && runtimeDepsCache && now - runtimeDepsCache.at < RUNTIME_DEPS_TTL_MS) {
+    return runtimeDepsCache.value;
+  }
+  if (!opts?.force && runtimeDepsInflight) {
+    return runtimeDepsInflight;
+  }
+  const task = inspectRuntimeDependenciesUncached().then((res) => {
+    runtimeDepsCache = { at: Date.now(), value: res };
+    return res;
+  }).finally(() => {
+    if (runtimeDepsInflight === task) runtimeDepsInflight = null;
+  });
+  runtimeDepsInflight = task;
+  return task;
+}
+
+async function inspectRuntimeDependenciesUncached(): Promise<RuntimeDepStatus[]> {
   const env = await detectRuntimeEnvironment();
   const binDir = env.runtimeBinDir;
   const isWin = env.platform === "windows";

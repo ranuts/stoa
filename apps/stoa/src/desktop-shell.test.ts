@@ -1,8 +1,10 @@
 import { describe, expect, test } from "nsh/test";
-import { parseGitPorcelainSummary } from "./git-summary";
+import { buildGitSummaryArgs, parseGitPorcelainSummary } from "./git-summary";
 import { groupSessionsByWorkspace } from "./task-state";
 import { normalizeLocalPreviewUrl } from "./components/workspace/WebPreviewTab";
-import { formatArtifactFeedbackMessage } from "./components/ArtifactPreview";
+import { buildArtifactPreviewHtml, formatArtifactFeedbackMessage } from "./components/ArtifactPreview";
+import { stripTerminalAnsi } from "./components/workspace/TerminalTab";
+import { windowsPsExec } from "./platform";
 import type { Session } from "./types";
 
 describe("parseGitPorcelainSummary", () => {
@@ -92,5 +94,61 @@ describe("formatArtifactFeedbackMessage", () => {
   test("ignores non-stoa or malformed WebView messages", () => {
     expect(formatArtifactFeedbackMessage("not-json", "Test")).toBeNull();
     expect(formatArtifactFeedbackMessage(JSON.stringify({ foo: "bar" }), "Test")).toBeNull();
+  });
+
+  test("enforces nonce validation, length cap, and script-free SVG CSP", () => {
+    const valid = JSON.stringify({ __stoa_artifact: true, __nonce: "abc123", kind: "submit", text: "ok" });
+    expect(formatArtifactFeedbackMessage(valid, "Board", "abc123")).toBe("[Board] ok");
+    expect(formatArtifactFeedbackMessage(valid, "Board", "wrong")).toBeNull();
+
+    const huge = JSON.stringify({ __stoa_artifact: true, kind: "submit", text: "x".repeat(3000) });
+    const capped = formatArtifactFeedbackMessage(huge, "Board");
+    expect(capped).not.toBeNull();
+    expect(capped!.length).toBeLessThanOrEqual(2000);
+
+    const svgHtml = buildArtifactPreviewHtml({ title: "icon.svg", lang: "svg", content: "<svg onload='alert(1)'/>" }, false, "n1");
+    expect(svgHtml).not.toContain("script-src");
+    expect(svgHtml).not.toContain("window.stoa=");
+
+    const pageHtml = buildArtifactPreviewHtml(
+      { title: "demo.html", lang: "html", content: "<!doctype html><HTML><HEAD><title>T</title></HEAD><body><script>const s='</body>';</script></body></HTML>" },
+      false,
+      "nonce99",
+    );
+    expect(pageHtml).toContain('"nonce99"');
+    expect(pageHtml.indexOf("window.stoa")).toBeLessThan(pageHtml.indexOf("const s='</body>'"));
+  });
+});
+
+describe("Wave 13 shell & security hardening", () => {
+  test("normalizeLocalPreviewUrl accepts IPv6 [::1] and blocks Stoa internal ports", () => {
+    expect(normalizeLocalPreviewUrl("http://[::1]:5173/app")).toBe("http://[::1]:5173/app");
+    expect(normalizeLocalPreviewUrl("http://127.0.0.1:11435/health")).toBeNull();
+    expect(normalizeLocalPreviewUrl("http://localhost:8178/")).toBeNull();
+    expect(normalizeLocalPreviewUrl("http://127.0.0.1:9222/json")).toBeNull();
+    expect(normalizeLocalPreviewUrl("http://localhost:4173", new Set([4173]))).toBeNull();
+  });
+
+  test("buildGitSummaryArgs disables fsmonitor/hooks and optional index locks", () => {
+    const unixArgs = buildGitSummaryArgs("/tmp/repo", "macos");
+    expect(unixArgs).toContain("--no-optional-locks");
+    expect(unixArgs).toContain("core.fsmonitor=false");
+    expect(unixArgs).toContain("core.hooksPath=/dev/null");
+
+    const winArgs = buildGitSummaryArgs("C:\\Projects\\R&D", "windows");
+    expect(winArgs).toContain("core.hooksPath=NUL");
+  });
+
+  test("stripTerminalAnsi removes CSI, OSC sequences, and collapses carriage-return overwrites", () => {
+    expect(stripTerminalAnsi("\x1B[32mPASS\x1B[0m \x1B]0;title\x07done")).toBe("PASS done");
+    expect(stripTerminalAnsi("\x1B]7501;state=running\x1B\\ok")).toBe("ok");
+    expect(stripTerminalAnsi("10%...\r50%...\r100% done")).toBe("100% done");
+  });
+
+  test("windowsPsExec safely single-quotes special characters and rejects NUL bytes", () => {
+    const res = windowsPsExec("git", ["-C", "C:\\Projects\\R&D's", "status"]);
+    expect(res.cmd).toBe("powershell.exe");
+    expect(res.args.at(-1)).toContain("'C:\\Projects\\R&D''s'");
+    expect(() => windowsPsExec("git", ["a\0b"])).toThrow();
   });
 });

@@ -11,6 +11,7 @@ import { SectionLabel } from "./shared";
 
 export interface DoctorCardProps {
   locale: () => Locale;
+  workspaceDir?: () => string;
   onNotice?: ShowNotice;
 }
 
@@ -27,13 +28,14 @@ export function DoctorCard(props: DoctorCardProps) {
   let seq = 0;
 
   const runCheck = (loc: Locale) => {
-    if (untracked(checking)) return;
     const mySeq = ++seq;
     checking.set(true);
-    void runEnvironmentDoctor(loc)
+    const ws = props.workspaceDir ? untracked(props.workspaceDir) : undefined;
+    void runEnvironmentDoctor(loc, ws)
       .then((res) => {
         if (!disposed && mySeq === seq) report.set(res);
       })
+      .catch(() => undefined)
       .finally(() => {
         if (!disposed && mySeq === seq) checking.set(false);
       });

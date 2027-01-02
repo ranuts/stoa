@@ -67,6 +67,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
   );
   const groupByWorkspace = signal(true);
   const collapsedFolders = signal<Record<string, boolean>>({});
+  const expandedFolders = signal<Record<string, boolean>>({});
   const workspaceGroups = computed(() =>
     groupSessionsByWorkspace(groups().done, L("desktopShell.generalGroup")),
   );
@@ -356,9 +357,29 @@ export function TaskSidebar(props: TaskSidebarProps) {
                       </If>
                     </View>
                     <If when={!isCollapsed()}>
-                      <Each of={g().sessions.slice(0, showAll() ? g().sessions.length : 8)} key={(s) => s.id}>
+                      <Each
+                        of={
+                          expandedFolders()[g().key] || showAll()
+                            ? g().sessions
+                            : g().sessions.slice(0, 8)
+                        }
+                        key={(s) => s.id}
+                      >
                         {(s) => row(s, () => (s().unread ? "unread" : null))}
                       </Each>
+                      <If when={g().sessions.length > 8 && !expandedFolders()[g().key] && !showAll()}>
+                        <View
+                          role="button"
+                          class="h-7 px-2.5 rounded-lg hover:bg-background/40 justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                          onPress={() =>
+                            expandedFolders.update((prev) => ({ ...prev, [g().key]: true }))
+                          }
+                        >
+                          <Text class="text-xs text-muted-foreground">
+                            {L("task.showAll", { count: g().sessions.length })}
+                          </Text>
+                        </View>
+                      </If>
                     </If>
                   </View>
                 );

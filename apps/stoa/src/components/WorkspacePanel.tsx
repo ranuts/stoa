@@ -86,7 +86,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   const artifactViewport = signal<"desktop" | "tablet" | "mobile">("desktop");
   const artifactAnnotate = signal(false);
   const devPorts = signal<LocalDevPort[]>([]);
+  const terminalMounted = signal(false);
+  const previewMounted = signal(false);
   const platform = detectPlatform();
+
+  effect(() => {
+    const tab = props.activeTab();
+    if (tab === "terminal") terminalMounted.set(true);
+    if (tab === "preview") previewMounted.set(true);
+  });
 
   const refreshDevPorts = () => {
     if (!isDesktopPlatform()) return;
@@ -110,6 +118,25 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         ? `${process.dataDir}${sep}artifacts-preview`
         : `${detectPlatform() === "windows" ? `${safeHomedir() || "C:\\Windows"}\\AppData\\Local\\Temp` : "/tmp"}${sep}stoa-artifacts-${Date.now().toString(36)}`;
       await fs.mkdir(baseDir, { recursive: true, mode: 0o700 });
+      // Prune stale preview HTML files so repeated opens don't leak disk space
+      try {
+        const existing = await fs.readdir(baseDir);
+        const htmlFiles = existing.filter((f) => f.startsWith("artifact-") && f.endsWith(".html"));
+        if (htmlFiles.length > 12) {
+          const withStats = await Promise.all(
+            htmlFiles.map(async (f) => ({
+              f,
+              mtime: (await fs.stat(`${baseDir}${sep}${f}`).catch(() => null))?.mtimeMs ?? 0,
+            })),
+          );
+          withStats.sort((a, b) => a.mtime - b.mtime);
+          for (const old of withStats.slice(0, withStats.length - 10)) {
+            await fs.unlink(`${baseDir}${sep}${old.f}`).catch(() => undefined);
+          }
+        }
+      } catch {
+        // best-effort cleanup
+      }
       const randBytes = new Uint8Array(8);
       crypto.getRandomValues(randBytes);
       const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -293,6 +320,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     if (!target?.path) return;
     void previewFileAtLine(target.path, target.line);
     props.onConsumeJumpToFile?.();
+  });
+
+  let lastCustomDockWidth = props.dockWidth?.();
+  effect(() => {
+    const custom = props.dockWidth?.();
+    if (custom !== undefined && custom !== lastCustomDockWidth) {
+      lastCustomDockWidth = custom;
+      if (wideDock()) wideDock.set(false);
+    }
   });
 
   const dockWidthStyle = () => {
@@ -942,22 +978,32 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           </If>
         </View>
       </If>
-      {/* TAB 3: LIVE LOCAL WEB PREVIEW */}
-      <If when={props.activeTab() === "preview" && isDesktopPlatform()}>
-        <WebPreviewTab
-          locale={props.locale}
-          initialUrl={props.previewUrl}
-          onOpenSimulatorTab={() => props.onSelectTab("simulator")}
-          onNotice={props.onNotice}
-        />
+      {/* TAB 3: LIVE LOCAL WEB PREVIEW (kept mounted once opened so URL/page state survives tab switches) */}
+      <If when={previewMounted() && isDesktopPlatform()}>
+        <View
+          class="flex-1 flex-col min-h-0"
+          style={props.activeTab() === "preview" ? undefined : { display: "none" }}
+        >
+          <WebPreviewTab
+            locale={props.locale}
+            initialUrl={props.previewUrl}
+            onOpenSimulatorTab={() => props.onSelectTab("simulator")}
+            onNotice={props.onNotice}
+          />
+        </View>
       </If>
-      {/* TAB 4: INTEGRATED WORKSPACE TERMINAL */}
-      <If when={props.activeTab() === "terminal" && isDesktopPlatform()}>
-        <TerminalTab
-          locale={props.locale}
-          rootDir={props.rootDir}
-          onAskAi={props.onSendComments}
-        />
+      {/* TAB 4: INTEGRATED WORKSPACE TERMINAL (kept mounted once opened so running builds & scrollback survive tab switches) */}
+      <If when={terminalMounted() && isDesktopPlatform()}>
+        <View
+          class="flex-1 flex-col min-h-0"
+          style={props.activeTab() === "terminal" ? undefined : { display: "none" }}
+        >
+          <TerminalTab
+            locale={props.locale}
+            rootDir={props.rootDir}
+            onAskAi={props.onSendComments}
+          />
+        </View>
       </If>
       {/* TAB 5: WYSIWYG SIMULATOR */}
       <If when={props.activeTab() === "simulator" && isDesktopPlatform()}>

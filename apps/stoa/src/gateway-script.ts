@@ -650,9 +650,18 @@ function toRemoteEvent(cmd) {
     }
     const text = String(cmd.message || "").trim();
     const branch = clippedText(cmd.branch, 250);
+    const indexToken = clippedId(cmd.indexToken, 64);
     if (text.length > MAX_COMMIT_CHARS)
       return "too_long";
-    return text && branch ? { __stoa_remote: type, sessionId, messageId, text, branch, opensPr: cmd.opensPr === true } : null;
+    return text && branch ? {
+      __stoa_remote: type,
+      sessionId,
+      messageId,
+      text,
+      branch,
+      opensPr: cmd.opensPr === true,
+      ...indexToken ? { indexToken } : {}
+    } : null;
   }
   if (type === "select_model") {
     const modelId = clippedText(cmd.modelId, 160);
@@ -837,6 +846,38 @@ function isBlackBmpBytes(bmp) {
     return false;
   const avg = sum / count;
   return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
+}
+
+// apps/gateway/src/port5900.ts
+function parseMacPort5900Listeners(netstatOut) {
+  const listeners = [];
+  for (const line of netstatOut.split(\`
+\`)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("tcp"))
+      continue;
+    const cols = trimmed.split(/\\s+/);
+    if (cols.length < 6)
+      continue;
+    const proto = cols[0];
+    const localAddr = cols[3];
+    const state = cols[5];
+    if (state !== "LISTEN" || !localAddr.endsWith(".5900"))
+      continue;
+    const host = localAddr.slice(0, -".5900".length);
+    if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::")
+      continue;
+    let pid = -1;
+    for (let i = 10;i < cols.length; i++) {
+      const m = /:(\\d+)$/.exec(cols[i]);
+      if (m) {
+        const parsed = Number.parseInt(m[1], 10);
+        pid = Number.isInteger(parsed) && parsed > 0 ? parsed : -1;
+      }
+    }
+    listeners.push({ proto, localAddr, pid });
+  }
+  return listeners;
 }
 
 // apps/gateway/src/rfb-client.ts
@@ -2021,36 +2062,6 @@ function allowRfbLogin() {
   rfbOwnerVerifiedAt = 0;
 }
 var ALLOWED_RFB_DAEMON_RE = /^(?:launchd|screensharingd|AppleVNCServer)$/i;
-function parseMacPort5900Listeners(netstatOut) {
-  const listeners = [];
-  for (const line of netstatOut.split(\`
-\`)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("tcp"))
-      continue;
-    const cols = trimmed.split(/\\s+/);
-    if (cols.length < 6)
-      continue;
-    const proto = cols[0];
-    const localAddr = cols[3];
-    const state = cols[5];
-    if (state !== "LISTEN" || !localAddr.endsWith(".5900"))
-      continue;
-    const host = localAddr.slice(0, -".5900".length);
-    if (host !== "*" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "::1" && host !== "::")
-      continue;
-    let pid = -1;
-    for (let i = 10;i < cols.length; i++) {
-      const m = /:(\\d+)$/.exec(cols[i]);
-      if (m) {
-        const parsed = Number.parseInt(m[1], 10);
-        pid = Number.isInteger(parsed) && parsed > 0 ? parsed : -1;
-      }
-    }
-    listeners.push({ proto, localAddr, pid });
-  }
-  return listeners;
-}
 async function verifyMacScreenSharingOwner() {
   if (process4.platform !== "darwin")
     return false;
@@ -3338,6 +3349,12 @@ function maskSecretsInPayload(val) {
   }
   return val;
 }
+var OVERFLOW_CODE = /context_length_exceeded|exceed_context_size/i;
+var OVERFLOW_WORDS = /exceeds the available context size|max(?:imum)? (?:context|prompt) length|exceeds? (?:the |this |your )?(?:model(?:'s)? )?(?:maximum )?context (?:window|limit|length)|context window exceeds|too many tokens|prompt (?:is )?too long|prompt exceeds max length|reduce the length of the (?:messages|prompt|input)|input token count.{0,60}exceeds the maximum|exceeded model token limit|range of input length|input is too long|prompt_tokens.{0,40}must be less than max_seq_len|n_ctx/i;
+var OTHER_LIMIT = /HTTP 429|please wait|rate[\\s_-]?limit|tokens[\\s_-]per[\\s_-]|per[\\s_-]minute|max_(?:completion_|output_|new_)?tokens\\W{0,3}(?:is )?too (?:large|high|big)/i;
+function isContextOverflowError(errMsg) {
+  return OVERFLOW_CODE.test(errMsg) || OVERFLOW_WORDS.test(errMsg) && !OTHER_LIMIT.test(errMsg);
+}
 
 // packages/inference/src/cloud-presets.ts
 var CLOUD_PROVIDERS = [
@@ -3663,6 +3680,18 @@ function resolveProviderCapabilities(baseUrl, opts) {
 }
 
 // packages/inference/src/tool-media.ts
+function makeProcessMediaNonce() {
+  try {
+    if (typeof globalThis.crypto?.getRandomValues === "function") {
+      const bytes = new Uint8Array(8);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {}
+  return \`\${Date.now().toString(36)}_\${Math.random().toString(36).slice(2, 10)}\`;
+}
+var TOOL_MEDIA_MARKER = \`
+\\x1ESTOA_TOOL_IMAGES_\${makeProcessMediaNonce()}:\`;
 var MAX_SINGLE_TOOL_IMAGE_CHARS = 4 * 1024 * 1024;
 
 // packages/inference/src/client.ts
@@ -3750,8 +3779,13 @@ function withoutDeclined({
   };
 }
 function declinedIn(errorBody, payload, known) {
+  if (isContextOverflowError(errorBody))
+    return;
   if (payload.max_tokens !== undefined && !known.has("max_tokens") && errorBody.includes("max_completion_tokens")) {
     return "max_tokens";
+  }
+  if (!/(?:unknown|unsupported|unexpected|unrecognized|deprecated|not\\s+(?:allowed|supported|valid|permitted)|only\\s+the\\s+default|only\\s+[\\d.]+\\s+is\\s+(?:allowed|supported)|invalid\\b|extra_forbidden|additional\\s+properties|cannot\\s+be\\s+set|(?:does|do)\\s+not\\s+support)/i.test(errorBody)) {
+    return;
   }
   return [
     "temperature",
@@ -4727,21 +4761,39 @@ function isExcluded(port, proc) {
 }
 function classifyBindHost(host) {
   const h = host.replace(/^\\[|\\]$/g, "").trim().toLowerCase();
-  if (h === "127.0.0.1" || h === "::1" || h === "localhost")
-    return "loopback";
-  if (h === "*" || h === "0.0.0.0" || h === "::")
-    return "wildcard";
+  if (h === "127.0.0.1" || h === "localhost")
+    return { scope: "loopback", ipv6Only: false };
+  if (h === "::1")
+    return { scope: "loopback", ipv6Only: true };
+  if (h === "*" || h === "0.0.0.0")
+    return { scope: "wildcard", ipv6Only: false };
+  if (h === "::")
+    return { scope: "wildcard", ipv6Only: true };
   return null;
+}
+function previewUrlFor(port, ipv6Only) {
+  return ipv6Only ? \`http://[::1]:\${port}\` : \`http://127.0.0.1:\${port}\`;
 }
 function dedupeAndSort(entries, maxItems) {
   const byPort = new Map;
   for (const item of entries) {
     const existing = byPort.get(item.port);
-    if (!existing || existing.scope === "loopback" && item.scope === "wildcard") {
+    if (!existing) {
       byPort.set(item.port, item);
+      continue;
     }
+    const ipv6Only = Boolean(existing._ipv6Only && item._ipv6Only);
+    const scope = existing.scope === "wildcard" || item.scope === "wildcard" ? "wildcard" : "loopback";
+    byPort.set(item.port, {
+      port: item.port,
+      pid: existing.pid || item.pid,
+      process: existing.process !== "server" ? existing.process : item.process,
+      scope,
+      url: previewUrlFor(item.port, ipv6Only),
+      _ipv6Only: ipv6Only
+    });
   }
-  return [...byPort.values()].sort((a, b) => a.port - b.port).slice(0, maxItems);
+  return [...byPort.values()].sort((a, b) => a.port - b.port).slice(0, maxItems).map(({ _ipv6Only: _, ...clean }) => clean);
 }
 function parseLsofListeningPorts(stdout, opts) {
   const out = [];
@@ -4765,8 +4817,8 @@ function parseLsofListeningPorts(stdout, opts) {
       const port = Number(val.slice(colonAt + 1));
       if (!Number.isInteger(port) || port <= 0)
         continue;
-      const scope = classifyBindHost(host);
-      if (!scope)
+      const bind = classifyBindHost(host);
+      if (!bind)
         continue;
       if (!opts?.includeSystem && isExcluded(port, curProc))
         continue;
@@ -4774,8 +4826,9 @@ function parseLsofListeningPorts(stdout, opts) {
         port,
         pid: curPid,
         process: curProc || "server",
-        scope,
-        url: \`http://127.0.0.1:\${port}\`
+        scope: bind.scope,
+        url: previewUrlFor(port, bind.ipv6Only),
+        _ipv6Only: bind.ipv6Only
       });
     }
   }
@@ -4796,8 +4849,8 @@ function parseSsListeningPorts(stdout, opts) {
     const port = Number(localAddr.slice(colonAt + 1));
     if (!Number.isInteger(port) || port <= 0)
       continue;
-    const scope = classifyBindHost(host);
-    if (!scope)
+    const bind = classifyBindHost(host);
+    if (!bind)
       continue;
     const procMatch = /users:\\(\\("([^"]+)",pid=(\\d+)/.exec(line);
     const proc = procMatch?.[1] ?? "server";
@@ -4808,8 +4861,9 @@ function parseSsListeningPorts(stdout, opts) {
       port,
       pid,
       process: proc,
-      scope,
-      url: \`http://127.0.0.1:\${port}\`
+      scope: bind.scope,
+      url: previewUrlFor(port, bind.ipv6Only),
+      _ipv6Only: bind.ipv6Only
     });
   }
   return dedupeAndSort(out, opts?.maxItems ?? 24);
@@ -4821,7 +4875,12 @@ function parseNetstatListeningPorts(stdout, opts) {
     if (!line.startsWith("TCP"))
       continue;
     const cols = line.split(/\\s+/);
-    if (cols.length < 5 || cols[3] !== "LISTENING")
+    if (cols.length < 5)
+      continue;
+    const foreignAddr = cols[2] ?? "";
+    const stateCol = cols[3] ?? "";
+    const isListen = stateCol === "LISTENING" || (foreignAddr === "0.0.0.0:0" || foreignAddr === "[::]:0") && !/^(ESTABLISHED|TIME_WAIT|CLOSE_WAIT|FIN_WAIT|SYN_|LAST_ACK)/i.test(stateCol);
+    if (!isListen)
       continue;
     const localAddr = cols[1] ?? "";
     const colonAt = localAddr.lastIndexOf(":");
@@ -4832,8 +4891,8 @@ function parseNetstatListeningPorts(stdout, opts) {
     const pid = Number(cols[4]) || 0;
     if (!Number.isInteger(port) || port <= 0)
       continue;
-    const scope = classifyBindHost(host);
-    if (!scope)
+    const bind = classifyBindHost(host);
+    if (!bind)
       continue;
     if (!opts?.includeSystem && isExcluded(port, "tcp"))
       continue;
@@ -4841,8 +4900,9 @@ function parseNetstatListeningPorts(stdout, opts) {
       port,
       pid,
       process: \`pid:\${pid}\`,
-      scope,
-      url: \`http://127.0.0.1:\${port}\`
+      scope: bind.scope,
+      url: previewUrlFor(port, bind.ipv6Only),
+      _ipv6Only: bind.ipv6Only
     });
   }
   return dedupeAndSort(out, opts?.maxItems ?? 24);
@@ -4861,8 +4921,13 @@ function runExec(cmd, args, timeoutMs = 2500) {
 }
 async function discoverGatewayDevPorts() {
   if (process.platform === "win32") {
-    const out = await runExec("netstat.exe", ["-ano", "-p", "TCP"]);
-    return out ? parseNetstatListeningPorts(out) : [];
+    const [tcp4, tcp6] = await Promise.all([
+      runExec("netstat.exe", ["-ano", "-p", "TCP"]),
+      runExec("netstat.exe", ["-ano", "-p", "TCPv6"])
+    ]);
+    const combined = [tcp4 ?? "", tcp6 ?? ""].join(\`
+\`);
+    return combined.trim() ? parseNetstatListeningPorts(combined) : [];
   }
   const lsof = await runExec("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]) ?? await runExec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]);
   if (lsof)

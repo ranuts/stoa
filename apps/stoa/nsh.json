@@ -74,8 +74,7 @@
         "127.0.0.1",
         "::1",
         "*.localhost"
-      ],
-      "runtimeOrigin": true
+      ]
     },
     "openUrl": {
       "schemes": [
@@ -219,8 +218,7 @@
         "emulator.exe",
         "idb",
         "/usr/sbin/ioreg",
-        "ioreg",
-        "adeck"
+        "ioreg"
       ]
     }
   },

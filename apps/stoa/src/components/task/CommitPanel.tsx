@@ -41,7 +41,7 @@ export function CommitPanel(props: {
   const commit = (branch: string, opensPr: boolean) => {
     const text = message().trim() || L("commit.defaultMessage");
     if (props.busy()) return;
-    props.onCommit({ message: text, branch, opensPr });
+    props.onCommit({ message: text, branch, opensPr, indexToken: offer()?.indexToken });
     close();
   };
   const button = (label: string, onPress: () => void, isMain = false) => (

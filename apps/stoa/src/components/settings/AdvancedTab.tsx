@@ -10,6 +10,7 @@ import {
   detectRuntimeEnvironment,
   inspectRuntimeDependencies,
   installRuntimeDependencies,
+  invalidateRuntimeDependenciesCache,
   type RuntimeDepId,
   type RuntimeDepStatus,
   type RuntimeEnvironment,
@@ -65,6 +66,7 @@ export function AdvancedTab(props: SettingsModalProps) {
         installingDep.set(ev.id);
         installDetail.set(ev.detail ? `${ev.id}: ${ev.phase} (${ev.detail})` : `${ev.id}: ${ev.phase}`);
       });
+      invalidateRuntimeDependenciesCache();
       refreshRuntime();
       invalidateVoiceBinaryCache();
       if (res.installed.includes("llama-server")) props.onEngineInstalled?.();

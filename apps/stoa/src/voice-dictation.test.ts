@@ -128,9 +128,9 @@ test("speech language follows active UI locale by default and passes concrete la
   await speak("Hello");
   expect(seenLangs.at(-1)).toBe("en");
 
-  // Manual override stays pinned across locale switches
+  // Manual override cycles directly to "auto" in one tap and stays pinned across locale switches
   voice.cycleVoiceLang();
-  expect(voice.voiceLang()).toBe("ja");
+  expect(voice.voiceLang()).toBe("auto");
   store.locale.set("zh");
-  expect(voice.voiceLang()).toBe("ja");
+  expect(voice.voiceLang()).toBe("auto");
 });

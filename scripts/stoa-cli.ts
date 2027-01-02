@@ -11,6 +11,7 @@
  *   bun run stoa -- sim list|boot|open|screenshot [--json]
  */
 
+import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import os from "node:os";
@@ -22,7 +23,40 @@ import {
 } from "../packages/core/src/dev-ports";
 import { maskSecretsForCloud } from "../packages/core/src/secret-mask";
 
-const DEFAULT_GATEWAY_URL = process.env.STOA_GATEWAY_URL || "http://127.0.0.1:11435";
+const DEFAULT_GATEWAY_URL = normalizeLoopbackGatewayUrl(process.env.STOA_GATEWAY_URL) ?? "http://127.0.0.1:11435";
+
+/** Security boundary: `STOA_GATEWAY_URL` must point to a loopback address to prevent SSRF. */
+export function normalizeLoopbackGatewayUrl(raw: string | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && host !== "[::1]") return null;
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+/** POSIX single-quote escaping for arguments forwarded to `adb shell`. */
+export function posixSingleQuote(val: string): string {
+  return `'${val.replaceAll("'", "'\\''")}'`;
+}
+
+/** Validates an http/https URL for `stoa sim open` (rejects whitespace & control chars). */
+export function validateCliSimUrl(raw: string | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || /[\s\0-\x1f\x7f]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 interface CmdResult {
   code: number;
@@ -57,7 +91,10 @@ async function probeGatewayHealth(): Promise<{
   data?: Record<string, unknown>;
 }> {
   try {
-    const res = await fetch(`${DEFAULT_GATEWAY_URL}/health`, { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`${DEFAULT_GATEWAY_URL}/health`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(2000),
+    });
     if (!res.ok) return { reachable: false, url: DEFAULT_GATEWAY_URL };
     const data = (await res.json()) as Record<string, unknown>;
     return { reachable: true, url: DEFAULT_GATEWAY_URL, data };
@@ -68,8 +105,12 @@ async function probeGatewayHealth(): Promise<{
 
 async function discoverPorts(): Promise<LocalDevPort[]> {
   if (process.platform === "win32") {
-    const res = await runCmd("netstat.exe", ["-ano", "-p", "TCP"], 3000);
-    return res.code === 0 ? parseNetstatListeningPorts(res.stdout) : [];
+    const [tcp4, tcp6] = await Promise.all([
+      runCmd("netstat.exe", ["-ano", "-p", "TCP"], 3000),
+      runCmd("netstat.exe", ["-ano", "-p", "TCPv6"], 3000),
+    ]);
+    const combined = [tcp4.code === 0 ? tcp4.stdout : "", tcp6.code === 0 ? tcp6.stdout : ""].join("\n");
+    return combined.trim() ? parseNetstatListeningPorts(combined) : [];
   }
   const lsofBin = (await whichBin("lsof")) ?? "/usr/sbin/lsof";
   const lsof = await runCmd(lsofBin, ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], 3000);
@@ -268,14 +309,20 @@ async function main(): Promise<void> {
         process.exit(1);
       }
       const devices = await listSimulators();
+      const iosDevices = devices.filter((d) => d.platform === "ios");
       const targetId = args[2];
-      const chosen =
-        (targetId ? devices.find((d) => d.id === targetId || d.name === targetId) : null) ??
-        devices.find((d) => d.platform === "ios" && d.state === "booted") ??
-        devices.find((d) => d.platform === "ios" && /iphone/i.test(d.name)) ??
-        devices.find((d) => d.platform === "ios");
+      const chosen = targetId
+        ? iosDevices.find((d) => d.id === targetId || d.name === targetId)
+        : iosDevices.find((d) => d.state === "booted") ??
+          iosDevices.find((d) => /iphone/i.test(d.name)) ??
+          iosDevices[0];
       if (!chosen) {
-        emit(asJson, { ok: false, error: "No iOS Simulator device found" });
+        emit(
+          asJson,
+          { ok: false, error: targetId ? `iOS Simulator "${targetId}" not found` : "No iOS Simulator device found" },
+          targetId ? `Error: iOS Simulator "${targetId}" not found` : "Error: No iOS Simulator device found",
+          true,
+        );
         process.exit(1);
       }
       await runCmd("/usr/bin/xcrun", ["simctl", "boot", chosen.id], 15_000);
@@ -291,9 +338,9 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "open") {
-      const targetUrl = args[2];
-      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-        emit(asJson, { ok: false, error: "Provide an http:// or https:// URL" }, "Error: Provide an http:// or https:// URL", true);
+      const targetUrl = validateCliSimUrl(args[2]);
+      if (!targetUrl) {
+        emit(asJson, { ok: false, error: "Provide a valid http:// or https:// URL" }, "Error: Provide a valid http:// or https:// URL", true);
         process.exit(1);
       }
       const devices = await listSimulators();
@@ -312,7 +359,11 @@ async function main(): Promise<void> {
       }
       if (bootedAndroid) {
         const adbPath = (await whichBin("adb")) ?? "adb";
-        const res = await runCmd(adbPath, ["-s", bootedAndroid.id, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", targetUrl], 10_000);
+        const res = await runCmd(
+          adbPath,
+          ["-s", bootedAndroid.id, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", posixSingleQuote(targetUrl)],
+          10_000,
+        );
         emit(
           asJson,
           { ok: res.code === 0, platform: "android", url: targetUrl, error: res.code === 0 ? undefined : res.stderr.trim() },
@@ -326,7 +377,12 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     if (sub === "screenshot") {
-      const outPath = args[2] || `${os.tmpdir()}/stoa-sim-${Date.now()}.png`;
+      const requestedOut = args[2]?.trim();
+      if (requestedOut && requestedOut.startsWith("-")) {
+        emit(asJson, { ok: false, error: "Screenshot output path must not start with '-'" }, "Error: Screenshot output path must not start with '-'", true);
+        process.exit(1);
+      }
+      const outPath = requestedOut || `${os.tmpdir()}/stoa-sim-${crypto.randomBytes(6).toString("hex")}.png`;
       const devices = await listSimulators();
       const bootedIos = process.platform === "darwin" ? devices.find((d) => d.platform === "ios" && d.state === "booted") : null;
       const bootedAndroid = devices.find((d) => d.platform === "android" && d.state === "booted");
@@ -345,17 +401,28 @@ async function main(): Promise<void> {
       if (bootedAndroid) {
         const adbPath = (await whichBin("adb")) ?? "adb";
         const proc = Bun.spawn([adbPath, "-s", bootedAndroid.id, "exec-out", "screencap", "-p"], { stdout: "pipe", stderr: "pipe" });
-        const bytes = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
-        const code = await proc.exited;
-        const ok = code === 0 && bytes.length > 64;
-        if (ok) await fs.writeFile(outPath, bytes);
-        emit(
-          asJson,
-          { ok, platform: "android", path: ok ? outPath : undefined, error: ok ? undefined : "Android screencap failed" },
-          ok ? `Saved Android simulator screenshot to ${outPath}` : "Failed: Android screencap failed",
-          !ok,
-        );
-        if (!ok) process.exit(1);
+        const timer = setTimeout(() => {
+          try { proc.kill(); } catch {}
+        }, 10_000);
+        try {
+          const [bytesBuf, stderrText, code] = await Promise.all([
+            new Response(proc.stdout).arrayBuffer(),
+            new Response(proc.stderr).text(),
+            proc.exited,
+          ]);
+          const bytes = new Uint8Array(bytesBuf);
+          const ok = code === 0 && bytes.length > 64;
+          if (ok) await fs.writeFile(outPath, bytes, { mode: 0o600 });
+          emit(
+            asJson,
+            { ok, platform: "android", path: ok ? outPath : undefined, error: ok ? undefined : (stderrText.trim() || "Android screencap failed") },
+            ok ? `Saved Android simulator screenshot to ${outPath}` : `Failed: ${stderrText.trim() || "Android screencap failed"}`,
+            !ok,
+          );
+          if (!ok) process.exit(1);
+        } finally {
+          clearTimeout(timer);
+        }
         return;
       }
       emit(asJson, { ok: false, error: "No booted iOS Simulator or Android Emulator found." }, "Error: No booted iOS Simulator or Android Emulator found.", true);

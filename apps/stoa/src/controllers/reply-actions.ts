@@ -108,6 +108,8 @@ export function createReplyActions(opts: {
     const found = await find(sessionId, messageId);
     if (!found) return failure("commit.nothing");
     const { reply, folder } = found;
+    const reviewedOffer = store.workActions()[messageId]?.offer ?? null;
+    const reviewedToken = wanted.indexToken ?? reviewedOffer?.indexToken;
     const offer = await offerFor(reply, folder);
     const earlier = reply.commit;
     /** Only its pull request is missing. */
@@ -115,8 +117,9 @@ export function createReplyActions(opts: {
     if (!offer && !committed) return failure("commit.nothing");
     if (offer && offer.branch !== wanted.branch) return failure("commit.branchChanged", { branch: offer.branch });
     if (opts.isFolderTaken(folder)) return failure("commit.folderBusy");
-    const done = offer
-      ? await commits.commit(folder, offer, wanted.message, wanted.opensPr && offer.isMain)
+    const checkedOffer = offer && reviewedToken ? { ...offer, indexToken: reviewedToken } : offer;
+    const done = checkedOffer
+      ? await commits.commit(folder, checkedOffer, wanted.message, wanted.opensPr && checkedOffer.isMain)
       : committed;
     if (!done) return failure("commit.nothing");
     saveDone(sessionId, messageId, { ...done, prError: undefined });

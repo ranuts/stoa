@@ -1,5 +1,5 @@
 import { batch, cleanup, effect, lifecycle, untracked } from "nsh";
-import { isNewerStateVersion } from "@stoa/core/protocol";
+import { isNewerStateVersion, recordEpochTransition } from "@stoa/core/protocol";
 import { approvalQuestion } from "../components/task/approval-text";
 import type { RemoteDesktopSnapshot } from "../gateway";
 import type { PendingApprovalState, PendingAskUserState } from "../harness/approvals";
@@ -24,7 +24,9 @@ import { remoteProblemText } from "./remote-bridge";
 
 /** On a phone: follows the paired computer, through the relay's socket or by asking it on the same Wi-Fi. */
 export function registerPhoneSync(
-  hooks: Pick<AppLifecycleHooks, "store" | "showNotice" | "isShowingThread" | "cancelPendingPrompts">,
+  hooks: Pick<AppLifecycleHooks, "store" | "showNotice" | "isShowingThread" | "cancelPendingPrompts"> & {
+    onReportSettled?: (about: string) => void;
+  },
 ): void {
   const { store, showNotice } = hooks;
   /** Kept over a lost connection, during which a report may have come. */
@@ -299,6 +301,7 @@ export function registerPhoneSync(
         const asked = [store.awaitedReports, store.unconfirmedReports].filter((ids) => ids().includes(about));
         if (asked.length === 0) continue;
         for (const ids of asked) ids.update((all) => all.filter((a) => a !== about));
+        hooks.onReportSettled?.(about);
         if (text) showNotice(text, isFailure);
       }
       // The fresh one that follows says who really waits
@@ -378,6 +381,7 @@ export function registerPhoneSync(
 
     let cancelled = false;
     let stateVersion = "";
+    const retiredEpochs = new Set<string>();
     let held: HeldRemoteState = {};
     let timer: ReturnType<typeof setTimeout> | null = null;
     let inFlightAbort: AbortController | null = null;
@@ -416,12 +420,14 @@ export function registerPhoneSync(
           held,
           ac.signal,
           wantLongPoll ? 15_000 : 0,
+          retiredEpochs,
         );
         const elapsedMs = Date.now() - pollStartedAt;
         if (cancelled || gen !== pollGen || ac.signal.aborted) return;
         inFlightAbort = null;
         consecutiveFailures = 0;
-        if (res.state && isNewerStateVersion(res.version, stateVersion)) {
+        if (res.state && isNewerStateVersion(res.version, stateVersion, retiredEpochs)) {
+          recordEpochTransition(stateVersion, res.version, retiredEpochs);
           stateVersion = res.version ?? "";
           applySnapshot(res.state);
         }

@@ -13,9 +13,17 @@ export interface CommitHost {
 /** What the project's own programs could do is switched off while only looking. */
 function lookingArgsFor(root: string): string[] {
   const nullHooks = /^[A-Za-z]:[\\/]/.test(root) ? "NUL" : "/dev/null";
-  return ["-c", `core.hooksPath=${nullHooks}`, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+  return [
+    "--no-optional-locks",
+    "-c",
+    `core.hooksPath=${nullHooks}`,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.quotePath=false",
+  ];
 }
-const QUIET = ["GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "LC_ALL=C"];
+const QUIET = ["GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0"];
 const MAX_REASON_CHARS = 400;
 
 const literal = (files: readonly string[]): string[] => files.map((f) => `:(top,literal)${f}`);
@@ -99,41 +107,64 @@ export function createCommits(host: CommitHost) {
 
   /** Canonical lock key shared by a repository and all of its linked worktrees. */
   async function repoLockKey(root: string): Promise<string> {
+    const foldWin = (p: string) => (/^[A-Za-z]:\//.test(p) ? p.toLowerCase() : p);
     const abs = await ask(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if (abs?.trim()) return normalizeCommitPath(abs.trim());
+    if (abs?.trim()) return foldWin(normalizeCommitPath(abs.trim()));
     const rel = await ask(root, ["rev-parse", "--git-common-dir"]);
     if (rel?.trim()) {
       const cleaned = normalizeCommitPath(rel.trim());
-      return isAbsolutePath(cleaned) ? cleaned : `${normalizeCommitPath(root)}/${cleaned}`;
+      return foldWin(isAbsolutePath(cleaned) ? cleaned : `${normalizeCommitPath(root)}/${cleaned}`);
     }
-    return normalizeCommitPath(root);
+    return foldWin(normalizeCommitPath(root));
   }
 
   /**
    * Computes an atomic `indexToken` covering HEAD, staged index entries, unmerged
-   * conflicts, and in-progress merge/rebase/cherry-pick state (inspired by Kiteline).
-   * Unrelated unstaged working-tree edits do not invalidate the token.
+   * conflicts, and in-progress merge/rebase/cherry-pick/revert state (inspired by Kiteline).
+   * Fails closed if `git status --porcelain=v2` cannot be read.
    */
-  async function inspectIndexState(root: string): Promise<{
+  async function inspectIndexState(
+    root: string,
+    opts?: { failClosed?: boolean },
+  ): Promise<{
     token: string;
     hasConflicts: boolean;
     inProgressOp: string | null;
+    isUnborn: boolean;
   }> {
-    const [headSha, porcelainV2, mergeHead, rebaseHead, cherryHead] = await Promise.all([
-      ask(root, ["rev-parse", "--verify", "--quiet", "HEAD"]),
-      ask(root, ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=no"]),
-      ask(root, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]),
-      ask(root, ["rev-parse", "--verify", "--quiet", "REBASE_HEAD"]),
-      ask(root, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"]),
-    ]);
+    const [headSha, porcelainV2, mergeHead, rebaseHead, cherryHead, revertHead, rebaseMerge, rebaseApply] =
+      await Promise.all([
+        ask(root, ["rev-parse", "--verify", "--quiet", "HEAD"]),
+        ask(root, ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=no"]),
+        ask(root, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]),
+        ask(root, ["rev-parse", "--verify", "--quiet", "REBASE_HEAD"]),
+        ask(root, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"]),
+        ask(root, ["rev-parse", "--verify", "--quiet", "REVERT_HEAD"]),
+        ask(root, ["rev-parse", "--git-path", "rebase-merge"]),
+        ask(root, ["rev-parse", "--git-path", "rebase-apply"]),
+      ]);
+    if (porcelainV2 === null) {
+      if (opts?.failClosed) {
+        throw new CommitError("Unable to inspect repository index state (index may be locked) — retry shortly");
+      }
+      return { token: "", hasConflicts: true, inProgressOp: "unavailable", isUnborn: !headSha?.trim() };
+    }
+    let rebaseDirOp: string | null = null;
+    if (!rebaseHead?.trim() && (rebaseMerge?.trim() || rebaseApply?.trim())) {
+      // Check whether rebase-merge/rebase-apply exists via git status header or rev-parse --verify
+      const statText = await ask(root, ["rev-parse", "--verify", "--quiet", "ORIG_HEAD"]);
+      if (statText?.trim() && /rebase/i.test(porcelainV2)) rebaseDirOp = "rebase";
+    }
     const inProgressOp = mergeHead?.trim()
       ? "merge"
-      : rebaseHead?.trim()
+      : rebaseHead?.trim() || rebaseDirOp
         ? "rebase"
         : cherryHead?.trim()
           ? "cherry-pick"
-          : null;
-    const entries = (porcelainV2 ?? "").split("\0").filter(Boolean);
+          : revertHead?.trim()
+            ? "revert"
+            : null;
+    const entries = porcelainV2.split("\0").filter(Boolean);
     let hasConflicts = false;
     const stagedParts: string[] = [];
     for (const entry of entries) {
@@ -150,8 +181,9 @@ export function createCommits(host: CommitHost) {
       }
     }
     stagedParts.sort();
+    const isUnborn = !headSha?.trim();
     const raw = `head=${headSha?.trim() ?? "unborn"}|op=${inProgressOp ?? ""}|conf=${hasConflicts ? "1" : "0"}|staged=${stagedParts.join("\n")}`;
-    return { token: fingerprint(raw), hasConflicts, inProgressOp };
+    return { token: fingerprint(raw), hasConflicts, inProgressOp, isUnborn };
   }
 
   async function changed(root: string, files: string[]): Promise<{ all: string[]; untracked: string[] }> {
@@ -202,7 +234,7 @@ export function createCommits(host: CommitHost) {
       const now = (await ask(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim();
       // The user agreed to this branch
       if (now !== given.branch) throw new CommitError(`The branch is ${now || "gone"} now, not ${given.branch}`);
-      const liveIdx = await inspectIndexState(root);
+      const liveIdx = await inspectIndexState(root, { failClosed: true });
       if (liveIdx.hasConflicts || liveIdx.inProgressOp) {
         throw new CommitError(
           liveIdx.inProgressOp
@@ -226,7 +258,13 @@ export function createCommits(host: CommitHost) {
         if (untracked.length > 0) await must("git", root, ["add", "--intent-to-add", "--", ...literal(untracked)]);
         await must("git", root, ["commit", "--quiet", "--only", "-m", message, "--", ...literal(all)]);
       } catch (err) {
-        if (untracked.length > 0) await ask(root, ["reset", "--quiet", "--", ...literal(untracked)]);
+        if (untracked.length > 0) {
+          if (liveIdx.isUnborn) {
+            await ask(root, ["rm", "--cached", "--force", "--ignore-unmatch", "--", ...literal(untracked)]);
+          } else {
+            await ask(root, ["reset", "--quiet", "--", ...literal(untracked)]);
+          }
+        }
         if (isOwnBranch) {
           await ask(root, ["switch", "--quiet", given.branch]);
           await ask(root, ["branch", "--delete", branch]);

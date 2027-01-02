@@ -59,7 +59,7 @@ export function WorkSheet(props: {
           onPress={() => sheet.close()}
         />
         <View
-          class={`w-full max-w-3xl self-center rounded-t-3xl bg-card/85 border-t border-white/50 dark:border-white/12 shadow-2xl flex-col ${
+          class={`w-full max-w-3xl self-center rounded-t-3xl bg-card/68 dark:bg-card/74 border-t border-white/50 dark:border-white/12 shadow-2xl flex-col ${
             artifactView() ? "h-11/12" : "max-h-11/12"
           }`}
           role="dialog"
@@ -114,7 +114,21 @@ export function WorkSheet(props: {
               </If>
               }>
               <If when={artifact()} else={<Note text={L(made() ? "workSheet.tooLong" : "workSheet.failed")} />}>
-                {(art) => <Artifact L={L} artifact={art} onNotice={props.onNotice} />}
+                {(art) => (
+                  <Artifact
+                    L={L}
+                    artifact={art}
+                    onNotice={props.onNotice}
+                    onFeedback={
+                      props.onSendComments
+                        ? (msg) => {
+                            props.onSendComments?.(msg);
+                            props.onNotice(L("artifactLoop.feedbackSent"));
+                          }
+                        : undefined
+                    }
+                  />
+                )}
               </If>
             </If>
           </If>
@@ -374,7 +388,12 @@ function LineCount(props: { lines: () => { added: number; removed: number } | un
   );
 }
 
-function Artifact(props: { L: Translate; artifact: () => ArtifactItem; onNotice: (msg: string) => void }) {
+function Artifact(props: {
+  L: Translate;
+  artifact: () => ArtifactItem;
+  onNotice: (msg: string) => void;
+  onFeedback?: (msg: string) => void;
+}) {
   const { L } = props;
   const canPreview = () => isPreviewableArtifact(props.artifact());
   const showsCode = signal(false);
@@ -423,7 +442,7 @@ function Artifact(props: { L: Translate; artifact: () => ArtifactItem; onNotice:
         </View>
       </View>
       <If when={canPreview() && !showsCode()} else={code()}>
-        <ArtifactPreview artifact={props.artifact} fallback={code} />
+        <ArtifactPreview artifact={props.artifact} onFeedback={props.onFeedback} fallback={code} />
       </If>
     </View>
   );

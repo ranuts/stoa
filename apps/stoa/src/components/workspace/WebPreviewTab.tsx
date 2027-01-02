@@ -9,8 +9,11 @@ import { Icon } from "../Icon";
 
 type PreviewViewport = "desktop" | "tablet" | "mobile";
 
-/** Security boundary: inline WebPreview only permits local loopback dev servers. */
-export function normalizeLocalPreviewUrl(raw: string): string | null {
+/** Stoa's own internal loopback ports that inline WebPreview must never load. */
+const STOA_INTERNAL_PREVIEW_PORTS = new Set([11435, 8178, 9222, 11434]);
+
+/** Security boundary: inline WebPreview only permits local loopback dev servers (never Stoa's own internal ports). */
+export function normalizeLocalPreviewUrl(raw: string, blockedPorts?: ReadonlySet<number>): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
@@ -18,10 +21,20 @@ export function normalizeLocalPreviewUrl(raw: string): string | null {
     const parsed = new URL(candidate);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     const host = parsed.hostname.toLowerCase();
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost")) {
-      return parsed.toString();
-    }
-    return null;
+    const isLoopback =
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".localhost");
+    if (!isLoopback) return null;
+    const portNum = parsed.port
+      ? Number.parseInt(parsed.port, 10)
+      : parsed.protocol === "https:"
+        ? 443
+        : 80;
+    if (STOA_INTERNAL_PREVIEW_PORTS.has(portNum) || blockedPorts?.has(portNum)) return null;
+    return parsed.toString();
   } catch {
     return null;
   }
@@ -93,11 +106,13 @@ export function WebPreviewTab(props: WebPreviewTabProps) {
     urlDraft.set(ok);
   };
 
-  const activeOrigin = () => {
+  const activeAllowedHosts = () => {
     try {
-      return activeUrl() ? new URL(activeUrl()).origin : undefined;
+      if (!activeUrl()) return [];
+      const h = new URL(activeUrl()).hostname.toLowerCase();
+      return h === "[::1]" ? ["::1", "[::1]"] : [h];
     } catch {
-      return undefined;
+      return [];
     }
   };
 
@@ -276,8 +291,8 @@ export function WebPreviewTab(props: WebPreviewTabProps) {
                   }}
                   class="flex-1 w-full"
                   src={activeUrl()}
-                  allowOrigin={activeOrigin()}
-                  allowNavigation={["localhost", "127.0.0.1", "::1", "*.localhost"]}
+                  allowNavigation={activeAllowedHosts()}
+                  incognito
                   onError={(e) => {
                     if (
                       e.code === "ERR_ACCESS_DENIED" ||

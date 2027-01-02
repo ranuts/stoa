@@ -145,7 +145,7 @@ function staysLocal(part: string): boolean {
 }
 
 const SENDS_FILES_RE = new RegExp(
-  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-[A-Za-z]*[TK]|--(?:upload-file|config)\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post-file|body-file|config)\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
+  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-[A-Za-z]*[TK]|--(?:upload-file|config)\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*[@$]|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]+["']?\\$[\\w{]|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$[\\w{]|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post-file|body-file|config)\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
 );
 
 const SENDS_FILES_QUICK_RE = /\b(?:curl|wget|scp|sftp|rsync|nc|ncat|netcat)\b/;
@@ -654,6 +654,34 @@ export function assessToolRisk(
       code: "unconfined_command",
       reason: "Starts apps or services that the sandbox does not confine",
     };
+  }
+  if (toolName === "sim__launch_app") {
+    return {
+      level: "high",
+      code: "unconfined_command",
+      reason: "Installs or launches apps or URLs on a simulator or connected device",
+    };
+  }
+  if (toolName.startsWith("sim__") && isMutatingTool(toolName)) {
+    try {
+      const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
+      const devId = String(parsed.deviceId ?? "").trim();
+      // Non-UUID, non-emulator-, non-avd: deviceId indicates a physical USB Android device
+      const looksPhysicalAndroid =
+        devId.length > 0 &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(devId) &&
+        !devId.startsWith("emulator-") &&
+        !devId.startsWith("avd:");
+      if (looksPhysicalAndroid) {
+        return {
+          level: "high",
+          code: "unconfined_command",
+          reason: "Controls a connected physical mobile device outside the sandbox",
+        };
+      }
+    } catch {
+      // ignore malformed args
+    }
   }
   if (isExternalTool(toolName) && isMutatingTool(toolName) && hasDestructiveName(toolName)) {
     return {

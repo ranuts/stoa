@@ -1,4 +1,4 @@
-import { decodeToolMediaResult, encodeToolMediaResult } from "@stoa/inference";
+import { decodeToolMediaResult, encodeToolMediaResult, isMediaCapableTool } from "@stoa/inference";
 import { formatApprovalDetail } from "./approvals";
 import {
   checkReadPathSecurity,
@@ -428,7 +428,9 @@ export async function executeSingleToolCall(
         const reason = toolErr instanceof Error ? toolErr.message : String(toolErr);
         rawOut = `Error running ${tc.name}: ${reason}${givenUp.signal.aborted ? `. ${MAY_HAVE_RUN}` : ""}`;
       }
-      const decodedMedia = decodeToolMediaResult(rawOut);
+      const decodedMedia = isMediaCapableTool(tc.name)
+        ? decodeToolMediaResult(rawOut)
+        : { text: rawOut, images: [] };
       const compactedText = await spillAndCompactToolOutput(
         tc.name,
         decodedMedia.text,

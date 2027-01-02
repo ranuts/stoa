@@ -260,7 +260,9 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   }
 
   function cycleVoiceLang() {
-    const order: SpeechLang[] = ["zh", "en", "ja", "ko", "auto"];
+    const order: SpeechLang[] = store.locale().startsWith("zh")
+      ? ["zh", "auto", "en", "ja", "ko"]
+      : ["en", "auto", "zh", "ja", "ko"];
     const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
     manualVoiceLang = next !== defaultSpeechLangForLocale(store.locale());
     voiceLang.set(next);
@@ -356,6 +358,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       const text = await io.transcribe(wav, {
         language: voiceLang(),
         backend: backend ?? undefined,
+        skipSilenceCheck: isRetry,
       });
       if (text) {
         store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text), threadId);

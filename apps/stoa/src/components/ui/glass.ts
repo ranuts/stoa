@@ -11,28 +11,37 @@ import { detectPlatform, isDesktopPlatform, type StoaPlatform } from "../../plat
  * platforms — keep them transparent or lightly tinted so Apple's specular
  * refraction and edge highlights stay clearly visible.
  */
-export const GLASS_CHROME_STYLE: ViewStyle = {
-  glassEffect: "regular",
-  backdropFilter: "blur(24px)",
-};
+/** True on platforms that natively render Apple/Android Liquid Glass. */
+export function isGlassPlatform(platform: StoaPlatform = detectPlatform()): boolean {
+  return platform === "macos" || platform === "ios" || platform === "android";
+}
+
+function glassStyle(style: ViewStyle, fallback: ViewStyle = {}): ViewStyle {
+  return isGlassPlatform() ? style : fallback;
+}
+
+export const GLASS_CHROME_STYLE: ViewStyle = glassStyle(
+  { glassEffect: "regular", backdropFilter: "blur(24px)" },
+  { backdropFilter: "blur(16px)" },
+);
 
 /** Elevated Liquid Glass material for floating popovers, menus, and sheets. */
-export const GLASS_POPOVER_STYLE: ViewStyle = {
-  glassEffect: "regular",
-  backdropFilter: "blur(28px)",
-};
+export const GLASS_POPOVER_STYLE: ViewStyle = glassStyle(
+  { glassEffect: "regular", backdropFilter: "blur(28px)" },
+  { backdropFilter: "blur(18px)" },
+);
 
 /** Interactive Liquid Glass pill (swells & highlights on press on macOS 27 / iOS 26 / Android 13+). */
-export const GLASS_PILL_STYLE: ViewStyle = {
-  glassEffect: "regular interactive",
-  backdropFilter: "blur(20px)",
-};
+export const GLASS_PILL_STYLE: ViewStyle = glassStyle(
+  { glassEffect: "regular interactive", backdropFilter: "blur(20px)" },
+  { backdropFilter: "blur(14px)" },
+);
 
 /** Clearer Liquid Glass variant for subtle top-bar chrome and status controls. */
-export const GLASS_CLEAR_STYLE: ViewStyle = {
-  glassEffect: "clear",
-  backdropFilter: "blur(18px)",
-};
+export const GLASS_CLEAR_STYLE: ViewStyle = glassStyle(
+  { glassEffect: "clear", backdropFilter: "blur(18px)" },
+  { backdropFilter: "blur(12px)" },
+);
 
 /** Native `nsh 0.12.0` physics spring curve for snappy macOS-like transitions. */
 export const SPRING_TRANSITION_STYLE: ViewStyle = {
@@ -43,11 +52,6 @@ export const SPRING_TRANSITION_STYLE: ViewStyle = {
 /** iOS UIBlurEffect material fallbacks paired with Liquid Glass on iOS < 26. */
 export const GLASS_MOBILE_BAR_IOS = { backdropMaterial: "regular" as const };
 export const GLASS_MOBILE_SHEET_IOS = { backdropMaterial: "thick" as const };
-
-/** True on platforms that natively render Apple/Android Liquid Glass. */
-export function isGlassPlatform(platform: StoaPlatform = detectPlatform()): boolean {
-  return platform === "macos" || platform === "ios" || platform === "android";
-}
 
 /**
  * Reactive hidden-titlebar insets (`left` for macOS traffic lights / left GTK,
@@ -61,7 +65,12 @@ export function titleBarInsets(win?: WindowRef | null): TitleBarArea {
   } catch {
     // Headless test runner without active native window
   }
-  return { height: 44, left: detectPlatform() === "macos" ? 78 : 0, right: 0 };
+  const plat = detectPlatform();
+  return {
+    height: 44,
+    left: plat === "macos" ? 78 : 0,
+    right: plat === "windows" ? 138 : plat === "linux" ? 96 : 0,
+  };
 }
 
 /**
@@ -130,7 +139,7 @@ export function glassMobileComposerClass(): string {
   return "rounded-3xl bg-card/75 dark:bg-card/80 border border-white/55 dark:border-white/15 shadow-md px-1.5 py-1.5";
 }
 
-/** Mobile Liquid Glass BottomSheet surface. */
+/** Mobile Liquid Glass BottomSheet surface (lighter fill so specular refraction stays visible). */
 export function glassMobileSheetClass(): string {
-  return "w-full rounded-t-3xl bg-card/82 dark:bg-card/88 border-t border-white/50 dark:border-white/12 shadow-2xl px-3 pt-2.5 flex-col gap-2";
+  return "w-full rounded-t-3xl bg-card/68 dark:bg-card/74 border-t border-white/50 dark:border-white/12 shadow-2xl px-3 pt-2.5 flex-col gap-2";
 }

@@ -23,8 +23,12 @@ function runExec(cmd: string, args: string[], timeoutMs = 2500): Promise<string 
  */
 export async function discoverGatewayDevPorts(): Promise<LocalDevPort[]> {
   if (process.platform === "win32") {
-    const out = await runExec("netstat.exe", ["-ano", "-p", "TCP"]);
-    return out ? parseNetstatListeningPorts(out) : [];
+    const [tcp4, tcp6] = await Promise.all([
+      runExec("netstat.exe", ["-ano", "-p", "TCP"]),
+      runExec("netstat.exe", ["-ano", "-p", "TCPv6"]),
+    ]);
+    const combined = [tcp4 ?? "", tcp6 ?? ""].join("\n");
+    return combined.trim() ? parseNetstatListeningPorts(combined) : [];
   }
   const lsof =
     (await runExec("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"])) ??

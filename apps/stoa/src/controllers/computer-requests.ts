@@ -26,6 +26,23 @@ export function createComputerRequests(opts: {
   // Reuse stable requestIds across retries of unconfirmed write commands
   const pendingRequestIds = new Map<string, string>();
 
+  const clearPendingFor = (about?: string) => {
+    if (!about) {
+      pendingRequestIds.clear();
+      return;
+    }
+    const marker = `:${about}:`;
+    for (const k of pendingRequestIds.keys()) {
+      if (k.includes(marker)) pendingRequestIds.delete(k);
+    }
+  };
+
+  effect(() => {
+    // Switching or unpairing desktop invalidates all previous unconfirmed write IDs
+    void store.remoteDesktop()?.url;
+    pendingRequestIds.clear();
+  });
+
   const forget = (about: string) =>
     batch(() => {
       store.awaitedReports.update((all) => all.filter((a) => a !== about));
@@ -43,7 +60,13 @@ export function createComputerRequests(opts: {
       command.type === "merge_copy" ||
       command.type === "discard_copy" ||
       command.type === "commit_work";
-    const key = `${cfg.url}:${about}:${command.type}`;
+    const discriminator =
+      command.type === "undo_work"
+        ? command.path ?? "*"
+        : command.type === "commit_work"
+          ? `${command.branch}:${command.opensPr ? "1" : "0"}:${command.indexToken ?? ""}:${command.message.slice(0, 64)}`
+          : "";
+    const key = `${cfg.url}:${about}:${command.type}:${discriminator}`;
     const withId = isWrite
       ? {
           ...command,
@@ -64,7 +87,10 @@ export function createComputerRequests(opts: {
         if (isWrite) pendingRequestIds.delete(key);
       })
       .catch((err) => {
-        if (store.remoteDesktop()?.url !== cfg.url) return;
+        if (store.remoteDesktop()?.url !== cfg.url) {
+          if (isWrite) pendingRequestIds.delete(key);
+          return;
+        }
         if (err instanceof UnconfirmedError && wasConnected) {
           // The report was faster
           if (!store.awaitedReports().includes(about)) {
@@ -88,7 +114,10 @@ export function createComputerRequests(opts: {
   for (const reports of [store.awaitedReports, store.unconfirmedReports]) {
     effect(() => {
       if (reports().length === 0) return;
-      const timer = setTimeout(() => reports.set([]), REPORT_TIMEOUT_MS);
+      const timer = setTimeout(() => {
+        for (const about of untracked(reports)) clearPendingFor(about);
+        reports.set([]);
+      }, REPORT_TIMEOUT_MS);
       cleanup(() => clearTimeout(timer));
     });
   }
@@ -125,6 +154,7 @@ export function createComputerRequests(opts: {
 
   return {
     ask,
+    clearPendingFor,
     openingId,
     listTerminal: (): void => {
       const cfg = store.remoteDesktop();

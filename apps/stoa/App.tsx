@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View, type PressEvent } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Storage, Text, View, windowSize, type PressEvent } from "nsh";
 import { Tooltip } from "nsh/base";
 import { Application, FileDialog, Window } from "nsh/desktop";
 import {
@@ -172,6 +172,29 @@ function App() {
   const resizingPane = signal<{ which: "sidebar" | "dock"; startX: number; startWidth: number } | null>(null);
   const extraWindows = signal<Array<{ id: string; sessionId: string }>>([]);
   let extraWindowSeq = 0;
+
+  // Hydrate persisted desktop split-pane widths
+  if (desktop) {
+    void Storage.getItem("stoa_pane_widths_v1")
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as { sidebar?: number; dock?: number };
+        if (typeof parsed.sidebar === "number" && Number.isFinite(parsed.sidebar)) {
+          sidebarWidth.set(Math.max(196, Math.min(360, Math.round(parsed.sidebar))));
+        }
+        if (typeof parsed.dock === "number" && Number.isFinite(parsed.dock)) {
+          dockWidth.set(Math.max(320, Math.min(680, Math.round(parsed.dock))));
+        }
+      })
+      .catch(() => undefined);
+  }
+  const persistPaneWidths = () => {
+    if (!desktop) return;
+    void Storage.setItem(
+      "stoa_pane_widths_v1",
+      JSON.stringify({ sidebar: sidebarWidth(), dock: dockWidth() }),
+    ).catch(() => undefined);
+  };
 
   effect(() => {
     const activeId = store.activeSessionId();
@@ -662,6 +685,7 @@ function App() {
     },
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text, sessionId) => void sendPrompt(text, sessionId, []),
+    onReportSettled: (about) => computer.clearPendingFor(about),
     onLaunched: () => void turns.startWaiting(),
     cancelPendingPrompts,
     onPairDeepLink: (raw) => void remoteBridge.pairDesktopFromDeepLink(raw),
@@ -1818,6 +1842,7 @@ function App() {
                   e.translation.x > 64 &&
                   Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
                 ) {
+                  store.activePopover.set(null);
                   store.sidebarOpen.set(true);
                 }
               }
@@ -2124,6 +2149,7 @@ function App() {
           engineOnline={() => store.status().state === "online"}
           isCloudRoute={() => store.routeTarget() === "cloud"}
           modelLabel={store.currentModelDisplay}
+          windowOpen={() => mainWindowOpen()}
           onOpenChanges={() =>
             batch(() => {
               store.rightDockTab.set("changes");
@@ -2235,15 +2261,30 @@ function App() {
             const drag = resizingPane();
             if (!drag) return;
             const dx = e.pagePosition.x - drag.startX;
+            const winW = windowSize().width || 1120;
+            const minCenter = 360;
             if (drag.which === "sidebar") {
-              sidebarWidth.set(Math.max(196, Math.min(360, Math.round(drag.startWidth + dx))));
+              const other = store.workspacePanelOpen() ? dockWidth() : 0;
+              const maxSide = Math.max(196, Math.min(360, winW - other - minCenter));
+              sidebarWidth.set(Math.max(196, Math.min(maxSide, Math.round(drag.startWidth + dx))));
             } else {
-              dockWidth.set(Math.max(320, Math.min(680, Math.round(drag.startWidth - dx))));
+              const other = store.sidebarOpen() ? sidebarWidth() : 0;
+              const maxDock = Math.max(320, Math.min(680, winW - other - minCenter));
+              dockWidth.set(Math.max(320, Math.min(maxDock, Math.round(drag.startWidth - dx))));
             }
           }}
-          onMouseUp={() => resizingPane.set(null)}
-          onPressUp={() => resizingPane.set(null)}
-          onMouseLeave={() => resizingPane.set(null)}
+          onMouseUp={() => {
+            resizingPane.set(null);
+            persistPaneWidths();
+          }}
+          onPressUp={() => {
+            resizingPane.set(null);
+            persistPaneWidths();
+          }}
+          onMouseLeave={() => {
+            resizingPane.set(null);
+            persistPaneWidths();
+          }}
         />
       </If>
 
@@ -2271,9 +2312,25 @@ function App() {
               }}
               onSendPrompt={(text, threadId) => void sendPrompt(text, threadId, [])}
               onAbort={(threadId) => abortTurn(threadId)}
-              onClose={() =>
-                extraWindows.update((list) => list.filter((w) => w.id !== win().id))
-              }
+              onLookAtWork={(sid, mid) => void replyActions.look(sid, mid)}
+              onCommitWork={async (sid, mid, wanted) => {
+                const { text, isFailure } = await replyActions.commit(sid, mid, wanted);
+                showNotice(text, isFailure);
+              }}
+              onClose={() => {
+                const closingSessionId = win().sessionId;
+                extraWindows.update((list) => list.filter((w) => w.id !== win().id));
+                // Prune auto-created empty thread left behind by closing a secondary window
+                const closing = store.sessions().find((s) => s.id === closingSessionId);
+                if (
+                  closing &&
+                  closing.messages.length === 0 &&
+                  closing.id !== store.activeSessionId() &&
+                  store.sessions().length > 1
+                ) {
+                  store.sessions.update((all) => all.filter((s) => s.id !== closingSessionId));
+                }
+              }}
             />
           )}
         </Each>

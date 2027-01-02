@@ -14,7 +14,7 @@ import {
   modPow,
   RfbError,
 } from "./rfb-client.ts";
-import { parseMacPort5900Listeners } from "./screen.ts";
+import { parseMacPort5900Listeners } from "./port5900.ts";
 
 describe("RFB crypto & encoding helpers", () => {
   test("modPow & big-endian integer conversions round-trip", () => {

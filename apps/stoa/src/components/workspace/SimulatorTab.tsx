@@ -101,7 +101,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
       if (cancelled || inFlight) return;
       inFlight = true;
       try {
-        await captureSimulatorScreenshot(devId).catch(() => undefined);
+        await captureSimulatorScreenshot(devId, { background: true }).catch(() => undefined);
       } finally {
         inFlight = false;
       }
@@ -164,12 +164,29 @@ export function SimulatorTab(props: SimulatorTabProps) {
       });
   };
 
+  const pendingInteractionTimers = new Set<ReturnType<typeof setTimeout>>();
+  effect(() => {
+    void activeBootedId();
+    for (const t of pendingInteractionTimers) clearTimeout(t);
+    pendingInteractionTimers.clear();
+    cleanup(() => {
+      for (const t of pendingInteractionTimers) clearTimeout(t);
+      pendingInteractionTimers.clear();
+    });
+  });
+
   const runInteraction = (fn: () => Promise<unknown>) => {
     const dev = activeDevice();
     if (!dev || dev.state !== "booted") return;
+    const targetId = dev.id;
     void fn()
       .then(() => {
-        setTimeout(() => void captureSimulatorScreenshot(dev.id).catch(() => undefined), 280);
+        const timer = setTimeout(() => {
+          pendingInteractionTimers.delete(timer);
+          if (activeDevice()?.id !== targetId) return;
+          void captureSimulatorScreenshot(targetId, { background: true }).catch(() => undefined);
+        }, 280);
+        pendingInteractionTimers.add(timer);
       })
       .catch((err) => {
         props.onNotice(err instanceof Error ? err.message : String(err), true);
@@ -403,7 +420,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
                 onPress={handleCanvasPress}
               >
                 <Image
-                  src={simulatorFrame()!.dataUrl}
+                  src={matchingFrame()?.dataUrl ?? ""}
                   style={{ width: canvasBox().w, height: canvasBox().h }}
                 />
                 {/* Crisp Tap Location Ring */}

@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, Text, untracked, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { listLocalDevPorts, type LocalDevPort } from "../../dev-ports";
 import { readGitWorkspaceSummary, type GitWorkspaceSummary } from "../../git-summary";
@@ -16,6 +16,7 @@ export interface StatusStripProps {
   engineOnline: () => boolean;
   isCloudRoute: () => boolean;
   modelLabel: () => string;
+  windowOpen?: () => boolean;
   onOpenChanges: () => void;
   onOpenPreview: () => void;
   onOpenTerminal: () => void;
@@ -35,23 +36,39 @@ export function StatusStrip(props: StatusStripProps) {
   const gitSummary = signal<GitWorkspaceSummary | null>(null);
   const devPorts = signal<LocalDevPort[]>([]);
   const mac = detectPlatform() === "macos";
+  let telemetrySeq = 0;
 
   const refreshTelemetry = (force = false) => {
-    const dir = props.workspaceDir().trim();
+    const seq = ++telemetrySeq;
+    const dir = untracked(props.workspaceDir).trim();
     if (dir) {
-      void readGitWorkspaceSummary(dir, { force }).then((res) => gitSummary.set(res));
+      void readGitWorkspaceSummary(dir, { force }).then((res) => {
+        if (seq === telemetrySeq && untracked(props.workspaceDir).trim() === dir) {
+          gitSummary.set(res);
+        }
+      });
     } else {
       gitSummary.set(null);
     }
-    void listLocalDevPorts().then((list) => devPorts.set(list)).catch(() => undefined);
+    void listLocalDevPorts({ force })
+      .then((list) => {
+        if (seq === telemetrySeq) devPorts.set(list);
+      })
+      .catch(() => undefined);
   };
 
-  // Refresh when workspaceDir changes or a turn finishes (runningCount drops)
+  // Refresh when workspaceDir changes or a turn finishes; pause polling when backgrounded or tray-hidden
   effect(() => {
     props.workspaceDir();
     props.runningCount();
+    const active = lifecycle() === "active" && (props.windowOpen ? props.windowOpen() : true);
+    if (!active) return;
     refreshTelemetry(false);
-    const timer = setInterval(() => refreshTelemetry(false), 18_000);
+    const timer = setInterval(() => {
+      if (untracked(lifecycle) !== "active") return;
+      if (props.windowOpen && !untracked(props.windowOpen)) return;
+      refreshTelemetry(false);
+    }, 18_000);
     cleanup(() => clearInterval(timer));
   });
 

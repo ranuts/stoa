@@ -51,25 +51,47 @@ function isExcluded(port: number, proc: string): boolean {
   return EXCLUDED_PROCS.has(lower);
 }
 
-function classifyBindHost(host: string): "loopback" | "wildcard" | null {
+function classifyBindHost(host: string): { scope: "loopback" | "wildcard"; ipv6Only: boolean } | null {
   const h = host.replace(/^\[|\]$/g, "").trim().toLowerCase();
-  if (h === "127.0.0.1" || h === "::1" || h === "localhost") return "loopback";
-  if (h === "*" || h === "0.0.0.0" || h === "::") return "wildcard";
+  if (h === "127.0.0.1" || h === "localhost") return { scope: "loopback", ipv6Only: false };
+  if (h === "::1") return { scope: "loopback", ipv6Only: true };
+  if (h === "*" || h === "0.0.0.0") return { scope: "wildcard", ipv6Only: false };
+  if (h === "::") return { scope: "wildcard", ipv6Only: true };
   return null;
 }
 
-function dedupeAndSort(entries: LocalDevPort[], maxItems: number): LocalDevPort[] {
-  const byPort = new Map<number, LocalDevPort>();
+function previewUrlFor(port: number, ipv6Only: boolean): string {
+  return ipv6Only ? `http://[::1]:${port}` : `http://127.0.0.1:${port}`;
+}
+
+interface InternalDevPort extends LocalDevPort {
+  _ipv6Only?: boolean;
+}
+
+function dedupeAndSort(entries: InternalDevPort[], maxItems: number): LocalDevPort[] {
+  const byPort = new Map<number, InternalDevPort>();
   for (const item of entries) {
     const existing = byPort.get(item.port);
-    // Prefer wildcard scope when the same port listens on both IPv4/IPv6
-    if (!existing || (existing.scope === "loopback" && item.scope === "wildcard")) {
+    if (!existing) {
       byPort.set(item.port, item);
+      continue;
     }
+    const ipv6Only = Boolean(existing._ipv6Only && item._ipv6Only);
+    const scope =
+      existing.scope === "wildcard" || item.scope === "wildcard" ? "wildcard" : "loopback";
+    byPort.set(item.port, {
+      port: item.port,
+      pid: existing.pid || item.pid,
+      process: existing.process !== "server" ? existing.process : item.process,
+      scope,
+      url: previewUrlFor(item.port, ipv6Only),
+      _ipv6Only: ipv6Only,
+    });
   }
   return [...byPort.values()]
     .sort((a, b) => a.port - b.port)
-    .slice(0, maxItems);
+    .slice(0, maxItems)
+    .map(({ _ipv6Only: _, ...clean }) => clean);
 }
 
 /**
@@ -80,7 +102,7 @@ export function parseLsofListeningPorts(
   stdout: string,
   opts?: { includeSystem?: boolean; maxItems?: number },
 ): LocalDevPort[] {
-  const out: LocalDevPort[] = [];
+  const out: InternalDevPort[] = [];
   let curPid = 0;
   let curProc = "";
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -98,15 +120,16 @@ export function parseLsofListeningPorts(
       const host = val.slice(0, colonAt);
       const port = Number(val.slice(colonAt + 1));
       if (!Number.isInteger(port) || port <= 0) continue;
-      const scope = classifyBindHost(host);
-      if (!scope) continue;
+      const bind = classifyBindHost(host);
+      if (!bind) continue;
       if (!opts?.includeSystem && isExcluded(port, curProc)) continue;
       out.push({
         port,
         pid: curPid,
         process: curProc || "server",
-        scope,
-        url: `http://127.0.0.1:${port}`,
+        scope: bind.scope,
+        url: previewUrlFor(port, bind.ipv6Only),
+        _ipv6Only: bind.ipv6Only,
       });
     }
   }
@@ -120,7 +143,7 @@ export function parseSsListeningPorts(
   stdout: string,
   opts?: { includeSystem?: boolean; maxItems?: number },
 ): LocalDevPort[] {
-  const out: LocalDevPort[] = [];
+  const out: InternalDevPort[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -131,8 +154,8 @@ export function parseSsListeningPorts(
     const host = localAddr.slice(0, colonAt);
     const port = Number(localAddr.slice(colonAt + 1));
     if (!Number.isInteger(port) || port <= 0) continue;
-    const scope = classifyBindHost(host);
-    if (!scope) continue;
+    const bind = classifyBindHost(host);
+    if (!bind) continue;
     const procMatch = /users:\(\("([^"]+)",pid=(\d+)/.exec(line);
     const proc = procMatch?.[1] ?? "server";
     const pid = Number(procMatch?.[2] ?? 0) || 0;
@@ -141,26 +164,34 @@ export function parseSsListeningPorts(
       port,
       pid,
       process: proc,
-      scope,
-      url: `http://127.0.0.1:${port}`,
+      scope: bind.scope,
+      url: previewUrlFor(port, bind.ipv6Only),
+      _ipv6Only: bind.ipv6Only,
     });
   }
   return dedupeAndSort(out, opts?.maxItems ?? 24);
 }
 
 /**
- * Parses Windows `netstat -ano -p TCP` output (`LISTENING` lines).
+ * Parses Windows `netstat -ano` (`-p TCP` and/or `-p TCPv6`) listening lines.
+ * Supports both English `"LISTENING"` and localized Windows states when foreign address is `0.0.0.0:0` or `[::]:0`.
  */
 export function parseNetstatListeningPorts(
   stdout: string,
   opts?: { includeSystem?: boolean; maxItems?: number },
 ): LocalDevPort[] {
-  const out: LocalDevPort[] = [];
+  const out: InternalDevPort[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line.startsWith("TCP")) continue;
     const cols = line.split(/\s+/);
-    if (cols.length < 5 || cols[3] !== "LISTENING") continue;
+    if (cols.length < 5) continue;
+    const foreignAddr = cols[2] ?? "";
+    const stateCol = cols[3] ?? "";
+    const isListen =
+      stateCol === "LISTENING" ||
+      ((foreignAddr === "0.0.0.0:0" || foreignAddr === "[::]:0") && !/^(ESTABLISHED|TIME_WAIT|CLOSE_WAIT|FIN_WAIT|SYN_|LAST_ACK)/i.test(stateCol));
+    if (!isListen) continue;
     const localAddr = cols[1] ?? "";
     const colonAt = localAddr.lastIndexOf(":");
     if (colonAt <= 0) continue;
@@ -168,15 +199,16 @@ export function parseNetstatListeningPorts(
     const port = Number(localAddr.slice(colonAt + 1));
     const pid = Number(cols[4]) || 0;
     if (!Number.isInteger(port) || port <= 0) continue;
-    const scope = classifyBindHost(host);
-    if (!scope) continue;
+    const bind = classifyBindHost(host);
+    if (!bind) continue;
     if (!opts?.includeSystem && isExcluded(port, "tcp")) continue;
     out.push({
       port,
       pid,
       process: `pid:${pid}`,
-      scope,
-      url: `http://127.0.0.1:${port}`,
+      scope: bind.scope,
+      url: previewUrlFor(port, bind.ipv6Only),
+      _ipv6Only: bind.ipv6Only,
     });
   }
   return dedupeAndSort(out, opts?.maxItems ?? 24);

@@ -18,14 +18,18 @@ interface TerminalEntry {
 
 const MAX_ENTRIES = 30;
 const MAX_OUTPUT_CHARS = 24_000;
-const ANSI_ESCAPE_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+/** Strips CSI, single-char ESC, and OSC (`\x1B]...\x07` or `\x1B]...\x1B\\`) terminal escapes. */
+const ANSI_ESCAPE_RE = /\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
 const QUICK_PRESETS =
   detectPlatform() === "windows"
     ? (["git status -sb", "bun test", "dir"] as const)
     : (["git status -sb", "bun test", "ls -la"] as const);
 
-function stripAnsi(raw: string): string {
-  return raw.replace(ANSI_ESCAPE_RE, "");
+export function stripTerminalAnsi(raw: string): string {
+  // Strip ANSI/OSC escapes and collapse carriage-return progress overwrites on a line
+  const cleaned = raw.replace(ANSI_ESCAPE_RE, "");
+  const crIdx = cleaned.lastIndexOf("\r");
+  return crIdx >= 0 ? cleaned.slice(crIdx + 1) : cleaned;
 }
 
 function appendBounded(prev: string, chunk: string): string {
@@ -54,8 +58,29 @@ export function TerminalTab(props: TerminalTabProps) {
   const historyCursor = signal(-1);
   let activeChild: ChildProcess | null = null;
   let seq = 0;
+  let runGen = 0;
+  let disposed = false;
+  let pendingChunks: string[] = [];
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingEntryId: string | null = null;
+
+  const flushPendingOutput = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (pendingChunks.length === 0 || !pendingEntryId) return;
+    const id = pendingEntryId;
+    const merged = pendingChunks.join("\n");
+    pendingChunks = [];
+    entries.update((list) =>
+      list.map((e) => (e.id === id ? { ...e, output: appendBounded(e.output, merged) } : e)),
+    );
+  };
 
   const stopRunning = () => {
+    runGen++;
+    flushPendingOutput();
     const child = activeChild;
     activeChild = null;
     if (child) {
@@ -78,13 +103,17 @@ export function TerminalTab(props: TerminalTabProps) {
     }
   };
 
-  cleanup(stopRunning);
+  cleanup(() => {
+    disposed = true;
+    stopRunning();
+  });
 
   const runCommand = async (rawCmd: string) => {
     const cmd = rawCmd.trim();
     if (!cmd) return;
-    if (activeChild) stopRunning();
+    if (activeChild || runningId() !== null) stopRunning();
 
+    const myGen = ++runGen;
     const cwd = props.rootDir().trim() || safeHomedir();
     const id = `term-${Date.now()}-${++seq}`;
     const startedAt = Date.now();
@@ -100,6 +129,9 @@ export function TerminalTab(props: TerminalTabProps) {
 
     const plat = detectPlatform();
     const envArgs = plat === "windows" ? [] : await userProgramEnv().catch(() => []);
+    // Guard against rapid re-submit, stop, or unmount during async userProgramEnv()
+    if (disposed || myGen !== runGen) return;
+
     let child: ChildProcess;
     try {
       child =
@@ -108,7 +140,7 @@ export function TerminalTab(props: TerminalTabProps) {
           : spawn("/usr/bin/env", [...envArgs, "sh", "-c", cmd], { cwd, lines: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      runningId.set(null);
+      if (runningId() === id) runningId.set(null);
       entries.update((list) =>
         list.map((e) =>
           e.id === id ? { ...e, output: msg, exitCode: 1, durationMs: Date.now() - startedAt } : e,
@@ -117,18 +149,26 @@ export function TerminalTab(props: TerminalTabProps) {
       return;
     }
 
+    if (disposed || myGen !== runGen) {
+      try { child.kill(); } catch {}
+      return;
+    }
     activeChild = child;
 
     const pushLine = (line: string) => {
-      const cleaned = stripAnsi(line);
-      entries.update((list) =>
-        list.map((e) => (e.id === id ? { ...e, output: appendBounded(e.output, cleaned) } : e)),
-      );
+      const cleaned = stripTerminalAnsi(line);
+      if (pendingEntryId && pendingEntryId !== id) flushPendingOutput();
+      pendingEntryId = id;
+      pendingChunks.push(cleaned);
+      if (!flushTimer) {
+        flushTimer = setTimeout(flushPendingOutput, 60);
+      }
     };
 
     child.on("stdout", pushLine);
     child.on("stderr", pushLine);
     child.on("exit", (res) => {
+      if (pendingEntryId === id) flushPendingOutput();
       if (activeChild === child) activeChild = null;
       if (runningId() === id) runningId.set(null);
       const exitCode =

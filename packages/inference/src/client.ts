@@ -527,9 +527,18 @@ function joinUserTurns(history: ChatMessage[]): ChatMessage[] {
 const CACHED = { cache_control: { type: "ephemeral" } } as const;
 
 function withCacheMark(message: Record<string, unknown>): Record<string, unknown> {
-  return typeof message.content === "string" && message.content
-    ? { ...message, content: [{ type: "text", text: message.content, ...CACHED }] }
-    : message;
+  if (typeof message.content === "string" && message.content) {
+    return { ...message, content: [{ type: "text", text: message.content, ...CACHED }] };
+  }
+  if (Array.isArray(message.content) && message.content.length > 0) {
+    const blocks = message.content.slice();
+    const last = blocks[blocks.length - 1];
+    if (last && typeof last === "object") {
+      blocks[blocks.length - 1] = { ...(last as Record<string, unknown>), ...CACHED };
+      return { ...message, content: blocks };
+    }
+  }
+  return message;
 }
 
 export function isAnthropicEndpoint(baseUrl: string, protocol?: ProviderProtocol): boolean {
@@ -549,9 +558,13 @@ function buildAnthropicMessagesUrl(baseUrl: string): string {
 }
 
 function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string } | null {
-  const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  const m = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/i);
   if (!m) return null;
-  return { mediaType: m[1], data: m[2] };
+  let mediaType = m[1].trim().toLowerCase();
+  if (mediaType === "image/jpg") mediaType = "image/jpeg";
+  const data = m[2].replace(/\s+/g, "");
+  if (!data) return null;
+  return { mediaType, data };
 }
 
 function sanitizeJsonValue(val: unknown): unknown {
@@ -1139,12 +1152,20 @@ function declinedIn(
   payload: Record<string, unknown>,
   known: Set<DeclinedParam>,
 ): DeclinedParam | undefined {
+  if (isContextOverflowError(errorBody)) return undefined;
   if (
     payload.max_tokens !== undefined &&
     !known.has("max_tokens") &&
     errorBody.includes("max_completion_tokens")
   ) {
     return "max_tokens";
+  }
+  if (
+    !/(?:unknown|unsupported|unexpected|unrecognized|deprecated|not\s+(?:allowed|supported|valid|permitted)|only\s+the\s+default|only\s+[\d.]+\s+is\s+(?:allowed|supported)|invalid\b|extra_forbidden|additional\s+properties|cannot\s+be\s+set|(?:does|do)\s+not\s+support)/i.test(
+      errorBody,
+    )
+  ) {
+    return undefined;
   }
   return (
     [

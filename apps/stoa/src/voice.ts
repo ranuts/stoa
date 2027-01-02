@@ -674,7 +674,7 @@ async function isSilentPcmWav(wavPath: string): Promise<boolean> {
       const abs = sample < 0 ? -sample : sample;
       if (abs > peak) {
         peak = abs;
-        if (peak >= 160) return false;
+        if (peak >= 48) return false;
       }
     }
     return true;
@@ -686,11 +686,11 @@ async function isSilentPcmWav(wavPath: string): Promise<boolean> {
 /** The text of a recording, empty when nobody spoke in it. */
 export async function transcribeAudioFile(
   wavPath: string,
-  opts?: { language?: SpeechLang; backend?: SttBackendResolution },
+  opts?: { language?: SpeechLang; backend?: SttBackendResolution; skipSilenceCheck?: boolean },
 ): Promise<string> {
   const lang = opts?.language ?? "auto";
   const backend = opts?.backend;
-  if (await isSilentPcmWav(wavPath)) return "";
+  if (!opts?.skipSilenceCheck && (await isSilentPcmWav(wavPath))) return "";
 
   const curlFileFormArg = (p: string) =>
     `file=@"${p.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;

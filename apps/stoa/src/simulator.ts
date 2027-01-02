@@ -3,8 +3,78 @@ import { batch, signal, untracked } from "nsh";
 import process, { run, spawn } from "process";
 import { encodeToolMediaResult } from "@stoa/inference";
 import { makeDataUrl } from "./images";
-import { detectPlatform, safeHomedir } from "./platform";
+import { detectPlatform, safeHomedir, windowsPsExec } from "./platform";
 import type { OpenAIToolDef } from "./types";
+
+/** POSIX single-quote wrapper for arguments evaluated by `adb shell`'s `/system/bin/sh -c`. */
+export function posixSingleQuote(val: string): string {
+  return `'${val.replaceAll("'", "'\\''")}'`;
+}
+
+/** Validates an iOS bundle ID / Android package name before passing to simctl or adb. */
+export function validateSimBundleId(raw: string): string {
+  const clean = raw.trim();
+  if (!/^[A-Za-z][A-Za-z0-9_.-]{0,255}$/.test(clean)) {
+    throw new Error(`Invalid bundle/package ID "${clean}"`);
+  }
+  return clean;
+}
+
+/** Validates a URL or deep link before passing to `simctl openurl` or `adb shell am start`. */
+export function validateSimUrl(raw: string): string {
+  const clean = raw.trim();
+  if (!clean || /[\s\0-\x1f\x7f]/.test(clean)) {
+    throw new Error("Simulator URL must not contain whitespace or control characters.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error(`Invalid simulator URL "${clean}"`);
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto === "javascript:" || proto === "file:" || proto === "data:" || proto === "vbscript:") {
+    throw new Error(`Unsupported simulator URL scheme "${proto}"`);
+  }
+  return clean;
+}
+
+/** Validates a local app bundle/APK path before passing to `simctl install` or `adb install`. */
+export function validateSimAppPath(raw: string): string {
+  const clean = raw.trim();
+  if (!clean || clean.startsWith("-") || /[\0\r\n]/.test(clean)) {
+    throw new Error("Invalid simulator app path.");
+  }
+  if (!/\.(?:app|apk|ipa)$/i.test(clean)) {
+    throw new Error("Simulator appPath must point to a .app, .apk, or .ipa bundle.");
+  }
+  return clean;
+}
+
+/**
+ * Normalizes a point expressed in either 0..1 normalized space OR preview-image pixel
+ * space (e.g. 443x960 on macOS) and projects it to exact native device pixels for ADB.
+ */
+export function scalePreviewPointToNative(
+  x: number,
+  y: number,
+  previewW: number,
+  previewH: number,
+  nativeW = previewW,
+  nativeH = previewH,
+): { nx: number; ny: number; px: number; py: number } {
+  const baseW = previewW > 0 ? previewW : nativeW;
+  const baseH = previewH > 0 ? previewH : nativeH;
+  const pt = normalizeSimPoint(x, y, baseW, baseH);
+  const nw = nativeW > 0 ? nativeW : baseW;
+  const nh = nativeH > 0 ? nativeH : baseH;
+  return {
+    nx: pt.nx,
+    ny: pt.ny,
+    px: Math.round(pt.nx * nw),
+    py: Math.round(pt.ny * nh),
+  };
+}
 
 export type SimPlatform = "ios" | "android";
 
@@ -297,13 +367,17 @@ export function formatUiElementsForLlm(elements: SimUiElement[], device: SimDevi
 }
 
 /**
- * Routes non-allowlisted binaries through `/usr/bin/env` (Unix) or `cmd.exe`
- * (Windows) so packaged NSH builds work immediately via OTA even on older
- * native binaries whose `nsh.json` lacks `/usr/bin/xcrun`, `sips`, or `adb`.
+ * Routes non-allowlisted binaries through `/usr/bin/env` (Unix) or PowerShell
+ * single-quoted exec (Windows) so packaged NSH builds work safely via OTA without
+ * `cmd.exe /c` metacharacter injection.
  */
 function toSimExec(bin: string, args: string[]): { cmd: string; args: string[] } {
   if (detectPlatform() === "windows") {
-    return { cmd: "cmd.exe", args: ["/c", bin, ...args] };
+    const lower = bin.toLowerCase();
+    if (lower === "adb.exe" || lower === "emulator.exe" || lower === "ffmpeg.exe") {
+      return { cmd: bin, args };
+    }
+    return windowsPsExec(bin, args);
   }
   if (bin === "/usr/bin/osascript" || bin === "/usr/bin/open" || bin === "/usr/bin/env") {
     return { cmd: bin, args };
@@ -519,6 +593,11 @@ export async function bootSimulatorDevice(deviceId?: string, signal?: AbortSigna
     if (!emuBin || !adb || !target.avdName) {
       throw new Error("Android `emulator` binary or AVD name not available.");
     }
+    const preBootAndroidIds = new Set(
+      untracked(simulatorDevices)
+        .filter((d) => d.platform === "android" && d.state === "booted")
+        .map((d) => d.id),
+    );
     let emuExited = false;
     let emuStderr = "";
     const child = spawnSim(emuBin, ["-avd", target.avdName, "-no-snapshot-save"], { lines: true });
@@ -529,21 +608,51 @@ export async function bootSimulatorDevice(deviceId?: string, signal?: AbortSigna
     child.on("exit", () => {
       emuExited = true;
     });
+    const killEmu = () => {
+      if (!emuExited) {
+        try { child.kill(); } catch {}
+      }
+    };
     const deadline = Date.now() + 45_000;
-    while (Date.now() < deadline) {
-      if (signal?.aborted) throw new Error("Aborted");
-      if (emuExited) {
-        throw new Error(emuStderr.trim() || `Android emulator "${target.name}" exited during boot.`);
+    try {
+      while (Date.now() < deadline) {
+        if (signal?.aborted) {
+          killEmu();
+          throw new Error("Aborted");
+        }
+        if (emuExited) {
+          throw new Error(emuStderr.trim() || `Android emulator "${target.name}" exited during boot.`);
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+        const refreshed = await listSimulatorDevices();
+        const candidate =
+          refreshed.find(
+            (d) => d.platform === "android" && d.state === "booted" && !preBootAndroidIds.has(d.id),
+          ) ??
+          refreshed.find(
+            (d) =>
+              d.platform === "android" &&
+              d.state === "booted" &&
+              d.name.toLowerCase() === target.name.toLowerCase(),
+          );
+        if (candidate) {
+          const ready = await runSim(
+            adb,
+            ["-s", candidate.id, "shell", "getprop", "sys.boot_completed"],
+            { timeoutMs: 3000 },
+          ).catch(() => null);
+          if (ready && ready.code === 0 && ready.stdout.trim() === "1") {
+            simulatorActiveDeviceId.set(candidate.id);
+            return candidate;
+          }
+        }
       }
-      await new Promise((r) => setTimeout(r, 1500));
-      const refreshed = await listSimulatorDevices();
-      const booted = refreshed.find((d) => d.platform === "android" && d.state === "booted");
-      if (booted) {
-        simulatorActiveDeviceId.set(booted.id);
-        return booted;
-      }
+      killEmu();
+      throw new Error(`Timed out waiting for Android emulator "${target.name}" to boot.`);
+    } catch (bootErr) {
+      if (signal?.aborted) killEmu();
+      throw bootErr;
     }
-    throw new Error(`Timed out waiting for Android emulator "${target.name}" to boot.`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     simulatorLastError.set(msg);
@@ -553,13 +662,27 @@ export async function bootSimulatorDevice(deviceId?: string, signal?: AbortSigna
   }
 }
 
-/** Captures a compressed screenshot (max 960px JPEG on macOS) and updates live WYSIWYG state. */
-export async function captureSimulatorScreenshot(deviceId?: string): Promise<SimFrame> {
-  const target = await resolveTargetDevice(deviceId, true, true);
+let captureSeq = 0;
+
+/** Captures a compressed screenshot (max 960px JPEG) and updates live WYSIWYG state. */
+export async function captureSimulatorScreenshot(
+  deviceId?: string,
+  opts?: { background?: boolean },
+): Promise<SimFrame> {
+  const mySeq = ++captureSeq;
+  let target: SimDevice;
+  if (opts?.background && deviceId) {
+    const existing = untracked(simulatorDevices).find((d) => d.id === deviceId && d.state === "booted");
+    target = existing ?? (await resolveTargetDevice(deviceId, true, true));
+  } else {
+    target = await resolveTargetDevice(deviceId, true, true);
+  }
   const dir = await simTempDir();
   const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const rawPng = `${dir}/sim-${stamp}.png`;
   const outJpg = `${dir}/sim-${stamp}.jpg`;
+  let androidAdb: string | null = null;
+  let androidRemoteTmp: string | null = null;
   try {
     if (target.platform === "ios") {
       const cap = await runSim(
@@ -573,17 +696,17 @@ export async function captureSimulatorScreenshot(deviceId?: string): Promise<Sim
     } else {
       const adb = await findAdbBinary();
       if (!adb) throw new Error("`adb` binary not found.");
-      const remoteTmp = `/data/local/tmp/stoa_cap_${stamp}.png`;
-      const cap = await runSim(adb, ["-s", target.id, "shell", "screencap", "-p", remoteTmp], {
+      androidAdb = adb;
+      androidRemoteTmp = `/data/local/tmp/stoa_cap_${stamp}.png`;
+      const cap = await runSim(adb, ["-s", target.id, "shell", "screencap", "-p", androidRemoteTmp], {
         timeoutMs: 10_000,
       });
       if (cap.code !== 0) throw new Error(cap.stderr.trim() || "adb screencap failed");
-      const pull = await runSim(adb, ["-s", target.id, "pull", remoteTmp, rawPng], { timeoutMs: 10_000 });
-      void runSim(adb, ["-s", target.id, "shell", "rm", "-f", remoteTmp], { timeoutMs: 3000 }).catch(() => undefined);
+      const pull = await runSim(adb, ["-s", target.id, "pull", androidRemoteTmp, rawPng], { timeoutMs: 10_000 });
       if (pull.code !== 0) throw new Error(pull.stderr.trim() || "adb pull screenshot failed");
     }
 
-    // Measure native device pixels BEFORE macOS sips downscaling so Android taps land at exact native coords
+    // Measure native device pixels BEFORE downscaling so Android taps land at exact native coords
     const rawBytes = await fs.readFile(rawPng);
     const nativeDims = readImageDimensions(rawBytes);
 
@@ -596,6 +719,29 @@ export async function captureSimulatorScreenshot(deviceId?: string): Promise<Sim
         { timeoutMs: 5000 },
       ).catch(() => null);
       if (sips && sips.code === 0 && (await fs.exists(outJpg).catch(() => false))) {
+        bytes = await fs.readFile(outJpg);
+        mime = "image/jpeg";
+      }
+    } else {
+      // Cross-platform resize/JPEG fallback via ffmpeg (already in nsh.json) to avoid 4MB+ raw PNG bloat
+      const ffmpegBin = detectPlatform() === "windows" ? "ffmpeg.exe" : "ffmpeg";
+      const ff = await runSim(
+        ffmpegBin,
+        [
+          "-y",
+          "-loglevel",
+          "error",
+          "-i",
+          rawPng,
+          "-vf",
+          "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease",
+          "-q:v",
+          "6",
+          outJpg,
+        ],
+        { timeoutMs: 5000 },
+      ).catch(() => null);
+      if (ff && ff.code === 0 && (await fs.exists(outJpg).catch(() => false))) {
         bytes = await fs.readFile(outJpg);
         mime = "image/jpeg";
       }
@@ -613,31 +759,50 @@ export async function captureSimulatorScreenshot(deviceId?: string): Promise<Sim
       nativeHeight: nativeDims.height > 0 ? nativeDims.height : dims.height,
       ts: Date.now(),
     };
-    simulatorFrame.set(frame);
-    simulatorLastError.set(null);
+    const activeId = untracked(simulatorActiveDeviceId);
+    if (mySeq === captureSeq && (!opts?.background || !activeId || activeId === target.id)) {
+      simulatorFrame.set(frame);
+      simulatorLastError.set(null);
+    }
     return frame;
   } finally {
+    if (androidAdb && androidRemoteTmp) {
+      void runSim(androidAdb, ["-s", target.id, "shell", "rm", "-f", androidRemoteTmp], { timeoutMs: 3000 }).catch(
+        () => undefined,
+      );
+    }
     await fs.unlink(rawPng).catch(() => undefined);
     await fs.unlink(outJpg).catch(() => undefined);
   }
 }
 
-/** Shared JXA snippet that picks the Simulator window matching `deviceName` and resolves its screen content bounds. */
-function buildMacIosWindowHelperJxa(deviceName: string): string {
+/** Shared JXA snippet that picks the Simulator window matching `deviceName`, raises it, and resolves screen bounds. */
+function buildMacIosWindowHelperJxa(deviceName: string, requireFrontmost = false): string {
   const safeName = JSON.stringify(deviceName.toLowerCase());
   return `
 const se = Application("System Events");
 const proc = se.processes.byName("Simulator");
 if (!proc.exists()) throw new Error("Simulator.app is not running");
+${
+  requireFrontmost
+    ? `for (let w = 0; w < 10 && !proc.frontmost(); w++) { delay(0.05); }
+if (!proc.frontmost()) throw new Error("Simulator.app did not become frontmost; refusing to send HID input");`
+    : ""
+}
 const wins = proc.windows();
 if (!wins || wins.length === 0) throw new Error("No Simulator window open");
 const wantName = ${safeName};
-let win = wins[0];
-for (let i = 0; i < wins.length; i++) {
-  let wt = "";
-  try { wt = String(wins[i].title() || wins[i].name() || "").toLowerCase(); } catch (e) {}
-  if (wantName && wt.includes(wantName)) { win = wins[i]; break; }
+let win = wantName ? null : wins[0];
+if (wantName) {
+  for (let i = 0; i < wins.length; i++) {
+    let wt = "";
+    try { wt = String(wins[i].title() || wins[i].name() || "").toLowerCase(); } catch (e) {}
+    if (wt.includes(wantName)) { win = wins[i]; break; }
+  }
+  if (!win && wins.length === 1) win = wins[0];
 }
+if (!win) throw new Error("No Simulator window matches device: " + wantName);
+${requireFrontmost ? `try { win.actions.byName("AXRaise").perform(); delay(0.04); } catch (e) {}` : ""}
 const wPos = win.position();
 const wSize = win.size();
 let content = { x: wPos[0], y: wPos[1] + 28, w: wSize[0], h: Math.max(100, wSize[1] - 28) };
@@ -716,7 +881,7 @@ ObjC.import("CoreGraphics");
 const sim = Application("Simulator");
 sim.activate();
 delay(0.08);
-${buildMacIosWindowHelperJxa(deviceName)}
+${buildMacIosWindowHelperJxa(deviceName, true)}
 const x1 = content.x + ${nx} * content.w;
 const y1 = content.y + ${ny} * content.h;
 const x2 = content.x + ${nx2} * content.w;
@@ -876,7 +1041,14 @@ export async function tapSimulator(opts: {
 
   const curFrame = untracked(simulatorFrame);
   const dims = curFrame?.deviceId === device.id ? curFrame : await captureSimulatorScreenshot(device.id);
-  const pt = normalizeSimPoint(nx, ny, dims.nativeWidth ?? dims.width, dims.nativeHeight ?? dims.height);
+  const pt = scalePreviewPointToNative(
+    nx,
+    ny,
+    dims.width,
+    dims.height,
+    dims.nativeWidth ?? dims.width,
+    dims.nativeHeight ?? dims.height,
+  );
 
   if (device.platform === "android") {
     const adb = await findAdbBinary();
@@ -944,8 +1116,8 @@ export async function swipeSimulator(opts: {
   const dims = curFrame?.deviceId === device.id ? curFrame : await captureSimulatorScreenshot(device.id);
   const targetW = dims.nativeWidth ?? dims.width;
   const targetH = dims.nativeHeight ?? dims.height;
-  const p1 = normalizeSimPoint(x1, y1, targetW, targetH);
-  const p2 = normalizeSimPoint(x2, y2, targetW, targetH);
+  const p1 = scalePreviewPointToNative(x1, y1, dims.width, dims.height, targetW, targetH);
+  const p2 = scalePreviewPointToNative(x2, y2, dims.width, dims.height, targetW, targetH);
 
   if (device.platform === "android") {
     const adb = await findAdbBinary();
@@ -993,9 +1165,21 @@ export async function typeIntoSimulator(opts: {
   if (device.platform === "android") {
     const adb = await findAdbBinary();
     if (!adb) throw new Error("`adb` binary not found.");
-    const escaped = text.replace(/ /g, "%s").replace(/([&|;<>()$`\\"'*?[\]#~=%])/g, "\\$1");
-    const r1 = await runSim(adb, ["-s", device.id, "shell", "input", "text", escaped], { timeoutMs: 6000 });
-    if (r1.code !== 0) throw new Error(r1.stderr.trim() || `adb input text failed (${r1.code})`);
+    const lines = text.replaceAll("\0", "").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const seg = lines[i];
+      if (seg.length > 0) {
+        const escaped = seg.replace(/ /g, "%s").replace(/([&|;<>()$`\\"'*?[\]#~=%!{}])/g, "\\$1");
+        const r1 = await runSim(adb, ["-s", device.id, "shell", "input", "text", posixSingleQuote(escaped)], {
+          timeoutMs: 6000,
+        });
+        if (r1.code !== 0) throw new Error(r1.stderr.trim() || `adb input text failed (${r1.code})`);
+      }
+      if (i < lines.length - 1) {
+        const rNl = await runSim(adb, ["-s", device.id, "shell", "input", "keyevent", "66"], { timeoutMs: 4000 });
+        if (rNl.code !== 0) throw new Error(rNl.stderr.trim() || `adb newline failed (${rNl.code})`);
+      }
+    }
     if (opts.submit) {
       const r2 = await runSim(adb, ["-s", device.id, "shell", "input", "keyevent", "66"], { timeoutMs: 4000 });
       if (r2.code !== 0) throw new Error(r2.stderr.trim() || `adb enter failed (${r2.code})`);
@@ -1025,9 +1209,9 @@ export async function typeIntoSimulator(opts: {
 const sim = Application("Simulator");
 sim.activate();
 delay(0.08);
-const se = Application("System Events");
+${buildMacIosWindowHelperJxa(device.name, true)}
 se.keystroke("v", { using: "command down" });
-${opts.submit ? 'delay(0.08); se.keyCode(36);' : ""}
+${opts.submit ? "delay(0.08); se.keyCode(36);" : ""}
 `;
     const res = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", pasteJxa], { timeoutMs: 5000 });
     if (res.code !== 0) {
@@ -1081,7 +1265,12 @@ export async function pressSimulatorButton(opts: {
           : "se.keyCode(36);";
     const r = await run(
       "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", `Application("Simulator").activate(); delay(0.08); const se = Application("System Events"); ${keyJxa}`],
+      [
+        "-l",
+        "JavaScript",
+        "-e",
+        `Application("Simulator").activate(); delay(0.08); ${buildMacIosWindowHelperJxa(device.name, true)} ${keyJxa}`,
+      ],
       { timeoutMs: 5000 },
     );
     if (r.code !== 0) throw new Error(r.stderr.trim() || `iOS button ${opts.button} failed`);
@@ -1105,39 +1294,51 @@ export async function launchOnSimulator(opts: {
   const device = await resolveTargetDevice(opts.deviceId, true, true);
   const actions: string[] = [];
 
+  const cleanAppPath = opts.appPath?.trim() ? validateSimAppPath(opts.appPath) : "";
+  const cleanBundleId = opts.bundleId?.trim() ? validateSimBundleId(opts.bundleId) : "";
+  const cleanUrl = opts.url?.trim() ? validateSimUrl(opts.url) : "";
+
   if (device.platform === "ios") {
-    if (opts.appPath?.trim()) {
-      const r = await runSim("/usr/bin/xcrun", ["simctl", "install", device.id, opts.appPath.trim()], { timeoutMs: 30_000 });
+    if (cleanAppPath) {
+      const r = await runSim("/usr/bin/xcrun", ["simctl", "install", device.id, cleanAppPath], { timeoutMs: 30_000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || "simctl install failed");
-      actions.push(`installed ${opts.appPath.trim()}`);
+      actions.push(`installed ${cleanAppPath}`);
     }
-    if (opts.bundleId?.trim()) {
-      const r = await runSim("/usr/bin/xcrun", ["simctl", "launch", device.id, opts.bundleId.trim()], { timeoutMs: 15_000 });
+    if (cleanBundleId) {
+      const r = await runSim("/usr/bin/xcrun", ["simctl", "launch", device.id, cleanBundleId], { timeoutMs: 15_000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || "simctl launch failed");
-      actions.push(`launched ${opts.bundleId.trim()}`);
+      actions.push(`launched ${cleanBundleId}`);
     }
-    if (opts.url?.trim()) {
-      const r = await runSim("/usr/bin/xcrun", ["simctl", "openurl", device.id, opts.url.trim()], { timeoutMs: 10_000 });
+    if (cleanUrl) {
+      const r = await runSim("/usr/bin/xcrun", ["simctl", "openurl", device.id, cleanUrl], { timeoutMs: 10_000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || "simctl openurl failed");
-      actions.push(`opened ${opts.url.trim()}`);
+      actions.push(`opened ${cleanUrl}`);
     }
   } else {
     const adb = await findAdbBinary();
     if (!adb) throw new Error("`adb` binary not found.");
-    if (opts.appPath?.trim()) {
-      const r = await runSim(adb, ["-s", device.id, "install", "-r", opts.appPath.trim()], { timeoutMs: 45_000 });
+    if (cleanAppPath) {
+      const r = await runSim(adb, ["-s", device.id, "install", "-r", cleanAppPath], { timeoutMs: 45_000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || "adb install failed");
-      actions.push(`installed ${opts.appPath.trim()}`);
+      actions.push(`installed ${cleanAppPath}`);
     }
-    if (opts.bundleId?.trim()) {
-      const r = await runSim(adb, ["-s", device.id, "shell", "monkey", "-p", opts.bundleId.trim(), "-c", "android.intent.category.LAUNCHER", "1"], { timeoutMs: 10_000 });
+    if (cleanBundleId) {
+      const r = await runSim(
+        adb,
+        ["-s", device.id, "shell", "monkey", "-p", posixSingleQuote(cleanBundleId), "-c", "android.intent.category.LAUNCHER", "1"],
+        { timeoutMs: 10_000 },
+      );
       if (r.code !== 0) throw new Error(r.stderr.trim() || "adb launch failed");
-      actions.push(`launched ${opts.bundleId.trim()}`);
+      actions.push(`launched ${cleanBundleId}`);
     }
-    if (opts.url?.trim()) {
-      const r = await runSim(adb, ["-s", device.id, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", opts.url.trim()], { timeoutMs: 10_000 });
+    if (cleanUrl) {
+      const r = await runSim(
+        adb,
+        ["-s", device.id, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", posixSingleQuote(cleanUrl)],
+        { timeoutMs: 10_000 },
+      );
       if (r.code !== 0) throw new Error(r.stderr.trim() || "adb openurl failed");
-      actions.push(`opened ${opts.url.trim()}`);
+      actions.push(`opened ${cleanUrl}`);
     }
   }
 

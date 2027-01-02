@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseMacPort5900Listeners } from "./screen.ts";
-import { setDesktopState, stateFor } from "./desktop-state.ts";
+import { parseMacPort5900Listeners } from "./port5900.ts";
+import { latestState, setDesktopState, stateFor } from "./desktop-state.ts";
 
 describe("parseMacPort5900Listeners", () => {
   test("parses normal root launchd and space-containing attacker process names", () => {
@@ -35,9 +35,11 @@ describe("stateFor X-Stoa-Has placeholder", () => {
       activeSessionId: "s1",
       pendingApproval: null,
       sessionsRev: "rev-1",
-      streamingOverlay: { msgId: "m1", run: "r1", content: "hello world", reasoning: "step1 step2" },
+      streamingOverlay: { msgId: "m1", content: "hello world", reasoning: "step1 step2" },
     });
-    const next = stateFor("- r1 6 6", false);
+    const assignedRun = latestState()?.streamingOverlay?.run ?? "";
+    expect(assignedRun.length).toBeGreaterThan(0);
+    const next = stateFor(`- ${assignedRun} 6 6`, false);
     expect(next?.streamingOverlay?.content).toBe("world");
     expect(next?.streamingOverlay?.reasoning).toBe("step2");
     expect(next?.streamingOverlay?.after).toEqual({ content: 6, reasoning: 6 });

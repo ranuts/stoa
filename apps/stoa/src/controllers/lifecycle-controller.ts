@@ -84,6 +84,8 @@ export interface AppLifecycleHooks {
   sendPrompt: (text: string, sessionId?: string) => void;
   /** Closes the dialogs of this device's own reply. */
   cancelPendingPrompts?: () => void;
+  /** Clears retained write-command requestId once the desktop confirms or settles it. */
+  onReportSettled?: (about: string) => void;
   /** What was sent while the app was starting can go out now. */
   onLaunched?: () => void;
   onPairDeepLink?: (rawUrl: string) => void;

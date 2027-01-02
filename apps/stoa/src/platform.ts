@@ -212,6 +212,24 @@ export function windowsLauncher(program: string, args: string[]): { cmd: string;
 }
 
 /**
+ * Safely invokes a Windows program with arbitrary arguments (including `&`, `%`, spaces,
+ * or query URLs) via PowerShell single-quoted literals so `cmd.exe` never parses them.
+ */
+export function windowsPsExec(program: string, args: string[]): { cmd: string; args: string[] } {
+  for (const part of [program, ...args]) {
+    if (part.includes("\0")) {
+      throw new Error("On Windows, a command and its arguments cannot contain NUL bytes");
+    }
+  }
+  const normalizedProgram = program.replaceAll("/", "\\");
+  const quoted = [normalizedProgram, ...args].map((a) => `'${escapePsSingle(a)}'`).join(" ");
+  return {
+    cmd: "powershell.exe",
+    args: ["-NoProfile", "-NonInteractive", "-Command", `& ${quoted}`],
+  };
+}
+
+/**
  * How to run a script in Bun or Node. `script` is its inline source unless `asFile` is true
  * (always on Windows, and on Unix for large bundles that would exceed Linux's 128 KiB `MAX_ARG_STRLEN`).
  */

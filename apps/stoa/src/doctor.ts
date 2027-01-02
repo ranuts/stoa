@@ -12,7 +12,7 @@ import { checkSystemPermissions } from "./harness/permissions";
 import type { Locale } from "./i18n";
 import { detectPlatform, isDesktopPlatform } from "./platform";
 import { inspectRuntimeDependencies } from "./runtime-installer";
-import { listSimulatorDevices } from "./simulator";
+import { listSimulatorDevices, simulatorDevices } from "./simulator";
 
 export type DoctorSeverity = "ok" | "warn" | "info";
 
@@ -35,7 +35,10 @@ export interface DoctorReport {
  * Local Gateway, E2EE Relay, macOS TCC permissions, runtime binaries, simulators,
  * CLI subscriptions, and active local dev servers.
  */
-export async function runEnvironmentDoctor(locale: Locale = "en"): Promise<DoctorReport> {
+export async function runEnvironmentDoctor(
+  locale: Locale = "en",
+  workspaceDir?: string,
+): Promise<DoctorReport> {
   const zh = locale === "zh";
   const plat = detectPlatform();
   const checks: DoctorCheckItem[] = [];
@@ -51,10 +54,11 @@ export async function runEnvironmentDoctor(locale: Locale = "en"): Promise<Docto
   }
 
   const cachedClis = untracked(detectedCliAgents);
+  const cachedSims = untracked(simulatorDevices);
   const [perms, deps, simDevices, clis, devPorts] = await Promise.all([
-    checkSystemPermissions().catch(() => []),
+    checkSystemPermissions(workspaceDir || undefined).catch(() => []),
     inspectRuntimeDependencies().catch(() => []),
-    listSimulatorDevices().catch(() => []),
+    cachedSims.length > 0 ? Promise.resolve(cachedSims) : listSimulatorDevices().catch(() => []),
     cachedClis !== null ? Promise.resolve(cachedClis) : detectInstalledCliAgents().catch(() => []),
     listLocalDevPorts().catch(() => []),
   ]);
@@ -86,21 +90,27 @@ export async function runEnvironmentDoctor(locale: Locale = "en"): Promise<Docto
         : "Stopped (starts on demand for phone or CLI access)",
   });
 
-  // 2. macOS Permissions
+  // 2. macOS Permissions (distinguish verified "granted" from unprobeable "unknown")
   if (perms.length > 0) {
     const missing = perms.filter((p) => p.status === "denied" || p.status === "needs_setup");
+    const granted = perms.filter((p) => p.status === "granted");
+    const unknown = perms.length - missing.length - granted.length;
     checks.push({
       id: "permissions",
       label: zh ? "系统权限 (macOS TCC)" : "System permissions (macOS TCC)",
-      status: missing.length === 0 ? "ok" : "warn",
+      status: missing.length > 0 ? "warn" : unknown > 0 ? "info" : "ok",
       detail:
-        missing.length === 0
+        missing.length > 0
           ? zh
-            ? `${perms.length} 项核心权限正常`
-            : `All ${perms.length} checked permissions ready`
-          : zh
             ? `${missing.length} 项待授权（${missing.map((m) => m.id).join(", ")}）`
-            : `${missing.length} need setup (${missing.map((m) => m.id).join(", ")})`,
+            : `${missing.length} need setup (${missing.map((m) => m.id).join(", ")})`
+          : unknown > 0
+            ? zh
+              ? `${granted.length}/${perms.length} 已确认授权（${unknown} 项待按需触发验证）`
+              : `${granted.length}/${perms.length} verified granted (${unknown} checked on use)`
+            : zh
+              ? `${perms.length} 项核心权限正常`
+              : `All ${perms.length} checked permissions ready`,
     });
   }
 

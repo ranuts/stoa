@@ -394,6 +394,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         path?: string;
         branch?: string;
         opensPr?: boolean;
+        indexToken?: string;
         modelId?: string;
         mode?: "readonly" | "ask";
         enabled?: boolean;
@@ -529,6 +530,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           message: ev.text,
           branch: ev.branch,
           opensPr: ev.opensPr === true,
+          ...(ev.indexToken ? { indexToken: ev.indexToken } : {}),
           ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {

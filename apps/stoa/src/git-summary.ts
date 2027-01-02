@@ -1,5 +1,5 @@
 import { run } from "process";
-import { detectPlatform } from "./platform";
+import { detectPlatform, windowsPsExec } from "./platform";
 
 export interface GitWorkspaceSummary {
   branch: string;
@@ -9,6 +9,23 @@ export interface GitWorkspaceSummary {
 const CACHE_TTL_MS = 10_000;
 const cache = new Map<string, { at: number; value: GitWorkspaceSummary | null }>();
 const inflight = new Map<string, Promise<GitWorkspaceSummary | null>>();
+
+/** Builds hardened git arguments that avoid optional index locks and untrusted repo config RCE. */
+export function buildGitSummaryArgs(cleanDir: string, plat: string): string[] {
+  const nullHooks = plat === "windows" ? "NUL" : "/dev/null";
+  return [
+    "--no-optional-locks",
+    "-C",
+    cleanDir,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    `core.hooksPath=${nullHooks}`,
+    "status",
+    "--porcelain=v1",
+    "-b",
+  ];
+}
 
 /** Parses `git status --porcelain=v1 -b` stdout into branch name and dirty entry count. */
 export function parseGitPorcelainSummary(stdout: string): GitWorkspaceSummary | null {
@@ -31,7 +48,8 @@ export function parseGitPorcelainSummary(stdout: string): GitWorkspaceSummary | 
 
 /**
  * Lightweight cached Git branch + dirty-file summary for the desktop Status Strip.
- * Routes through `/usr/bin/env` (Unix) / `cmd.exe` (Windows) so packaged NSH apps work via OTA.
+ * Routes through `/usr/bin/env` (Unix) / PowerShell single-quoted exec (Windows) so
+ * packaged NSH apps work safely via OTA without `cmd.exe` injection or `core.fsmonitor` RCE.
  */
 export async function readGitWorkspaceSummary(
   dir: string,
@@ -47,19 +65,20 @@ export async function readGitWorkspaceSummary(
   if (!opts?.force && cached && now - cached.at < CACHE_TTL_MS) {
     return cached.value;
   }
-  const existing = inflight.get(cleanDir);
-  if (existing) return existing;
+  if (!opts?.force) {
+    const existing = inflight.get(cleanDir);
+    if (existing) return existing;
+  }
 
-  const task = (async (): Promise<GitWorkspaceSummary | null> => {
+  const gitArgs = buildGitSummaryArgs(cleanDir, plat);
+  let task!: Promise<GitWorkspaceSummary | null>;
+  task = (async (): Promise<GitWorkspaceSummary | null> => {
     try {
-      const res =
+      const exec =
         plat === "windows"
-          ? await run("cmd.exe", ["/c", "git", "-C", cleanDir, "status", "--porcelain=v1", "-b"], {
-              timeoutMs: 2500,
-            })
-          : await run("/usr/bin/env", ["git", "-C", cleanDir, "status", "--porcelain=v1", "-b"], {
-              timeoutMs: 2500,
-            });
+          ? windowsPsExec("git", gitArgs)
+          : { cmd: "/usr/bin/env", args: ["LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "git", ...gitArgs] };
+      const res = await run(exec.cmd, exec.args, { timeoutMs: 2500 });
       const parsed = res.code === 0 ? parseGitPorcelainSummary(res.stdout) : null;
       cache.set(cleanDir, { at: Date.now(), value: parsed });
       return parsed;
@@ -67,7 +86,9 @@ export async function readGitWorkspaceSummary(
       cache.set(cleanDir, { at: Date.now(), value: null });
       return null;
     } finally {
-      inflight.delete(cleanDir);
+      if (inflight.get(cleanDir) === task) {
+        inflight.delete(cleanDir);
+      }
     }
   })();
 
