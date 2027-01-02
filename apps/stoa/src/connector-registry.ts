@@ -32,6 +32,7 @@ export interface BuiltinConnectorProvider {
     toolName: string,
     rawArgs: string,
     ctx: BuiltinConnectorContext,
+    signal?: AbortSignal,
   ) => Promise<string | null>;
 }
 
@@ -54,9 +55,9 @@ const simulatorBuiltinProvider: BuiltinConnectorProvider = {
   toolCount: SIMULATOR_OPENAI_TOOLS.length,
   isConnected: (ctx) => Boolean(ctx.simulatorEnabled),
   getTools: () => SIMULATOR_OPENAI_TOOLS,
-  async callTool(toolName, rawArgs, ctx) {
+  async callTool(toolName, rawArgs, ctx, signal) {
     if (!toolName.startsWith("sim__") || !ctx.simulatorEnabled) return null;
-    return await callSimulatorTool(toolName, rawArgs);
+    return await callSimulatorTool(toolName, rawArgs, signal);
   },
 };
 

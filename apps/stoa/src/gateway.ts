@@ -213,9 +213,12 @@ export function stopLocalGateway(): void {
 
 export async function stopLocalGatewayAndWait(timeoutMs = 2000): Promise<void> {
   const prev = gatewayChild;
-  stopLocalGateway();
-  if (!prev) return;
-  await new Promise<void>((resolve) => {
+  if (!prev) {
+    stopLocalGateway();
+    return;
+  }
+  // Attach exit listener BEFORE calling kill() so an immediate process exit is never missed
+  const exited = new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {
       if (done) return;
@@ -230,6 +233,8 @@ export async function stopLocalGatewayAndWait(timeoutMs = 2000): Promise<void> {
       finish();
     }
   });
+  stopLocalGateway();
+  await exited;
 }
 
 export interface GatewayOptions {
@@ -559,12 +564,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     }
   });
 
-  try {
-    child.write(`${JSON.stringify(config)}\n`);
-  } catch {
-    // ignore if child exited immediately
-  }
-
   child.on("exit", () => {
     childExited = true;
     if (gatewayChild === child) {
@@ -583,6 +582,12 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       opts.onExit?.();
     }
   });
+
+  try {
+    child.write(`${JSON.stringify(config)}\n`);
+  } catch {
+    // ignore if child exited immediately
+  }
 
   // A newer start may own the global state by now, so a failed one only cleans up its own process
   const stopThisGateway = () => {

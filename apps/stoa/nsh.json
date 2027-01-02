@@ -198,7 +198,20 @@
         "/usr/bin/uname",
         "nvidia-smi",
         "/opt/homebrew/bin/brew",
-        "/usr/local/bin/brew"
+        "/usr/local/bin/brew",
+        "/usr/bin/xcrun",
+        "xcrun",
+        "/usr/bin/sips",
+        "sips",
+        "/usr/sbin/lsof",
+        "lsof",
+        "ss",
+        "netstat.exe",
+        "adb",
+        "adb.exe",
+        "emulator",
+        "emulator.exe",
+        "idb"
       ]
     }
   },

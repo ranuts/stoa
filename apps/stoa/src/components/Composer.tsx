@@ -242,9 +242,11 @@ export function Composer(props: ComposerProps) {
     });
   });
 
+  let lastHandledFocusNonce = untracked(() => props.focusNonce?.() ?? 0);
   effect(() => {
     const n = props.focusNonce?.() ?? 0;
-    if (n > 0) {
+    if (n > 0 && n !== lastHandledFocusNonce) {
+      lastHandledFocusNonce = n;
       const t = setTimeout(() => {
         inputRef?.focus();
       }, 30);
@@ -253,7 +255,7 @@ export function Composer(props: ComposerProps) {
   });
 
   effect(() => {
-    if (props.isCovered?.()) inputRef?.blur();
+    if (!props.desktop && props.isCovered?.()) inputRef?.blur();
   });
 
   // Esc cancels and Enter finishes while immersive Recording Bar is active
@@ -266,17 +268,15 @@ export function Composer(props: ComposerProps) {
       },
       { when: "always", overFocused: true },
     );
+    cleanup(() => offEsc());
     const offEnter = keymap.bind(
-      "return",
+      "enter",
       () => {
         props.onFinishVoice?.();
       },
       { when: "always", overFocused: true },
     );
-    cleanup(() => {
-      offEsc();
-      offEnter();
-    });
+    cleanup(() => offEnter());
   });
 
   const voiceLangLabel = (): string => {
@@ -288,11 +288,19 @@ export function Composer(props: ComposerProps) {
     return L("voice.langAuto");
   };
 
-  // Keyboard ↑/↓/Tab navigation for inline `/` slash commands & `@` file mentions
+  const dismissedMenuDraft = signal<string | null>(null);
+  const visibleSlashMatches = computed(() =>
+    dismissedMenuDraft() === props.draft() ? [] : props.slashMatches(),
+  );
+  const visibleMentionMatches = computed(() =>
+    dismissedMenuDraft() === props.draft() ? [] : props.atMentionMatches(),
+  );
+
+  // Keyboard ↑/↓/Tab/Esc navigation for inline `/` slash commands & `@` file mentions
   effect(() => {
     if (!inputFocused() || props.isCovered?.()) return;
-    const sLen = props.slashMatches().length;
-    const mLen = props.atMentionMatches().length;
+    const sLen = visibleSlashMatches().length;
+    const mLen = visibleMentionMatches().length;
     untracked(() => {
       if (slashIdx() >= sLen) slashIdx.set(0);
       if (mentionIdx() >= mLen) mentionIdx.set(0);
@@ -318,15 +326,22 @@ export function Composer(props: ComposerProps) {
     const offTab = keymap.bind(
       "tab",
       () => {
-        const mentions = props.atMentionMatches();
+        const mentions = visibleMentionMatches();
         if (mentions.length > 0) {
           props.onInsertAtMention(mentions[mentionIdx()] ?? mentions[0]);
           return;
         }
-        const slashes = props.slashMatches();
+        const slashes = visibleSlashMatches();
         if (slashes.length > 0) {
           props.onExecuteSlash(slashes[slashIdx()] ?? slashes[0]);
         }
+      },
+      { when: "always", overFocused: true },
+    );
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        dismissedMenuDraft.set(props.draft());
       },
       { when: "always", overFocused: true },
     );
@@ -334,16 +349,17 @@ export function Composer(props: ComposerProps) {
       offDown();
       offUp();
       offTab();
+      offEsc();
     });
   });
 
   const handleInputSubmit = () => {
-    const mentions = props.atMentionMatches();
+    const mentions = visibleMentionMatches();
     if (mentions.length > 0) {
       props.onInsertAtMention(mentions[mentionIdx()] ?? mentions[0]);
       return;
     }
-    const slashes = props.slashMatches();
+    const slashes = visibleSlashMatches();
     if (slashes.length > 0) {
       props.onExecuteSlash(slashes[slashIdx()] ?? slashes[0]);
       return;
@@ -580,8 +596,8 @@ export function Composer(props: ComposerProps) {
       class="max-w-2xl w-full self-center flex-col gap-2 relative"
       style={
         props.activePopover() !== null ||
-        props.atMentionMatches().length > 0 ||
-        props.slashMatches().length > 0
+        visibleMentionMatches().length > 0 ||
+        visibleSlashMatches().length > 0
           ? { zIndex: Z_LAYER.POPOVER }
           : undefined
       }
@@ -638,6 +654,8 @@ export function Composer(props: ComposerProps) {
 
       <ComposerPopovers
         {...props}
+        atMentionMatches={visibleMentionMatches}
+        slashMatches={visibleSlashMatches}
         slashSelectedIdx={slashIdx}
         mentionSelectedIdx={mentionIdx}
         room={room}

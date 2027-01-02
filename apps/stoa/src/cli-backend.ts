@@ -345,7 +345,8 @@ async function runCliProbe(
             ...stdin,
           });
       child.on("stdout", (line) => {
-        if (stdout.length < 16_384) stdout += `${line}\n`;
+        // Claude's --verbose init JSON routinely exceeds 16 KB before emitting control_response
+        if (stdout.length < 262_144) stdout += `${line}\n`;
       });
       child.on("stderr", (line) => {
         if (stderr.length < 8_192) stderr += `${line}\n`;
@@ -436,7 +437,7 @@ const claudeDriver: CliAgentDriver = {
     },
   },
   async probeAuthAndModels(ctx) {
-    const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.programEnv, 3500);
+    const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.programEnv, 8000);
     const parsed = parseClaudeAuthStatusOutput(res.stdout || res.stderr);
     const extraModels: string[] = [];
     if (ctx.home) {
@@ -539,7 +540,7 @@ const codexDriver: CliAgentDriver = {
     },
   },
   async probeAuthAndModels(ctx) {
-    const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.programEnv, 3500);
+    const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.programEnv, 8000);
     const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
     const extraModels: string[] = [];
     const liveCacheModels: string[] = [];
@@ -1361,8 +1362,9 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
 
       child.on("stderr", (line) => {
         if (settled) return;
-        resetIdleTimer();
+        // Only extend idle timer while stderr is bounded; noisy retry loops should still hit the watchdog
         if (stderrBuf.length < 4000) {
+          resetIdleTimer();
           stderrBuf += `${line}\n`;
         }
       });
@@ -1383,6 +1385,18 @@ async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost)
           streamedContent = finalFallbackContent;
           hadEffect = true;
           params.onDelta?.({ content: finalFallbackContent });
+        } else if (
+          finalFallbackContent &&
+          streamedContent &&
+          !streamedContent.includes(finalFallbackContent) &&
+          finalFallbackContent.length > streamedContent.length
+        ) {
+          const suffix = finalFallbackContent.startsWith(streamedContent)
+            ? finalFallbackContent.slice(streamedContent.length)
+            : `\n\n${finalFallbackContent}`;
+          streamedContent += suffix;
+          hadEffect = true;
+          params.onDelta?.({ content: suffix });
         } else if (exitCode === 0 && !sawStructuredEvent && !streamedContent && plainStdoutBuf.trim()) {
           streamedContent = plainStdoutBuf.trim();
           hadEffect = true;

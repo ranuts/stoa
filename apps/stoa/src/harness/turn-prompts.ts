@@ -42,6 +42,8 @@ export function buildDynamicTurnReminder(opts: {
   /** Set when the workspace is a copy of this folder. */
   copyOf?: string;
   workspaceFiles?: string[];
+  /** Inject simulator usage guidance here on local models so the static system prompt KV prefix stays invariant. */
+  hasSimulator?: boolean;
   lang?: "zh" | "en";
   /** The language the system prompt asks for, which stays the same in a thread. */
   threadLang?: "zh" | "en";
@@ -81,6 +83,13 @@ export function buildDynamicTurnReminder(opts: {
       isZh
         ? `这个工作区是 ${opts.copyOf} 的一份单独副本，因为另一个对话正在改原来的文件夹。只在这份副本里改文件，不要改原来的文件夹；用户之后会把改动合并回去。不要在这份副本里提交（git commit），用户合并之后再提交；如果用户要求提交，就说明这一点。git 忽略的内容（例如 node_modules、.env）不在副本里。`
         : `This workspace is a separate copy of ${opts.copyOf}, because another conversation is changing that folder. Change files only in this copy, never in the original folder; the user merges the changes back later. Do not commit in this copy: the user commits after merging; if the user asks for a commit, say so. What git ignores (such as node_modules and .env) is not in the copy.`,
+    );
+  }
+  if (opts.hasSimulator) {
+    parts.push(
+      isZh
+        ? "已挂载本机模拟器工具（sim__*）：可先用 sim__list_devices / sim__boot_device / sim__describe_ui 定位元素，再用 sim__tap / sim__swipe / sim__type_text 操作，并用 sim__screenshot 确认结果。"
+        : "Local simulator tools (sim__*) are active: use sim__list_devices / sim__boot_device / sim__describe_ui to target elements, sim__tap / sim__swipe / sim__type_text to interact, and sim__screenshot to verify.",
     );
   }
   return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;

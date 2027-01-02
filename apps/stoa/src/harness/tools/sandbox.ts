@@ -187,8 +187,17 @@ const callKey = (name: string, rawArgs: string) => `${name}::${rawArgs.trim()}`;
  * repeated tool calls. Uses language-matched advisories to prevent cross-lingual
  * context drift (Marchisio et al., 2024).
  */
+const REPEATABLE_UI_TOOLS = new Set([
+  "sim__swipe",
+  "sim__press_button",
+  "sim__tap",
+  "sim__screenshot",
+  "chrome__press_key",
+]);
+const MAX_REPEATABLE_UI_CALLS = 4;
+
 export class RepeatCallGuard {
-  private seen = new Set<string>();
+  private seen = new Map<string, number>();
   private repeatCount = 0;
   private lang: "zh" | "en";
 
@@ -202,7 +211,9 @@ export class RepeatCallGuard {
 
   check(name: string, rawArgs: string): { repeated: boolean; advisory?: string } {
     const key = callKey(name, rawArgs);
-    if (this.seen.has(key)) {
+    const prevCount = this.seen.get(key) ?? 0;
+    const limit = REPEATABLE_UI_TOOLS.has(name) ? MAX_REPEATABLE_UI_CALLS : 1;
+    if (prevCount >= limit) {
       this.repeatCount++;
       return {
         repeated: true,
@@ -212,13 +223,15 @@ export class RepeatCallGuard {
             : `Guard: "${name}" was already called with identical arguments in this turn. Do not repeat it. If the required live data was not retrieved, state clearly that you could not retrieve it—do not guess or fabricate facts.`,
       };
     }
-    this.seen.add(key);
+    this.seen.set(key, prevCount + 1);
     return { repeated: false };
   }
 
   /** Something was changed, so asking the same things again can give new answers; only this call cannot. */
   noteChange(name: string, rawArgs: string): void {
-    this.seen = new Set([callKey(name, rawArgs)]);
+    const key = callKey(name, rawArgs);
+    const count = REPEATABLE_UI_TOOLS.has(name) ? (this.seen.get(key) ?? 1) : 1;
+    this.seen = new Map([[key, count]]);
     this.repeatCount = 0;
   }
 }

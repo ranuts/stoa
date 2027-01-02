@@ -125,6 +125,8 @@ const NO_WORK: OwnWork = { runningIds: [], overlays: {}, queued: [] };
 export interface ThreadValue<T> {
   /** The value of the open thread. */
   (): T;
+  /** Reactive map of all threads' values (used by persistence effects so background updates flush). */
+  all: () => Record<string, T>;
   of: (threadId: string) => T;
   /** Without an id the open thread is meant; anything asynchronous has to name its thread. */
   set: (value: T, threadId?: string) => void;
@@ -140,6 +142,7 @@ function perThread<T>(activeId: () => string, empty: T): ThreadValue<T> {
   const active = computed(() => of(activeId()));
   const set = (value: T, id = activeId()) => values.update((all) => ({ ...all, [id]: value }));
   return Object.assign(active, {
+    all: () => values(),
     of,
     set,
     update: (fn: (value: T) => T, id = activeId()) => set(fn(of(id)), id),
@@ -1044,8 +1047,8 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.sessions();
   store.runningIds();
   store.activeSessionId();
-  store.attachedDocs();
-  store.pendingImages();
+  store.attachedDocs.all();
+  store.pendingImages.all();
   store.locale();
   store.themePref();
   store.baseUrl();

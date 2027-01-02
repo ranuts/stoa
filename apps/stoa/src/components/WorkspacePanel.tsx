@@ -7,7 +7,7 @@ import { tr, type I18nKey, type Locale } from "../i18n";
 import { listLocalDevPorts, type LocalDevPort } from "../dev-ports";
 import { resolveToolPath } from "../harness";
 import { detectPlatform, isDesktopPlatform, openInSystemApp, safeHomedir } from "../platform";
-import { launchOnSimulator } from "../simulator";
+import { bootSimulatorDevice, launchOnSimulator, simulatorDevices } from "../simulator";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace-files";
@@ -31,6 +31,7 @@ export interface WorkspacePanelProps {
   /** Gets the comments on the changes as one message; without it lines cannot be commented. */
   onSendComments?: (text: string) => void;
   jumpToFile?: () => { path: string; line?: number } | null;
+  onConsumeJumpToFile?: () => void;
   simulatorEnabled?: () => boolean;
   onToggleSimulator?: () => void;
   onChooseFolder: () => void;
@@ -280,17 +281,18 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     const target = props.jumpToFile?.();
     if (!target?.path) return;
     void previewFileAtLine(target.path, target.line);
+    props.onConsumeJumpToFile?.();
   });
 
   return (
     <View
       class={`${
-        wideDock() ? "w-full max-w-lg" : "w-80"
+        wideDock() ? "w-full max-w-xl" : "w-96"
       } bg-sidebar border-l border-sidebar-border flex-col transition-all duration-200 ease-out`}
     >
-      {/* Header with Files | Changes | Artifact tabs (token concentric rounded-xl / p-1 / rounded-lg) */}
+      {/* Header with Files | Changes | Artifact | Simulator tabs */}
       <View class="px-3 pt-2.5 pb-2 border-b border-sidebar-border flex-row items-center justify-between gap-2">
-        <View role="tablist" class="p-1 rounded-xl bg-muted flex-row">
+        <View role="tablist" class="p-1 rounded-xl bg-muted flex-row flex-1 min-w-0">
           <View
             role="tab"
             accessibilityState={{ selected: props.activeTab() === "files" }}
@@ -362,7 +364,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           </If>
         </View>
 
-        <View class="flex-row items-center gap-1">
+        <View class="flex-row items-center gap-1 shrink-0">
           <View
             role="button"
             accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
@@ -519,54 +521,55 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </Text>
               </If>
             </Scroll>
+          </If>
 
-            <If when={Boolean(previewName())}>
-              <View class="h-48 border-t border-border bg-background flex-col">
-                <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between gap-2">
-                  <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
-                    {previewName()}
-                  </Text>
-                  <View
-                    role="button"
-                    accessibilityLabel={L("a11y.closePreview")}
-                    class="shrink-0 px-1.5"
-                    onPress={() => {
-                      previewSeq++;
-                      batch(() => {
-                        previewName.set("");
-                        previewText.set("");
-                        previewNote.set("");
-                      });
-                    }}
-                  >
-                    <Text class="text-xs text-muted-foreground">×</Text>
-                  </View>
+          <If when={Boolean(previewName())}>
+            <View class="h-48 border-t border-border bg-background flex-col">
+              <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
+                  {previewName()}
+                </Text>
+                <View
+                  role="button"
+                  accessibilityLabel={L("a11y.closePreview")}
+                  class="shrink-0 px-1.5"
+                  onPress={() => {
+                    previewSeq++;
+                    props.onConsumeJumpToFile?.();
+                    batch(() => {
+                      previewName.set("");
+                      previewText.set("");
+                      previewNote.set("");
+                    });
+                  }}
+                >
+                  <Text class="text-xs text-muted-foreground">×</Text>
                 </View>
-                <If when={Boolean(previewNote())}>
-                  <Text class="px-3 py-1 text-xs text-muted-foreground border-b border-border">
-                    {previewNote()}
-                  </Text>
-                </If>
-                <Scroll class="flex-1" contentClass="p-2.5">
-                  <Scroll horizontal>
-                    <View selectable>
-                      <Text
-                        class="text-xs leading-4 text-foreground"
-                        style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                      >
-                        <Each of={previewTokens()} key="index">
-                          {(tok) => (
-                            <Text style={{ color: syntaxColor(tok().kind, colorScheme() === "dark") }}>
-                              {tok().text}
-                            </Text>
-                          )}
-                        </Each>
-                      </Text>
-                    </View>
-                  </Scroll>
-                </Scroll>
               </View>
-            </If>
+              <If when={Boolean(previewNote())}>
+                <Text class="px-3 py-1 text-xs text-muted-foreground border-b border-border">
+                  {previewNote()}
+                </Text>
+              </If>
+              <Scroll class="flex-1" contentClass="p-2.5">
+                <Scroll horizontal>
+                  <View selectable>
+                    <Text
+                      class="text-xs leading-4 text-foreground"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      <Each of={previewTokens()} key="index">
+                        {(tok) => (
+                          <Text style={{ color: syntaxColor(tok().kind, colorScheme() === "dark") }}>
+                            {tok().text}
+                          </Text>
+                        )}
+                      </Each>
+                    </Text>
+                  </View>
+                </Scroll>
+              </Scroll>
+            </View>
           </If>
 
           {/* Zero-probe Local Dev Servers Strip (isolated origin: opens in Browser or Simulator) */}
@@ -602,19 +605,19 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                         accessibilityLabel={L("devPorts.openInSimulator")}
                         class="px-1.5 py-1 border-l border-border/70 hover:bg-muted items-center justify-center active:scale-95"
                         onPress={() => {
+                          const targetUrl = portItem().url;
+                          const port = portItem().port;
                           props.onSelectTab("simulator");
-                          void launchOnSimulator({ url: portItem().url, source: "user" })
-                            .then(() =>
-                              props.onNotice(
-                                L("devPorts.openedInSimulator", { port: portItem().port }),
-                              ),
-                            )
-                            .catch((err) =>
-                              props.onNotice(
-                                err instanceof Error ? err.message : String(err),
-                                true,
-                              ),
-                            );
+                          void (async () => {
+                            const hasBooted = simulatorDevices().some((d) => d.state === "booted");
+                            if (!hasBooted) {
+                              await bootSimulatorDevice();
+                            }
+                            await launchOnSimulator({ url: targetUrl, source: "user" });
+                            props.onNotice(L("devPorts.openedInSimulator", { port }));
+                          })().catch((err) =>
+                            props.onNotice(err instanceof Error ? err.message : String(err), true),
+                          );
                         }}
                       >
                         <Icon name="monitor" size={11} tone="muted" />

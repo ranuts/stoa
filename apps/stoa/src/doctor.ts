@@ -1,3 +1,4 @@
+import { untracked } from "nsh";
 import { maskSecretsForCloud } from "@stoa/core/secret-mask";
 import { detectInstalledCliAgents, detectedCliAgents } from "./cli-backend";
 import { listLocalDevPorts, type LocalDevPort } from "./dev-ports";
@@ -49,7 +50,7 @@ export async function runEnvironmentDoctor(locale: Locale = "en"): Promise<Docto
     return { checkedAt: Date.now(), platform: plat, checks, devPorts: [] };
   }
 
-  const cachedClis = detectedCliAgents();
+  const cachedClis = untracked(detectedCliAgents);
   const [perms, deps, simDevices, clis, devPorts] = await Promise.all([
     checkSystemPermissions().catch(() => []),
     inspectRuntimeDependencies().catch(() => []),
@@ -60,8 +61,8 @@ export async function runEnvironmentDoctor(locale: Locale = "en"): Promise<Docto
 
   // 1. Local Gateway & Relay
   const running = isGatewayRunning();
-  const lanIp = getGatewayLanIp();
-  const relay = gatewayRelayStatus();
+  const lanIp = untracked(getGatewayLanIp);
+  const relay = untracked(gatewayRelayStatus);
   const relayNote =
     relay?.state === "connected"
       ? zh

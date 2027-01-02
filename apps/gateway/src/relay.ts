@@ -117,12 +117,21 @@ async function sendScreenFrame(force: boolean, coalesceIfBusy = false): Promise<
     unchangedStreak++;
   } else {
     unchangedStreak = 0;
-    if (frame.hash) lastScreenHash = frame.hash;
     const { dataUrl, width, height, error, ts } = frame;
     const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
     const liveSock = openSocket();
-    if (isScreenShared() && liveSock && (force || liveSock.bufferedAmount <= MAX_SCREEN_BACKPRESSURE_BYTES)) {
-      liveSock.send(JSON.stringify(enc));
+    if (!isScreenShared() || !liveSock) {
+      // Dropped while screen turned off or socket closed — leave lastScreenHash untouched
+    } else if (!force && liveSock.bufferedAmount > MAX_SCREEN_BACKPRESSURE_BYTES) {
+      congestedBackoff = true;
+      // Leave lastScreenHash untouched so the next non-congested tick resends this frame
+    } else {
+      try {
+        liveSock.send(JSON.stringify(enc));
+        if (frame.hash) lastScreenHash = frame.hash;
+      } catch {
+        // Leave lastScreenHash untouched on send failure
+      }
     }
   }
   if (pendingForcedCapture && isScreenShared() && openSocket()) {
@@ -225,29 +234,37 @@ let sentSessionsRev = "";
 /** The state that the relay keeps for phones that join has older threads than the phones here. */
 let isKeptStateOld = false;
 
-/** Leaves out what every phone already has. */
-function withoutSent(snap: RemoteDesktopSnapshot, isDelta: boolean): RemoteDesktopSnapshot {
+/** Leaves out what every phone already has, deferring baseline mutation until send() succeeds. */
+function buildDeltaPayload(
+  snap: RemoteDesktopSnapshot,
+  isDelta: boolean,
+): { payload: RemoteDesktopSnapshot; commit: () => void } {
   const text = snap.streamingOverlay;
   const models = JSON.stringify(snap.availableModels);
   const isPart = isDelta && canSendParts() && Date.now() - wholeSentAt < WHOLE_TEXT_EVERY_MS;
-  const out = isPart
+  const payload = isPart
     ? {
         ...snap,
         streamingOverlay: text && textSince(text, sentText),
         availableModels: models === sentModels ? undefined : snap.availableModels,
       }
     : snap;
-  if (!isPart) wholeSentAt = Date.now();
-  sentText = heldOf(text);
-  sentModels = models;
-  return out;
+  return {
+    payload,
+    commit: () => {
+      if (!isPart) wholeSentAt = Date.now();
+      sentText = heldOf(text);
+      sentModels = models;
+    },
+  };
 }
 
 /** The relay shows a phone its last state until a fresh one arrives, so that one is kept from getting old. */
 const UNWATCHED_STATE_EVERY_MS = config.unwatchedStateMs ?? 30_000;
 let unwatchedTimer: NodeJS.Timeout | undefined;
 
-let stateSends: Promise<void> = Promise.resolve();
+let stateSendInFlight = false;
+let pendingStateFull: boolean | null = null;
 function sendState(full: boolean): void {
   if (!full && hasNoRelayPhone()) {
     unwatchedTimer ??= setTimeout(() => {
@@ -258,23 +275,41 @@ function sendState(full: boolean): void {
   }
   clearTimeout(unwatchedTimer);
   unwatchedTimer = undefined;
+  if (!openSocket()) return;
+  // Coalesce concurrent updates so rapid streaming never queues stale snapshots behind slow encryption
+  if (stateSendInFlight) {
+    pendingStateFull = pendingStateFull === true || full;
+    return;
+  }
   const snap = full ? latestState() : latestWireState();
-  if (!openSocket() || !snap) return;
-  // One after another, so a small update cannot overtake the larger one before it
-  stateSends = stateSends
-    .then(async () => {
+  if (!snap) return;
+  stateSendInFlight = true;
+  void (async () => {
+    try {
       const next = !full && canSendSessionParts() ? withSessionParts(snap, sentSessionsRev) : snap;
       const isDelta = !full && !next.sessions;
+      const { payload, commit } = buildDeltaPayload(next, isDelta);
+      const enc = await seal({ ...payload, sentAt: Date.now() }, "state", isDelta);
+      const sock = openSocket();
+      if (!sock) return;
+      sock.send(JSON.stringify(enc));
+      // Commit delta baselines ONLY after send() succeeded so dropped frames never desync the phone
+      commit();
       if (snap.sessions) {
         sentSessionsRev = snap.sessionsRev;
         isKeptStateOld = isDelta;
       }
-      const enc = await seal({ ...withoutSent(next, isDelta), sentAt: Date.now() }, "state", isDelta);
-      openSocket()?.send(JSON.stringify(enc));
-    })
-    .catch(() => {
-      // Recover chain so a transient socket-close race or encryption failure never stalls future pushes
-    });
+    } catch {
+      // Recover cleanly so a transient socket-close race never stalls future pushes
+    } finally {
+      stateSendInFlight = false;
+      if (pendingStateFull !== null) {
+        const nextFull = pendingStateFull;
+        pendingStateFull = null;
+        sendState(nextFull);
+      }
+    }
+  })();
 }
 
 let notifiedAskId = "";

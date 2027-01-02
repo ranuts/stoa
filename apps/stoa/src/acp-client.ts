@@ -564,11 +564,15 @@ export class AcpClient {
     }
     if (resumeSessionId && this.canLoad) {
       try {
-        const res = (await this.request("session/load", {
-          sessionId: resumeSessionId,
-          cwd,
-          mcpServers: [],
-        })) as unknown as Partial<AcpSessionNewResult>;
+        const res = (await this.request(
+          "session/load",
+          {
+            sessionId: resumeSessionId,
+            cwd,
+            mcpServers: [],
+          },
+          REPLAY_TIMEOUT_MS,
+        )) as unknown as Partial<AcpSessionNewResult>;
         const modes = res.modes ?? (this.lastKnownModes ? { availableModes: this.lastKnownModes } : undefined);
         // What another session is set to says nothing about this one
         const configOptions =
@@ -584,7 +588,12 @@ export class AcpClient {
         };
         this.knownSessions.set(resumeSessionId, loaded);
         return { session: loaded, resumed: true };
-      } catch {
+      } catch (loadErr) {
+        // If session/load timed out, the stdio pipe may still be replaying old history — tear down cleanly
+        if (loadErr instanceof Error && /timed out/i.test(loadErr.message)) {
+          this.close();
+          throw loadErr;
+        }
         // Session expired or belongs to another daemon — fall through to fresh session/new
       }
     }
@@ -722,13 +731,19 @@ export class AcpClient {
       .then(() => this.runPromptTurnSerial(input))
       .then(
         async (res) => {
-          // A mode change still under way must finish before the next queued turn claims this client
-          await this.modeChange.catch(() => undefined);
+          // Wait briefly for any in-flight mode RPC without freezing the UI for 30s if the server ignores mid-turn RPCs
+          await Promise.race([
+            this.modeChange.catch(() => undefined),
+            new Promise((r) => setTimeout(r, 1500)),
+          ]);
           this.isClaimed = false;
           return res;
         },
         async (err) => {
-          await this.modeChange.catch(() => undefined);
+          await Promise.race([
+            this.modeChange.catch(() => undefined),
+            new Promise((r) => setTimeout(r, 1500)),
+          ]);
           this.isClaimed = false;
           throw err;
         },
@@ -867,6 +882,8 @@ export class AcpClient {
             .then(() => this.applyMode(cwd, session, picked, isWanted))
             .catch((err: unknown) => {
               if (settled) return;
+              // Some ACP servers queue mid-turn RPCs until prompt finishes — never kill a healthy turn on timeout
+              if (err instanceof Error && /timed out/i.test(err.message)) return;
               refusedMode = err instanceof CliModeError ? err : new CliModeError(String(err));
               this.notify("session/cancel", { sessionId: session.sessionId });
               if (!cancelGraceTimer) {
@@ -1003,9 +1020,13 @@ export async function getOrCreateAcpClient(
       if (shutdown.aborted) throw new ShutdownError();
       const again = activeClients.get(key);
       if (again && again.isAlive) return again;
-      const client = new AcpClient(spec, programEnv, () => {
+      const normalizedSpec: AcpServerLaunchSpec = {
+        ...spec,
+        cwd: spec.cwd || safeHomedir() || undefined,
+      };
+      const client = new AcpClient(normalizedSpec, programEnv, () => {
         if (activeClients.get(key) === client) activeClients.delete(key);
-      }, start?.(spec, programEnv));
+      }, start?.(normalizedSpec, programEnv));
       activeClients.set(key, client);
       return client;
     })

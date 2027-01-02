@@ -2254,20 +2254,35 @@ var LOGIN_FAILED_FRAME = {
   height: 0,
   error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API."
 };
-var captureInFlight = false;
-async function captureScreenFrame(previousHash = "") {
+var captureInFlight = null;
+async function captureScreenFrame(previousHash = "", coalesce = false) {
   if (!isScreenShared())
     return null;
-  const frame = await capture(previousHash);
-  return isScreenShared() ? frame : null;
+  if (captureInFlight) {
+    if (!coalesce)
+      return null;
+    const shared = await captureInFlight;
+    if (!isScreenShared() || !shared)
+      return null;
+    if (previousHash && shared.hash && shared.hash === previousHash) {
+      return { unchanged: true, hash: shared.hash, dataUrl: "", width: shared.width, height: shared.height, ts: Date.now() };
+    }
+    return shared;
+  }
+  const runCapture = capture(previousHash);
+  captureInFlight = runCapture;
+  try {
+    const frame = await runCapture;
+    return isScreenShared() ? frame : null;
+  } finally {
+    if (captureInFlight === runCapture)
+      captureInFlight = null;
+  }
 }
 async function capture(previousHash) {
   if (!getDesktopHostCapabilities().screenCapture) {
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
   }
-  if (captureInFlight)
-    return null;
-  captureInFlight = true;
   const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process4.pid}\`);
   const randHex = crypto5.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, \`frame-\${++frameSeq}-\${randHex}.jpg\`);
@@ -2378,7 +2393,6 @@ async function capture(previousHash) {
     const permErr = msg.includes("could not create image") ? "Screen Recording permission required on Mac (Settings → Privacy & Access)" : msg.slice(0, 180);
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: permErr };
   } finally {
-    captureInFlight = false;
     await fs.unlink(tmpFile).catch(() => {});
     await fs.unlink(bmpFile).catch(() => {});
   }
@@ -2798,13 +2812,17 @@ async function sendScreenFrame(force, coalesceIfBusy = false) {
     unchangedStreak++;
   } else {
     unchangedStreak = 0;
-    if (frame.hash)
-      lastScreenHash = frame.hash;
     const { dataUrl, width, height, error, ts } = frame;
     const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
     const liveSock = openSocket();
-    if (isScreenShared() && liveSock && (force || liveSock.bufferedAmount <= MAX_SCREEN_BACKPRESSURE_BYTES)) {
-      liveSock.send(JSON.stringify(enc));
+    if (!isScreenShared() || !liveSock) {} else if (!force && liveSock.bufferedAmount > MAX_SCREEN_BACKPRESSURE_BYTES) {
+      congestedBackoff = true;
+    } else {
+      try {
+        liveSock.send(JSON.stringify(enc));
+        if (frame.hash)
+          lastScreenHash = frame.hash;
+      } catch {}
     }
   }
   if (pendingForcedCapture && isScreenShared() && openSocket()) {
@@ -2879,24 +2897,29 @@ var sentModels = "";
 var wholeSentAt = 0;
 var sentSessionsRev = "";
 var isKeptStateOld = false;
-function withoutSent(snap, isDelta) {
+function buildDeltaPayload(snap, isDelta) {
   const text = snap.streamingOverlay;
   const models = JSON.stringify(snap.availableModels);
   const isPart = isDelta && canSendParts() && Date.now() - wholeSentAt < WHOLE_TEXT_EVERY_MS;
-  const out = isPart ? {
+  const payload = isPart ? {
     ...snap,
     streamingOverlay: text && textSince(text, sentText),
     availableModels: models === sentModels ? undefined : snap.availableModels
   } : snap;
-  if (!isPart)
-    wholeSentAt = Date.now();
-  sentText = heldOf(text);
-  sentModels = models;
-  return out;
+  return {
+    payload,
+    commit: () => {
+      if (!isPart)
+        wholeSentAt = Date.now();
+      sentText = heldOf(text);
+      sentModels = models;
+    }
+  };
 }
 var UNWATCHED_STATE_EVERY_MS = config.unwatchedStateMs ?? 30000;
 var unwatchedTimer;
-var stateSends = Promise.resolve();
+var stateSendInFlight = false;
+var pendingStateFull = null;
 function sendState(full) {
   if (!full && hasNoRelayPhone()) {
     unwatchedTimer ??= setTimeout(() => {
@@ -2907,19 +2930,40 @@ function sendState(full) {
   }
   clearTimeout(unwatchedTimer);
   unwatchedTimer = undefined;
-  const snap = full ? latestState() : latestWireState();
-  if (!openSocket() || !snap)
+  if (!openSocket())
     return;
-  stateSends = stateSends.then(async () => {
-    const next = !full && canSendSessionParts() ? withSessionParts(snap, sentSessionsRev) : snap;
-    const isDelta = !full && !next.sessions;
-    if (snap.sessions) {
-      sentSessionsRev = snap.sessionsRev;
-      isKeptStateOld = isDelta;
+  if (stateSendInFlight) {
+    pendingStateFull = pendingStateFull === true || full;
+    return;
+  }
+  const snap = full ? latestState() : latestWireState();
+  if (!snap)
+    return;
+  stateSendInFlight = true;
+  (async () => {
+    try {
+      const next = !full && canSendSessionParts() ? withSessionParts(snap, sentSessionsRev) : snap;
+      const isDelta = !full && !next.sessions;
+      const { payload, commit } = buildDeltaPayload(next, isDelta);
+      const enc = await seal({ ...payload, sentAt: Date.now() }, "state", isDelta);
+      const sock = openSocket();
+      if (!sock)
+        return;
+      sock.send(JSON.stringify(enc));
+      commit();
+      if (snap.sessions) {
+        sentSessionsRev = snap.sessionsRev;
+        isKeptStateOld = isDelta;
+      }
+    } catch {} finally {
+      stateSendInFlight = false;
+      if (pendingStateFull !== null) {
+        const nextFull = pendingStateFull;
+        pendingStateFull = null;
+        sendState(nextFull);
+      }
     }
-    const enc = await seal({ ...withoutSent(next, isDelta), sentAt: Date.now() }, "state", isDelta);
-    openSocket()?.send(JSON.stringify(enc));
-  }).catch(() => {});
+  })();
 }
 var notifiedAskId = "";
 var toldAskIds = [];
@@ -4992,7 +5036,7 @@ async function handlePhoneRequest(req, res, url, ip) {
     });
   } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
     const previousHash = header(req, "x-stoa-frame-hash", 80);
-    const captured = await captureScreenFrame(previousHash);
+    const captured = await captureScreenFrame(previousHash, true);
     if (!isScreenShared()) {
       send(403, { error: { code: SCREEN_OFF.code, message: SCREEN_OFF.error } });
       return;

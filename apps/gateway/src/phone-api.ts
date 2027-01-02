@@ -68,7 +68,7 @@ export async function handlePhoneRequest(
     });
   } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
     const previousHash = header(req, "x-stoa-frame-hash", 80);
-    const captured = await captureScreenFrame(previousHash);
+    const captured = await captureScreenFrame(previousHash, true);
     if (!isScreenShared()) {
       send(403, { error: { code: SCREEN_OFF.code, message: SCREEN_OFF.error } });
       return;

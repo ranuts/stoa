@@ -58,6 +58,11 @@ export function SimulatorTab(props: SimulatorTabProps) {
     const list = simulatorDevices();
     return list.find((d) => d.id === id) ?? list.find((d) => d.state === "booted") ?? list[0] ?? null;
   });
+  // Primitive key so live polling effect never resets on array/object identity churn
+  const activeBootedId = computed(() => {
+    const dev = activeDevice();
+    return dev && dev.state === "booted" ? dev.id : null;
+  });
 
   const refreshAll = async (silent = false) => {
     try {
@@ -86,13 +91,19 @@ export function SimulatorTab(props: SimulatorTabProps) {
   effect(() => {
     const isLive = liveMode();
     const isActive = lifecycle() === "active";
-    const dev = activeDevice();
-    if (!isLive || !isActive || !dev || dev.state !== "booted") return;
+    const devId = activeBootedId();
+    if (!isLive || !isActive || !devId) return;
     let cancelled = false;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const tick = async () => {
-      if (cancelled) return;
-      await captureSimulatorScreenshot(dev.id).catch(() => undefined);
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        await captureSimulatorScreenshot(devId).catch(() => undefined);
+      } finally {
+        inFlight = false;
+      }
       if (!cancelled) {
         timer = setTimeout(() => void tick(), 1500);
       }
@@ -127,9 +138,9 @@ export function SimulatorTab(props: SimulatorTabProps) {
     const vp = viewport();
     const f = simulatorFrame();
     const ratio = f && f.width > 0 && f.height > 0 ? f.width / f.height : 9 / 19.5;
-    // Leave generous calm breathing room around the device bezel (Claude Desktop Preview framing)
+    // Leave generous calm breathing room around the device bezel + tap hint
     const availW = Math.max(0, vp.w - 40);
-    const availH = Math.max(0, vp.h - 56);
+    const availH = Math.max(0, vp.h - 80);
     if (availW > 0 && availH > 0) {
       const w = Math.min(availW, availH * ratio);
       const h = w / ratio;
@@ -139,8 +150,10 @@ export function SimulatorTab(props: SimulatorTabProps) {
   });
 
   const handleBoot = () => {
+    if (simulatorBusy()) return;
     const dev = activeDevice();
-    void bootSimulatorDevice(dev?.id)
+    if (!dev) return;
+    void bootSimulatorDevice(dev.id)
       .then(async (booted) => {
         await captureSimulatorScreenshot(booted.id).catch(() => undefined);
         props.onNotice(L("simulator.bootedNotice", { name: booted.name }));
@@ -162,10 +175,16 @@ export function SimulatorTab(props: SimulatorTabProps) {
       });
   };
 
+  const matchingFrame = computed(() => {
+    const f = simulatorFrame();
+    const dev = activeDevice();
+    return f && dev && dev.state === "booted" && f.deviceId === dev.id ? f : null;
+  });
+
   const handleCanvasPress = (e: PressEvent) => {
     const box = canvasBox();
     const dev = activeDevice();
-    if (!dev || dev.state !== "booted" || box.w <= 0 || box.h <= 0) return;
+    if (!matchingFrame() || !dev || dev.state !== "booted" || box.w <= 0 || box.h <= 0) return;
     const nx = Math.max(0.005, Math.min(0.995, e.position.x / box.w));
     const ny = Math.max(0.005, Math.min(0.995, e.position.y / box.h));
     runInteraction(() => tapSimulator({ deviceId: dev.id, x: nx, y: ny, source: "user" }));
@@ -332,7 +351,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
         }}
       >
         <If
-          when={Boolean(simulatorFrame()?.dataUrl) && activeDevice()?.state === "booted"}
+          when={Boolean(matchingFrame()?.dataUrl)}
           else={
             <View class="items-center justify-center px-5 gap-3 max-w-xs">
               <View class="w-11 h-11 rounded-2xl bg-card border border-border shadow-xs items-center justify-center">

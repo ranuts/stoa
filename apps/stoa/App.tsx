@@ -769,6 +769,9 @@ function App() {
           stopWarmWhisperServer();
           disconnectChromeMcp();
           disconnectAllRegistryStdio();
+          store.chromeMcpConn.set(null);
+          store.mcpRegistryConns.set([]);
+          store.connectedMobilePeers.set([]);
           store.gatewayRunning.set(false);
           store.runningModelId.set(null);
         }
@@ -1215,10 +1218,10 @@ function App() {
       webSearchEnabled={isWebSearchOn}
       onToggleWebSearch={() => void toggleWebSearch()}
       enableThinking={() =>
-        mobile && store.remoteConnected() ? store.remoteEnableThinking() : store.enableThinking()
+        mobile && store.remoteDesktop() !== null ? store.remoteEnableThinking() : store.enableThinking()
       }
       onToggleThinking={() => {
-        if (mobile && store.remoteConnected()) {
+        if (mobile && store.remoteDesktop() !== null) {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
           const next = !store.remoteEnableThinking();
@@ -1237,7 +1240,7 @@ function App() {
       }}
       reasoningEffort={store.reasoningEffort}
       onSetReasoningEffort={(level) => {
-        if (mobile && store.remoteConnected()) {
+        if (mobile && store.remoteDesktop() !== null) {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
           const prevOn = store.remoteEnableThinking();
@@ -1278,7 +1281,11 @@ function App() {
       isGenerating={() => store.isOpenRunning() || store.startingIds().includes(store.activeSessionId())}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
-      isCovered={() => mobile && (store.overlayActive() || threadLists.some((o) => o()) || isActionMenuOpen())}
+      isCovered={() =>
+        mobile
+          ? store.overlayActive() || threadLists.some((o) => o()) || isActionMenuOpen()
+          : store.overlayActive() || store.activePopover() !== null || isActionMenuOpen()
+      }
       contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();
@@ -1928,6 +1935,7 @@ function App() {
           session={store.activeSession}
           onSendComments={(text) => void sendPrompt(text, store.activeSession().id, [])}
           jumpToFile={store.jumpToFile}
+          onConsumeJumpToFile={() => store.jumpToFile.set(null)}
           simulatorEnabled={store.simulatorEnabled}
           onToggleSimulator={() => {
             const next = !store.simulatorEnabled();

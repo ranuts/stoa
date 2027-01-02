@@ -1,5 +1,5 @@
 import type { ShowNotice } from "../../notice-duration";
-import { Clipboard, effect, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, effect, signal, Text, untracked, View } from "nsh";
 import {
   formatDoctorReport,
   runEnvironmentDoctor,
@@ -23,17 +23,30 @@ export function DoctorCard(props: DoctorCardProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const report = signal<DoctorReport | null>(null);
   const checking = signal(false);
+  let disposed = false;
+  let seq = 0;
 
-  const runCheck = () => {
-    if (checking()) return;
+  const runCheck = (loc: Locale) => {
+    if (untracked(checking)) return;
+    const mySeq = ++seq;
     checking.set(true);
-    void runEnvironmentDoctor(props.locale())
-      .then((res) => report.set(res))
-      .finally(() => checking.set(false));
+    void runEnvironmentDoctor(loc)
+      .then((res) => {
+        if (!disposed && mySeq === seq) report.set(res);
+      })
+      .finally(() => {
+        if (!disposed && mySeq === seq) checking.set(false);
+      });
   };
 
   effect(() => {
-    runCheck();
+    const loc = props.locale();
+    disposed = false;
+    untracked(() => runCheck(loc));
+    cleanup(() => {
+      disposed = true;
+      seq += 1;
+    });
   });
 
   const dotClass = (s: DoctorSeverity) =>
@@ -67,7 +80,7 @@ export function DoctorCard(props: DoctorCardProps) {
             role="button"
             accessibilityState={{ disabled: checking() }}
             class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-95 transition-colors"
-            onPress={runCheck}
+            onPress={() => runCheck(untracked(props.locale))}
           >
             <Text class="text-xs font-medium text-foreground">
               {checking() ? L("doctor.checking") : L("doctor.recheck")}

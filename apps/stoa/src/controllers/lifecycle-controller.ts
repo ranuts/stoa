@@ -385,10 +385,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cleanup(() => clearTimeout(timer));
   });
 
-  // 3b. Lightweight debounced draft persistence — avoids serializing index.json on every keystroke
+  // 3b. Lightweight debounced draft persistence — tracks all threads so background updates flush
   effect(() => {
     if (!store.hydrated()) return;
-    store.draft();
+    store.draft.all();
     const timer = setTimeout(() => {
       if (!untracked(() => store.hydrated())) return;
       const drafts = untracked(() => snapshotDrafts(store));

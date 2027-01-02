@@ -397,7 +397,11 @@ function recentToolImageIndices(extraMessages: readonly Record<string, unknown>[
 }
 
 /** The rounds so far: as the provider sent them if it is still the same model, plain for any other. */
-function roundsFor(params: StreamChatParams): Array<Record<string, unknown>> {
+function roundsFor(
+  params: StreamChatParams,
+  opts?: { emitUserImageMessages?: boolean },
+): Array<Record<string, unknown>> {
+  const emitUserImages = opts?.emitUserImageMessages !== false;
   const extra = params.extraMessages ?? [];
   const keepImagesAt = recentToolImageIndices(extra);
   const out: Array<Record<string, unknown>> = [];
@@ -424,15 +428,21 @@ function roundsFor(params: StreamChatParams): Array<Record<string, unknown>> {
     const own = replay as ProviderReplay | undefined;
     const msg = params.route === "cloud" && own?.source === sourceOf(params) ? own.message : plain;
     if (msg.role === "tool") {
-      out.push(msg);
-      if (keepImagesAt.has(i) && Array.isArray(_toolImages)) {
-        for (const url of _toolImages) {
-          if (isValidToolImageDataUrl(url)) pendingImages.push(url);
-        }
+      const validImgs =
+        keepImagesAt.has(i) && Array.isArray(_toolImages)
+          ? _toolImages.filter((url): url is string => isValidToolImageDataUrl(url))
+          : [];
+      if (!emitUserImages) {
+        // Native Anthropic path: keep `_toolImages` attached so `buildAnthropicMessagesPayload`
+        // emits native `tool_result` image blocks without breaking trailing user messages.
+        out.push(validImgs.length > 0 ? { ...msg, _toolImages: validImgs } : msg);
+      } else {
+        out.push(msg);
+        for (const url of validImgs) pendingImages.push(url);
       }
       continue;
     }
-    if (pendingImages.length > 0) {
+    if (emitUserImages && pendingImages.length > 0) {
       if (msg.role === "user" && typeof msg.content === "string") {
         const merged = flushPendingImages(msg);
         if (merged) out.push(merged);
@@ -444,7 +454,7 @@ function roundsFor(params: StreamChatParams): Array<Record<string, unknown>> {
     out.push(msg);
   }
 
-  if (pendingImages.length > 0) {
+  if (emitUserImages && pendingImages.length > 0) {
     const imgMsg = flushPendingImages();
     if (imgMsg) out.push(imgMsg);
   }
@@ -823,7 +833,11 @@ async function streamAnthropicChat(
   const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
   const t0 = Date.now();
   const useCache = params.cachePrompt !== false;
-  const messages = buildAnthropicMessagesPayload(params.history, roundsFor(params), useCache);
+  const messages = buildAnthropicMessagesPayload(
+    params.history,
+    roundsFor(params, { emitUserImageMessages: false }),
+    useCache,
+  );
 
   const explicitEffort = params.reasoningEffort;
   const trimmedSystem = params.systemPrompt.trim();

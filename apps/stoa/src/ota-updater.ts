@@ -155,7 +155,21 @@ export async function checkAndDownloadOta(opts: {
     otaProgressPct.set(0);
   });
   try {
-    const pkgUpdate = await checkForPackage({ locale: bcp47 });
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        );
+      });
+    const pkgUpdate = await withTimeout(checkForPackage({ locale: bcp47 }), 25_000, "OTA check");
     if (pkgUpdate) {
       otaState.set("downloading");
       if (!opts.quiet) {
@@ -166,11 +180,15 @@ export async function checkAndDownloadOta(opts: {
           }),
         );
       }
-      await downloadPackage((prog) => {
-        if (prog.total && prog.total > 0) {
-          otaProgressPct.set(Math.min(100, Math.round((prog.received / prog.total) * 100)));
-        }
-      });
+      await withTimeout(
+        downloadPackage((prog) => {
+          if (prog.total && prog.total > 0) {
+            otaProgressPct.set(Math.min(100, Math.round((prog.received / prog.total) * 100)));
+          }
+        }),
+        120_000,
+        "OTA download",
+      );
       batch(() => {
         otaProgressPct.set(100);
         otaReadyInfo.set({

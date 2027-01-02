@@ -142,8 +142,11 @@ async function walkWorkspaceFiles(
   maxFiles: number,
   maxDepth: number,
   skipped?: string[],
+  signal?: AbortSignal,
+  deadlineMs?: number,
 ): Promise<void> {
-  if (out.length >= maxFiles || maxDepth < 0) return;
+  if (out.length >= maxFiles || maxDepth < 0 || signal?.aborted) return;
+  if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
   let entries: string[];
   try {
     entries = await fs.readdir(rootDir);
@@ -165,6 +168,7 @@ async function walkWorkspaceFiles(
   // Batch lstat calls (32 at a time) to avoid serial per-entry syscall latency while preserving symlink filtering.
   const STAT_BATCH = 32;
   for (let i = 0; i < candidates.length && out.length < maxFiles; i += STAT_BATCH) {
+    if (signal?.aborted || (deadlineMs !== undefined && Date.now() >= deadlineMs)) return;
     const chunk = candidates.slice(i, i + STAT_BATCH);
     const stats = await Promise.all(
       chunk.map(async (c) => {
@@ -180,10 +184,11 @@ async function walkWorkspaceFiles(
       }),
     );
     for (const item of stats) {
-      if (!item || out.length >= maxFiles) continue;
+      if (!item || out.length >= maxFiles || signal?.aborted) continue;
+      if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
       if (item.isDir) {
         if (maxDepth > 0) {
-          await walkWorkspaceFiles(item.full, item.rel, out, maxFiles, maxDepth - 1, skipped);
+          await walkWorkspaceFiles(item.full, item.rel, out, maxFiles, maxDepth - 1, skipped, signal, deadlineMs);
         } else {
           skipped?.push(item.rel);
         }
@@ -405,7 +410,17 @@ export async function executeLocalTool(
         const limit =
           typeof args.limit === "number" ? Math.min(100, Math.max(1, Math.floor(args.limit))) : 40;
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH);
+        await walkWorkspaceFiles(
+          realBaseDir,
+          "",
+          allFiles,
+          MAX_WALK_FILES,
+          MAX_WALK_DEPTH,
+          undefined,
+          options?.signal,
+          Date.now() + 8000,
+        );
+        if (options?.signal?.aborted) return "[Aborted]";
         const hasWildcard = pattern.includes("*") || pattern.includes("?");
         const needle = pattern.toLowerCase();
         const matched = allFiles.filter((rel) =>
@@ -461,12 +476,22 @@ export async function executeLocalTool(
         const needle = query.toLowerCase();
         const allFiles: string[] = [];
         const skippedDirs: string[] = [];
-        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH, skippedDirs);
+        const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
+        await walkWorkspaceFiles(
+          realBaseDir,
+          "",
+          allFiles,
+          MAX_WALK_FILES,
+          MAX_WALK_DEPTH,
+          skippedDirs,
+          options?.signal,
+          searchDeadline,
+        );
+        if (options?.signal?.aborted) return "[Aborted]";
 
         const hits: string[] = [];
         const tooLarge: string[] = [];
         const unreadable: string[] = [];
-        const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
         const incomplete = allFiles.length >= MAX_WALK_FILES ? [WALK_LIMIT_NOTE] : [];
         let timedOut = false;
         const searchable = allFiles.filter((rel) => {

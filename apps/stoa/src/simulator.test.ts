@@ -4,6 +4,7 @@ import { approvalQuestion } from "./components/task/approval-text";
 import { describeToolCall } from "./components/ToolActivityTimeline";
 import { CONNECTOR_CATALOG, appServiceOf } from "./connectors";
 import { resolveConnectorRuntime, type ConnectorRuntimeInput } from "./connector-registry";
+import { RepeatCallGuard } from "./harness/tools/sandbox";
 import { isExternalTool, isMutatingTool, selectToolsForTurn, toolDisplayName } from "./harness/tools/schema";
 import { buildStaticSystemPrompt } from "./harness/turn-prompts";
 import { mcpResultText } from "./mcp";
@@ -174,12 +175,32 @@ test("selectToolsForTurn auto-exposes all sim__* tools on cloud and contextually
     canWebSearch: false,
     hasWorkspace: false,
     permissionMode: "ask",
-    userText: "What is 2 + 2?",
+    userText: "苹果股票今天怎么样，看下截图",
     routeTarget: "local",
     mcpTools: SIMULATOR_OPENAI_TOOLS,
     platform: "macos",
   });
   expect(localPlain.some((t) => t.function.name.startsWith("sim__"))).toBe(false);
+
+  const toolsOff = selectToolsForTurn({
+    toolsEnabled: false,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "ask",
+    userText: "打开本机模拟器",
+    routeTarget: "cloud",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    platform: "macos",
+  });
+  expect(toolsOff.length).toBe(0);
+
+  const guard = new RepeatCallGuard("en");
+  expect(guard.check("sim__swipe", '{"direction":"up"}').repeated).toBe(false);
+  guard.noteChange("sim__swipe", '{"direction":"up"}');
+  expect(guard.check("sim__swipe", '{"direction":"up"}').repeated).toBe(false);
+  guard.noteChange("sim__swipe", '{"direction":"up"}');
+  expect(guard.check("sim__swipe", '{"direction":"up"}').repeated).toBe(false);
 
   const localHint = selectToolsForTurn({
     toolsEnabled: true,

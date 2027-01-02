@@ -344,21 +344,33 @@ const LOGIN_FAILED_FRAME = {
   error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API.",
 };
 
-let captureInFlight = false;
-/** Null while another capture is running, and while phones may not see the screen. */
-export async function captureScreenFrame(previousHash = ""): Promise<ScreenFrame | null> {
+let captureInFlight: Promise<ScreenFrame | null> | null = null;
+/** Shares active capture for LAN HTTP callers (`coalesce = true`), returns null for relay ticks so `pendingForcedCapture` works cleanly. */
+export async function captureScreenFrame(previousHash = "", coalesce = false): Promise<ScreenFrame | null> {
   if (!isScreenShared()) return null;
-  const frame = await capture(previousHash);
-  // Turned off while the picture was being taken
-  return isScreenShared() ? frame : null;
+  if (captureInFlight) {
+    if (!coalesce) return null;
+    const shared = await captureInFlight;
+    if (!isScreenShared() || !shared) return null;
+    if (previousHash && shared.hash && shared.hash === previousHash) {
+      return { unchanged: true, hash: shared.hash, dataUrl: "", width: shared.width, height: shared.height, ts: Date.now() };
+    }
+    return shared;
+  }
+  const runCapture = capture(previousHash);
+  captureInFlight = runCapture;
+  try {
+    const frame = await runCapture;
+    return isScreenShared() ? frame : null;
+  } finally {
+    if (captureInFlight === runCapture) captureInFlight = null;
+  }
 }
 
 async function capture(previousHash: string): Promise<ScreenFrame | null> {
   if (!getDesktopHostCapabilities().screenCapture) {
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
   }
-  if (captureInFlight) return null;
-  captureInFlight = true;
   const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os.tmpdir(), `stoa-screen-${process.pid}`);
   const randHex = crypto.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, `frame-${++frameSeq}-${randHex}.jpg`);
@@ -485,7 +497,6 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
       : msg.slice(0, 180);
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: permErr };
   } finally {
-    captureInFlight = false;
     await fs.unlink(tmpFile).catch(() => {});
     await fs.unlink(bmpFile).catch(() => {});
   }

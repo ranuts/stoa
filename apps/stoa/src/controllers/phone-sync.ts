@@ -383,6 +383,7 @@ export function registerPhoneSync(
     let inFlightAbort: AbortController | null = null;
     let pollGen = 0;
     let consecutiveFailures = 0;
+    let forceImmediateProbe = false;
     const poll = async () => {
       if (cancelled) return;
       timer = null;
@@ -394,13 +395,20 @@ export function registerPhoneSync(
       const ac = new AbortController();
       inFlightAbort = ac;
       let nextDelay = 1200;
+      const isImmediateProbe = forceImmediateProbe;
+      forceImmediateProbe = false;
       try {
         if (untracked(() => store.remoteStateStale())) {
           stateVersion = "";
           held = {};
           store.remoteStateStale.set(false);
         }
-        const wantLongPoll = Boolean(stateVersion);
+        // Never hold a 15s long-poll while offline, recovering, or probing on foreground wake
+        const wantLongPoll =
+          Boolean(stateVersion) &&
+          consecutiveFailures === 0 &&
+          !isImmediateProbe &&
+          untracked(() => store.remoteConnected());
         const pollStartedAt = Date.now();
         const res = await fetchRemoteDesktopStatus(
           cfg,
@@ -475,7 +483,8 @@ export function registerPhoneSync(
         clearTimeout(timer);
         timer = null;
       }
-      // Abort any zombie fetch frozen during backgrounding so resume probes immediately at 0ms
+      // Abort any zombie fetch frozen during backgrounding so resume probes immediately at 0ms without 15s wait
+      forceImmediateProbe = true;
       if (inFlightAbort) {
         inFlightAbort.abort();
         inFlightAbort = null;
@@ -490,5 +499,11 @@ export function registerPhoneSync(
       if (timer) clearTimeout(timer);
       if (inFlightAbort) inFlightAbort.abort();
     });
+  });
+
+  // Immediately re-probe when an optimistic remote toggle/command fails and marks state stale
+  effect(() => {
+    if (!store.remoteStateStale()) return;
+    checkRemoteLink?.(0);
   });
 }

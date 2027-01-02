@@ -542,19 +542,6 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       ),
     }));
   }
-  const dynamicReminder = buildDynamicTurnReminder({
-    now,
-    memories: activeMemories,
-    workspaceDir: ctx.workspaceDir || undefined,
-    copyOf: ctx.copyOf,
-    workspaceFiles: ctx.workspaceFiles,
-    lang: responseLang,
-    threadLang,
-  });
-  const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
-  // Fits even when every character is a token
-  const overflowPromptChars = Math.floor(contextTokens * 0.4);
-
   const openAiTools = selectToolsForTurn({
     toolsEnabled: ctx.toolsEnabled,
     webSearchEnabled: ctx.webSearchEnabled,
@@ -568,16 +555,31 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     simulatorActive: ctx.simulatorActive,
   });
 
+  const hasSimulatorTools = openAiTools.some((t) => t.function.name.startsWith("sim__"));
+  const dynamicReminder = buildDynamicTurnReminder({
+    now,
+    memories: activeMemories,
+    workspaceDir: ctx.workspaceDir || undefined,
+    copyOf: ctx.copyOf,
+    workspaceFiles: ctx.workspaceFiles,
+    // On local models, keep simulator instructions in the volatile turn reminder so llama-server's KV prefix never invalidates
+    hasSimulator: effectiveRoute === "local" && hasSimulatorTools,
+    lang: responseLang,
+    threadLang,
+  });
+  const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
+  // Fits even when every character is a token
+  const overflowPromptChars = Math.floor(contextTokens * 0.4);
+
   const targetBaseUrl = effectiveRoute === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
   const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
   const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : ctx.localModelId;
 
-  const hasSimulatorTools = openAiTools.some((t) => t.function.name.startsWith("sim__"));
   const effectiveSystem = buildStaticSystemPrompt(
     ctx.customSystemPrompt.trim() || ctx.systemPrompt,
     now,
     threadLang,
-    { hasSimulator: hasSimulatorTools },
+    { hasSimulator: effectiveRoute === "cloud" && hasSimulatorTools },
   );
 
   const fullHistory = historyForModel(session);
@@ -1043,6 +1045,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     let currentRes = res;
     let step = 0;
     let hitStepLimit = false;
+    let suppressToolImages = false;
     const maxSteps = MAX_AGENT_STEPS[effectiveRoute];
 
     while (currentRes.assistantTurn && step < maxSteps && !ctx.abortSignal.aborted) {
@@ -1115,10 +1118,27 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
         guard = new RepeatCallGuard(responseLang);
       }
       try {
+        if (suppressToolImages) {
+          extraMessages = extraMessages.map((em) => {
+            if (!("_toolImages" in em)) return em;
+            const { _toolImages: _drop, ...rest } = em;
+            return rest;
+          });
+        }
         currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
       } catch (stepErr) {
         const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
-        if (isContextOverflowError(stepMsg)) {
+        const hasToolImages = extraMessages.some((em) => Array.isArray(em._toolImages) && em._toolImages.length > 0);
+        if (hasToolImages && /image|vision|multimodal|media|unsupported.*content|cannot.*read/i.test(stepMsg)) {
+          // Active model is text-only (e.g. DeepSeek or llama-server without mmproj): drop tool screenshots and continue
+          suppressToolImages = true;
+          extraMessages = extraMessages.map((em) => {
+            if (!("_toolImages" in em)) return em;
+            const { _toolImages: _drop, ...rest } = em;
+            return rest;
+          });
+          currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
+        } else if (isContextOverflowError(stepMsg)) {
           ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
           const offloaded = offloadHistoryImages(withDocsInQuestion(messagesForApi), 0);
           docsMessage = null;

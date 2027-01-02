@@ -4,6 +4,7 @@ import { wiredLimitCommand } from "../../inference/fit";
 import type { SpecMode } from "../../inference/engine";
 import type { ContextMode } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
+import { invalidateVoiceBinaryCache } from "../../voice";
 import {
   HOMEBREW_MISSING,
   detectRuntimeEnvironment,
@@ -65,6 +66,7 @@ export function AdvancedTab(props: SettingsModalProps) {
         installDetail.set(ev.detail ? `${ev.id}: ${ev.phase} (${ev.detail})` : `${ev.id}: ${ev.phase}`);
       });
       refreshRuntime();
+      invalidateVoiceBinaryCache();
       if (res.installed.includes("llama-server")) props.onEngineInstalled?.();
       if (res.failed.length === 0) {
         props.onNotice?.(L("runtime.doneNotice", { count: res.installed.length }));

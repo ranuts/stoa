@@ -515,4 +515,48 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     const c2Blocks = toolResults[1]?.content as Array<Record<string, unknown>>;
     expect(c2Blocks[1]?.type).toBe("image");
   });
+
+  test("streamChat to Anthropic preserves native tool_result image blocks AND trailing user supplement messages", async () => {
+    const img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let sentMessages: Array<Record<string, unknown>> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<Record<string, unknown>> };
+      sentMessages = body.messages ?? [];
+      const sse = [
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+      ].join("");
+      return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }) as typeof fetch;
+    try {
+      await streamChat({
+        route: "cloud",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "test-key",
+        modelId: "claude-sonnet-4-6",
+        systemPrompt: "sys",
+        history: [{ id: "u1", role: "user", content: "verify" }],
+        extraMessages: [
+          { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "sim__screenshot", arguments: "{}" } }] },
+          { role: "tool", tool_call_id: "c1", content: "Captured frame", _toolImages: [img] },
+          { role: "user", content: "Also check the header contrast" },
+        ],
+        maxTokens: 64,
+        signal: new AbortController().signal,
+        onDelta: () => {},
+      });
+      const lastUser = sentMessages[sentMessages.length - 1];
+      const blocks = Array.isArray(lastUser?.content) ? (lastUser.content as Array<Record<string, unknown>>) : [];
+      const toolResult = blocks.find((b) => b.type === "tool_result");
+      const trailingText = blocks.find((b) => b.type === "text" && b.text === "Also check the header contrast");
+      expect(toolResult).toBeDefined();
+      expect(Array.isArray(toolResult?.content)).toBe(true);
+      const trBlocks = toolResult?.content as Array<Record<string, unknown>>;
+      expect(trBlocks.some((b) => b.type === "image")).toBe(true);
+      expect(trailingText).toBeDefined();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

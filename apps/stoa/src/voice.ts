@@ -67,7 +67,13 @@ const WHISPER_SERVER_PORT = 8178;
 const WHISPER_IDLE_MS = 5 * 60_000;
 
 const BINARY_PROBE_TTL_MS = 60_000;
+const NEGATIVE_PROBE_TTL_MS = 8_000;
 const binaryProbeCache = new Map<string, { value: string | null; expiresAt: number }>();
+
+/** Clears cached binary probe results (call after runtime dependencies are installed). */
+export function invalidateVoiceBinaryCache(): void {
+  binaryProbeCache.clear();
+}
 
 async function findFirstExisting(
   candidates: string[],
@@ -92,7 +98,7 @@ async function findFirstExisting(
       // binary not installed or not executable
     }
   }
-  binaryProbeCache.set(cacheKey, { value: null, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
+  binaryProbeCache.set(cacheKey, { value: null, expiresAt: Date.now() + NEGATIVE_PROBE_TTL_MS });
   return null;
 }
 
@@ -306,7 +312,10 @@ export function stopVoiceRecording(): void {
 /** A recorder that may not use the microphone ends at once and may leave little more than a file header. */
 const MIN_WAV_BYTES = 4096;
 
-export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRecordingHandle> {
+export async function startVoiceRecording(
+  recorderBin?: string,
+  onEarlyExit?: (stderr: string) => void,
+): Promise<VoiceRecordingHandle> {
   const rec = recorderBin ?? (await findSttBinaries()).recorder;
   if (!rec) {
     throw new Error("Voice recording requires `sox` or `ffmpeg`.");
@@ -331,17 +340,27 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   activeRecorder = child;
 
   let exited = false;
+  let stoppedByCaller = false;
+  let stderrTail = "";
   let exitResolver: (() => void) | null = null;
-  child.on("exit", () => {
+  child.on("stderr", (chunk) => {
+    stderrTail = `${stderrTail}${String(chunk)}`.slice(-400);
+  });
+  child.on("exit", (info) => {
     exited = true;
     if (activeRecorder === child) activeRecorder = null;
     exitResolver?.();
+    if (!stoppedByCaller && onEarlyExit) {
+      const reason = stderrTail.trim() || `recorder exited (${info.code ?? -1})`;
+      onEarlyExit(reason);
+    }
   });
 
   let stopPromise: Promise<string | null> | null = null;
   let shouldRemoveOnFinish = false;
 
   const stopInternal = (removeFile: boolean): Promise<string | null> => {
+    stoppedByCaller = true;
     if (removeFile) shouldRemoveOnFinish = true;
     if (stopPromise) {
       return removeFile
@@ -692,9 +711,9 @@ export async function transcribeAudioFile(
     // Pass Authorization header via curl stdin (`-K -`) so the API key never appears in `ps` args
     const escapedKey = backend.cloudKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
     const curlArgs = [
-      "-fsS",
+      "-sS",
       "--max-time",
-      "60",
+      "45",
       "-K",
       "-",
       "-X",
@@ -711,7 +730,7 @@ export async function transcribeAudioFile(
       try {
         let stdout = "";
         let stderr = "";
-        const child = spawn("curl", curlArgs, { stdin: "pipe", timeoutMs: 30_000 });
+        const child = spawn("curl", curlArgs, { stdin: "pipe", timeoutMs: 48_000 });
         child.on("stdout", (chunk) => { stdout += String(chunk); });
         child.on("stderr", (chunk) => { stderr += String(chunk); });
         child.on("exit", (info) => resolve({ code: info.code ?? -1, stdout, stderr }));
@@ -722,7 +741,12 @@ export async function transcribeAudioFile(
       }
     });
     if (res.code !== 0) throw new Error(res.stderr.trim() || `curl exit ${res.code}`);
-    const parsed = JSON.parse(res.stdout) as { text?: string; error?: { message?: string } };
+    let parsed: { text?: string; error?: { message?: string } };
+    try {
+      parsed = JSON.parse(res.stdout) as { text?: string; error?: { message?: string } };
+    } catch {
+      throw new Error(res.stdout.trim().slice(0, 200) || "Unexpected cloud transcription response");
+    }
     if (parsed.error?.message) throw new Error(parsed.error.message);
     return spokenText(parsed.text ?? "");
   }
@@ -730,7 +754,8 @@ export async function transcribeAudioFile(
   const modelPath = backend?.whisperModel ?? (await findLocalWhisperModel());
 
   // Fast path: warm resident whisper-server (~150-250ms, zero cold model load)
-  if (modelPath && ((warmWhisperServer && warmWhisperReady) || (await ensureWarmWhisperServer(modelPath)))) {
+  const warmMatches = Boolean(warmWhisperServer && warmWhisperReady && warmWhisperModelPath === modelPath);
+  if (modelPath && (warmMatches || (await ensureWarmWhisperServer(modelPath)))) {
     try {
       touchWarmWhisperIdleTimer();
       const res = await run(
@@ -752,7 +777,7 @@ export async function transcribeAudioFile(
           "translate=false",
           ...(lang === "zh" ? ["-F", `prompt=${ZH_WHISPER_PROMPT}`] : []),
         ],
-        { timeoutMs: 25_000 },
+        { timeoutMs: 26_000 },
       );
       if (res.code === 0 && res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout) as { text?: string };
@@ -761,7 +786,10 @@ export async function transcribeAudioFile(
           return spokenText(parsed.text);
         }
       }
+      // Reset unhealthy/wedged warm daemon so subsequent dictations never stall 25s
+      stopWarmWhisperServer();
     } catch {
+      stopWarmWhisperServer();
       // fall back to whisper-cli
     }
   }

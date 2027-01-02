@@ -143,6 +143,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       return;
     }
     case "approval": {
+      if (!claimWriteRequest(cmd.type, cmd.requestId)) return;
       const pending = store.approvals().find((a) => a.id === cmd.approvalId);
       if (pending) {
         pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
@@ -150,9 +151,14 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       return;
     }
     case "answer": {
+      if (!claimWriteRequest(cmd.type, cmd.requestId)) return;
       const question = store.questions().find((q) => q.id === cmd.questionId);
       if (question) question.resolve(cmd.text);
-      else if (cmd.sessionId) dispatchRemoteCommand({ type: "prompt", text: cmd.text, sessionId: cmd.sessionId }, ctx);
+      else if (cmd.sessionId)
+        dispatchRemoteCommand(
+          { type: "prompt", text: cmd.text, sessionId: cmd.sessionId, requestId: cmd.requestId },
+          ctx,
+        );
       return;
     }
     case "abort": {

@@ -460,7 +460,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           };
           for (const provider of listBuiltinConnectors()) {
             if (toolName.startsWith(provider.toolPrefix) && provider.isConnected(liveCtx)) {
-              const out = await provider.callTool(toolName, rawArgs, liveCtx);
+              const out = await provider.callTool(toolName, rawArgs, liveCtx, signal);
               if (out !== null) return out;
             }
           }

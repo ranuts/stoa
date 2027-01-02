@@ -577,7 +577,7 @@ const DESKTOP_ONLY_TOOLS = new Set([
   "edit_file",
 ]);
 const CHROME_HINT_RE = /\b(chrome|tab|browser|webpage|page|gmail|github|dom|screenshot|console|network)\b|浏览器|标签页|网页|截图|邮件/i;
-const SIMULATOR_HINT_RE = /\b(simulator|emulator|ios|iphone|ipad|android|apk|ipa|xcrun|simctl|adb|maestro|mobile|ui\s+test|tap|swipe|screen\s*shot)\b|模拟器|真机|手机端|移动端|安卓|苹果|点击|点一下|滑动|截屏|截图|界面验证|测试\s*app/i;
+const SIMULATOR_HINT_RE = /\b(simulator|emulator|simctl|adb|maestro|xcrun|ui\s+test|iphone\s+sim|android\s+emu)\b|模拟器|真机调试|手机端测试|移动端测试|打开模拟器|启动模拟器/i;
 const APP_OR_URL_HINT_RE = /\b(https?:\/\/|open\s+|launch\s+|applescript|safari|finder|notes|calendar|reminders|terminal|spotify|slack|mail)\b|打开|启动|备忘录|日历|提醒事项|访达/i;
 
 /**
@@ -613,56 +613,56 @@ export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] 
       }
       out.push(tool);
     }
-  }
 
-  if (opts.mcpTools && opts.mcpTools.length > 0) {
-    const simTools: OpenAIToolDef[] = [];
-    const otherMcpTools: OpenAIToolDef[] = [];
-    for (const tool of opts.mcpTools) {
-      if (tool.function.name.startsWith("sim__")) {
-        simTools.push(tool);
-      } else {
-        otherMcpTools.push(tool);
+    if (opts.mcpTools && opts.mcpTools.length > 0) {
+      const simTools: OpenAIToolDef[] = [];
+      const otherMcpTools: OpenAIToolDef[] = [];
+      for (const tool of opts.mcpTools) {
+        if (tool.function.name.startsWith("sim__")) {
+          simTools.push(tool);
+        } else {
+          otherMcpTools.push(tool);
+        }
       }
-    }
 
-    if (otherMcpTools.length > 0) {
-      const filteredMcp =
-        opts.permissionMode === "readonly"
-          ? otherMcpTools.filter((t) => !isMutatingTool(t.function.name))
-          : otherMcpTools;
-      const cap = opts.routeTarget === "local" ? LOCAL_MODEL_MCP_TOOLS : 64;
-      out.push(...filteredMcp.slice(0, cap));
-    }
-
-    // Built-in local Simulator tools: always exposed on cloud models for seamless
-    // agent self-discovery; on local models, attach all 9 tools when the prompt
-    // signals mobile/simulator work or a simulator is already booted.
-    if (simTools.length > 0) {
-      if (
-        opts.routeTarget === "cloud" ||
-        opts.simulatorActive ||
-        SIMULATOR_HINT_RE.test(opts.userText)
-      ) {
-        const filteredSim =
+      if (otherMcpTools.length > 0) {
+        const filteredMcp =
           opts.permissionMode === "readonly"
-            ? simTools.filter((t) => !isMutatingTool(t.function.name))
-            : simTools;
-        out.push(...filteredSim);
+            ? otherMcpTools.filter((t) => !isMutatingTool(t.function.name))
+            : otherMcpTools;
+        const cap = opts.routeTarget === "local" ? LOCAL_MODEL_MCP_TOOLS : 64;
+        out.push(...filteredMcp.slice(0, cap));
+      }
+
+      // Built-in local Simulator tools: always exposed on cloud models for seamless
+      // agent self-discovery; on local models, attach all 9 tools when the prompt
+      // signals mobile/simulator work or a simulator is already booted.
+      if (simTools.length > 0) {
+        if (
+          opts.routeTarget === "cloud" ||
+          opts.simulatorActive ||
+          SIMULATOR_HINT_RE.test(opts.userText)
+        ) {
+          const filteredSim =
+            opts.permissionMode === "readonly"
+              ? simTools.filter((t) => !isMutatingTool(t.function.name))
+              : simTools;
+          out.push(...filteredSim);
+        }
       }
     }
-  }
 
-  // Chrome DevTools MCP exposes 25+ tools; on local models only attach them
-  // when the user's prompt signals browser/page/Gmail interaction.
-  if (opts.chromeMcpTools && opts.chromeMcpTools.length > 0) {
-    if (opts.routeTarget === "cloud" || CHROME_HINT_RE.test(opts.userText)) {
-      const filteredChrome =
-        opts.permissionMode === "readonly"
-          ? opts.chromeMcpTools.filter((t) => !isMutatingTool(t.function.name))
-          : opts.chromeMcpTools;
-      const cap = opts.routeTarget === "local" ? 10 : 40;
-      out.push(...filteredChrome.slice(0, cap));
+    // Chrome DevTools MCP exposes 25+ tools; on local models only attach them
+    // when the user's prompt signals browser/page/Gmail interaction.
+    if (opts.chromeMcpTools && opts.chromeMcpTools.length > 0) {
+      if (opts.routeTarget === "cloud" || CHROME_HINT_RE.test(opts.userText)) {
+        const filteredChrome =
+          opts.permissionMode === "readonly"
+            ? opts.chromeMcpTools.filter((t) => !isMutatingTool(t.function.name))
+            : opts.chromeMcpTools;
+        const cap = opts.routeTarget === "local" ? 10 : 40;
+        out.push(...filteredChrome.slice(0, cap));
+      }
     }
   }
 

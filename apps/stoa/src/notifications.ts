@@ -290,8 +290,8 @@ async function showOsAlert(item: AppNotificationItem): Promise<void> {
 export function notifyUser(settings: AlertSettings, input: AlertInput): AppNotificationItem {
   const view = { inFront: isAppInFront(), onScreen: input.onScreen };
   const category = input.kind !== "done" ? "approval" : input.failed ? "error" : "reply";
-  // Requests and failures stay unread until explicitly visited/handled; successful replies seen on screen settle immediately
-  const read = input.kind === "done" && !input.failed && view.inFront && view.onScreen;
+  // Requests stay unread until answered; replies/errors shown directly in front of the user settle immediately
+  const read = input.kind === "done" && view.inFront && view.onScreen;
   const item = addEntry({ ...input, category }, read);
   if (wantsOsAlert(input.kind, settings, view)) {
     void showOsAlert(item);

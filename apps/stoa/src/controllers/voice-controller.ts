@@ -60,6 +60,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
   const { desktop, store, focusComposer, showNotice, onSendPrompt } = hooks;
 
   let voiceHandle: VoiceRecordingHandle | null = null;
+  let voiceRecordingThreadId = "";
   let activeSttBackend: SttBackendResolution | null = null;
   let mobileSpeech: SpeechSession | null = null;
   let mobileSpeechThreadId = "";
@@ -323,17 +324,18 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     }
     const h = voiceHandle;
     const backend = activeSttBackend;
+    const threadId = voiceRecordingThreadId || store.activeSessionId();
     voiceHandle = null;
+    voiceRecordingThreadId = "";
     activeSttBackend = null;
     voiceRecording.set(false);
     voiceElapsedSec.set(0);
     if (!h) return;
 
     voiceTranscribing.set(true);
-    const threadId = store.activeSessionId();
     try {
       const wav = await h.stop();
-      if (wav) await transcribe(wav, threadId, backend, false);
+      if (wav) await transcribe(wav, threadId, backend, false, sendImmediately);
       else showNotice(tr(store.locale(), io.platform() === "macos" ? "voice.noMicAccess" : "voice.noAudio"), true);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
@@ -343,7 +345,13 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
     }
   }
 
-  async function transcribe(wav: string, threadId: string, backend: typeof activeSttBackend, isRetry: boolean) {
+  async function transcribe(
+    wav: string,
+    threadId: string,
+    backend: typeof activeSttBackend,
+    isRetry: boolean,
+    sendImmediately = false,
+  ) {
     try {
       const text = await io.transcribe(wav, {
         language: voiceLang(),
@@ -351,8 +359,14 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       });
       if (text) {
         store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text), threadId);
-        focusComposer();
-        showNotice(tr(store.locale(), "voice.added"));
+        if (sendImmediately && onSendPrompt && store.activeSessionId() === threadId) {
+          const toSend = store.draft.of(threadId);
+          store.draft.set("", threadId);
+          onSendPrompt(toSend);
+        } else {
+          focusComposer();
+          showNotice(tr(store.locale(), "voice.added"));
+        }
       } else if (!isRetry) {
         keepRecording(threadId, wav, true);
         showNotice(tr(store.locale(), "voice.notHeard"), true);
@@ -425,18 +439,39 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
       if (kept) {
         keptRecordings.delete(threadId);
         voiceTranscribing.set(true);
-        await transcribe(kept.wav, threadId, backend, true);
-        voiceTranscribing.set(false);
+        try {
+          await transcribe(kept.wav, threadId, backend, true);
+        } finally {
+          voiceTranscribing.set(false);
+        }
         return;
       }
 
       if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
         try {
           activeSttBackend = backend;
+          voiceRecordingThreadId = threadId;
           if (backend.kind === "whisper-local" && backend.whisperModel) {
             void ensureWarmWhisperServer(backend.whisperModel);
           }
-          const handle = await io.record(backend.recorder);
+          const handle = await io.record(backend.recorder, (earlyErr) => {
+            if (voiceHandle !== handle) return;
+            voiceHandle = null;
+            voiceRecordingThreadId = "";
+            activeSttBackend = null;
+            voiceRecording.set(false);
+            voiceElapsedSec.set(0);
+            showNotice(
+              tr(
+                store.locale(),
+                /permission|denied|not authorized/i.test(earlyErr) && io.platform() === "macos"
+                  ? "voice.noMicAccess"
+                  : "voice.failed",
+                { error: earlyErr },
+              ),
+              true,
+            );
+          });
           if (voiceStartCancelled) {
             await handle.cancel().catch(() => undefined);
             return;
@@ -445,6 +480,7 @@ export function createVoiceController(hooks: VoiceControllerHooks, io: VoiceIo =
           voiceRecording.set(true);
         } catch (err) {
           activeSttBackend = null;
+          voiceRecordingThreadId = "";
           voiceRecording.set(false);
           const msg = err instanceof Error ? err.message : String(err);
           showNotice(tr(store.locale(), "voice.unavailable", { error: msg }), true);
