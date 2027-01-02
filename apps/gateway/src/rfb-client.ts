@@ -348,6 +348,11 @@ export class LocalRfbClient {
     this.port = port;
   }
 
+  /** Whether an RFB TCP session is currently open and authenticated. */
+  isConnected(): boolean {
+    return Boolean(this.socket && !this.socket.destroyed && this.reader);
+  }
+
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.disconnect(), IDLE_DISCONNECT_MS);
@@ -414,7 +419,7 @@ export class LocalRfbClient {
         }
         if (!isAllowed()) throw new RfbError("refused", "Input is no longer allowed");
         result = await fn();
-        this.touchIdle();
+        if (this.socket && !this.socket.destroyed) this.touchIdle();
       });
     this.inputQueue = next;
     return next.then(() => result);
@@ -784,20 +789,26 @@ export class LocalRfbClient {
   }
 
   private writePointer(mask: number, x: number, y: number): void {
+    if (!this.socket || this.socket.destroyed || this.width <= 0 || this.height <= 0) {
+      throw new RfbError("unavailable", "RFB disconnected");
+    }
     const buf = Buffer.alloc(6);
     buf[0] = 5; // PointerEvent
     buf[1] = mask;
-    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.width - 1), Math.round(x))), 2);
-    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.height - 1), Math.round(y))), 4);
-    this.socket?.write(buf);
+    buf.writeUInt16BE(Math.max(0, Math.min(this.width - 1, Math.round(x))), 2);
+    buf.writeUInt16BE(Math.max(0, Math.min(this.height - 1, Math.round(y))), 4);
+    this.socket.write(buf);
   }
 
   private writeKey(down: boolean, keysym: number): void {
+    if (!this.socket || this.socket.destroyed) {
+      throw new RfbError("unavailable", "RFB disconnected");
+    }
     const buf = Buffer.alloc(8, 0);
     buf[0] = 4; // KeyEvent
     buf[1] = down ? 1 : 0;
     buf.writeUInt32BE(keysym >>> 0, 4);
-    this.socket?.write(buf);
+    this.socket.write(buf);
   }
 
   sendPointer(

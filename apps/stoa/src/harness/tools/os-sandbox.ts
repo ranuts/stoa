@@ -176,10 +176,17 @@ export function buildSeatbeltProfile(
     if (!allowCredentials) {
       // What is planted there runs at the next `git` command, in a terminal or after an approved push.
       // Case-insensitive EREs protect case-insensitive APFS (`.MCP.json`, `.git/HOOKS`, `.Claude/...`).
+      // Emit globally (not just under workspace) so `/tmp` or `/var/folders` cannot stage & rename(2) payloads into workspace.
       const ciGitPath = caseInsensitiveEre("\\.git/((modules|worktrees)/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)");
       const ciGitDir = caseInsensitiveEre("\\.git$");
       const ciStartupFiles = caseInsensitiveEre(AI_STARTUP_FILES);
       const ciStartupDirs = AI_STARTUP_DIRS.map((d) => caseInsensitiveEre(regexOf(d))).join("|");
+      lines.push(
+        `(deny file-write* (regex #"^.*/${ciGitPath}"))`,
+        `(deny file-write-create file-write-unlink (regex #"^.*/${ciGitDir}"))`,
+        `(deny file-write* (regex #"^.*/${ciStartupFiles}$"))`,
+        `(deny file-write-create file-write-unlink (regex #"^.*/(${ciStartupDirs})$"))`,
+      );
       for (const dir of allowedSubpaths) {
         const ciDir = caseInsensitiveEre(regexOf(dir));
         lines.push(

@@ -1,5 +1,5 @@
 import { wholeRequest } from "../harness/rag";
-import { cleanup, Clipboard, computed, effect, Image, List, type ListRef, screenReaderEnabled, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, keymap, List, type ListRef, screenReaderEnabled, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Share } from "nsh-extra";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
@@ -121,9 +121,13 @@ const CARD_LAYOUT_MS = 60;
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
+  const hasUnreadBelow = signal(false);
   let wasGenerating = false;
   effect(() => {
     const isGenerating = props.isGenerating();
+    if (isGenerating && untracked(showJumpBottom)) {
+      hasUnreadBelow.set(true);
+    }
     // The card with the changed files appears below the text once the reply is done
     if (wasGenerating && !isGenerating && !untracked(showJumpBottom)) {
       const id = setTimeout(() => listRef?.scrollToEnd({ animated: true }), CARD_LAYOUT_MS);
@@ -139,6 +143,14 @@ export function MessageList(props: MessageListProps) {
   });
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
+  effect(() => {
+    if (editingMsgId() === null) return;
+    const unbind = keymap.bind("escape", () => editingMsgId.set(null), {
+      when: "always",
+      overFocused: true,
+    });
+    cleanup(() => unbind());
+  });
   const copiedMsgId = signal<string | null>(null);
   let prevSessionId = props.sessionId?.() ?? "";
   let prevLoaded = props.messagesLoaded?.() !== false;
@@ -156,6 +168,7 @@ export function MessageList(props: MessageListProps) {
       prevLoaded = loaded;
       prevMsgCount = count;
       showJumpBottom.set(false);
+      hasUnreadBelow.set(false);
       return;
     }
     prevLoaded = loaded;
@@ -164,10 +177,13 @@ export function MessageList(props: MessageListProps) {
       // Never yank the viewport down when the user scrolled up to read earlier messages,
       // except when the user themselves just sent a new prompt.
       if (!untracked(showJumpBottom) || latest?.role === "user") {
+        hasUnreadBelow.set(false);
         const t = setTimeout(() => {
           listRef?.scrollToEnd({ animated: true });
         }, 25);
         cleanup(() => clearTimeout(t));
+      } else {
+        hasUnreadBelow.set(true);
       }
     }
     prevMsgCount = count;
@@ -438,6 +454,7 @@ export function MessageList(props: MessageListProps) {
             (e.contentSize?.height ?? 0) - (offsetY + (h ?? 0));
           const shouldShowJump = distFromBottom > 140;
           if (shouldShowJump !== showJumpBottom()) showJumpBottom.set(shouldShowJump);
+          if (!shouldShowJump && hasUnreadBelow()) hasUnreadBelow.set(false);
           if (offsetY < 80 && hiddenCount() > 0) {
             const now = Date.now();
             if (now - lastAutoPageAt > 350) {
@@ -560,12 +577,18 @@ export function MessageList(props: MessageListProps) {
                       }
                     >
                       {/* Attached Images */}
-                      <If when={Boolean(msg().images && msg().images!.length > 0)}>
+                      <If when={Boolean(msg().images?.some((img) => img.dataUrl && !img.dataUrl.startsWith("attachment://")))}>
                         <View class={`flex-row flex-wrap gap-2 ${msg().content ? "mb-2.5" : ""}`}>
-                          <Each of={msg().images ?? []} key={(img) => img.id}>
+                          <Each
+                            of={(msg().images ?? []).filter(
+                              (img) => Boolean(img.dataUrl) && !img.dataUrl.startsWith("attachment://"),
+                            )}
+                            key={(img) => img.id}
+                          >
                             {(img) => (
                               <Image
                                 src={img().dataUrl}
+                                accessibilityLabel={img().name || tr(currentLocale(), "a11y.attachedImage")}
                                 class="w-32 h-24 rounded-xl border border-border"
                               />
                             )}
@@ -848,11 +871,15 @@ export function MessageList(props: MessageListProps) {
                       </View>
                       <View
                         role="button"
-                        class={`px-3 rounded-xl bg-primary ${isPhone ? "min-h-11 justify-center" : "py-1.5"}`}
+                        accessibilityState={{ disabled: !editingDraft().trim() }}
+                        class={`px-3 rounded-xl bg-primary ${isPhone ? "min-h-11 justify-center" : "py-1.5"} ${
+                          editingDraft().trim() ? "" : "opacity-40"
+                        }`}
                         onPress={() => {
                           const next = editingDraft().trim();
+                          if (!next) return;
                           editingMsgId.set(null);
-                          if (next) props.onEditAndBranch(msg().id, next);
+                          props.onEditAndBranch(msg().id, next);
                         }}
                       >
                         <Text class="text-xs font-medium text-primary-foreground">
@@ -1094,10 +1121,11 @@ export function MessageList(props: MessageListProps) {
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);
+              hasUnreadBelow.set(false);
             }}
           >
             <Icon name="chevron-down" size={17} tone="foreground" />
-            <If when={props.isGenerating()}>
+            <If when={props.isGenerating() || hasUnreadBelow()}>
               <View class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent border-2 border-card" />
             </If>
           </View>

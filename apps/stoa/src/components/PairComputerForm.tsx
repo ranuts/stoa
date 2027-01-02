@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { Clipboard, type InputRef, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
@@ -27,7 +27,9 @@ export function PairComputerForm(props: PairComputerFormProps) {
   const isLinkWrong = signal(false);
   const hostInput = signal("");
   const pinInput = signal("");
+  const pinError = signal<string | null>(null);
   const pinBusy = signal(false);
+  let pinInputRef: InputRef | null = null;
 
   const pairLink = (raw: string) => {
     const isPaired = props.onPairLink(raw);
@@ -37,11 +39,13 @@ export function PairComputerForm(props: PairComputerFormProps) {
   };
 
   const pasteLink = () => {
-    void Clipboard.readText().then((raw) => {
-      const text = (raw ?? "").trim();
-      if (text) pairLink(text);
-      else props.onNotice(L("settings.clipboardEmpty"));
-    });
+    void Clipboard.readText()
+      .catch(() => "")
+      .then((raw) => {
+        const text = (raw ?? "").trim();
+        if (text) pairLink(text);
+        else props.onNotice(L("settings.clipboardEmpty"));
+      });
   };
 
   const submitLink = () => {
@@ -53,20 +57,33 @@ export function PairComputerForm(props: PairComputerFormProps) {
     if (pinBusy() || !props.onPairByPin) return;
     const host = hostInput().trim();
     if (!host) {
-      props.onNotice(L("mobileNav.pinIpMissing"));
+      const msg = L("mobileNav.pinIpMissing");
+      pinError.set(msg);
+      props.onNotice(msg);
       return;
     }
     // The code only works on the same network: a relay never sees pairing secrets
     if (/^https:\/\//i.test(host)) {
-      props.onNotice(L("mobileNav.pinRelayNotice"));
+      const msg = L("mobileNav.pinRelayNotice");
+      pinError.set(msg);
+      props.onNotice(msg);
       return;
     }
+    const cleanPin = pinInput().replace(/\D/g, "");
+    if (cleanPin.length !== 6) {
+      const msg = L("mobileNav.pinCodeInvalid");
+      pinError.set(msg);
+      props.onNotice(msg);
+      return;
+    }
+    pinError.set(null);
     pinBusy.set(true);
     void props
-      .onPairByPin(host, pinInput())
+      .onPairByPin(host, cleanPin)
       .then((ok) => {
         if (!ok) return;
         pinInput.set("");
+        pinError.set(null);
         props.onDone?.();
       })
       .finally(() => pinBusy.set(false));
@@ -107,6 +124,7 @@ export function PairComputerForm(props: PairComputerFormProps) {
           </View>
           <Input
             class={INPUT_CLASS}
+            accessibilityLabel={L("pairing.linkTitle")}
             placeholder="stoa://pair?url=..."
             keyboardType="url"
             autoCapitalize="none"
@@ -134,21 +152,36 @@ export function PairComputerForm(props: PairComputerFormProps) {
             <Text class="text-xs text-muted-foreground leading-5">{L("pairing.pinWarning")}</Text>
             <Input
               class={INPUT_CLASS}
+              accessibilityLabel={L("mobileNav.pinIpPlaceholder")}
               placeholder={L("mobileNav.pinIpPlaceholder")}
               keyboardType="numbers-and-punctuation"
               autoCapitalize="none"
               autoCorrect={false}
               value={hostInput()}
-              onChange={(e) => hostInput.set(e.value)}
+              onChange={(e) => {
+                hostInput.set(e.value);
+                pinError.set(null);
+              }}
+              onSubmit={() => pinInputRef?.focus()}
             />
             <Input
+              ref={(el: InputRef) => {
+                pinInputRef = el;
+              }}
               class={INPUT_CLASS}
+              accessibilityLabel={L("mobileNav.pinCodePlaceholder")}
               placeholder={L("mobileNav.pinCodePlaceholder")}
               keyboardType="number-pad"
               value={pinInput()}
-              onChange={(e) => pinInput.set(e.value.replace(/\D/g, "").slice(0, 6))}
+              onChange={(e) => {
+                pinInput.set(e.value.replace(/\D/g, "").slice(0, 6));
+                pinError.set(null);
+              }}
               onSubmit={submitPin}
             />
+            <If when={Boolean(pinError())}>
+              <Text role="alert" class="px-1 text-xs leading-5 text-destructive">{pinError()!}</Text>
+            </If>
             <View
               role="button"
               accessibilityState={{ disabled: pinBusy() }}

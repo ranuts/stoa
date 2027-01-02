@@ -164,12 +164,13 @@ install_from_source() {
   echo "==> No matching prebuilt GitHub Release DMG available. Falling back to local source build..."
   command -v git >/dev/null 2>&1 || die "git is required to build from source."
   command -v bun >/dev/null 2>&1 || die "Bun is required to build from source (https://bun.sh)."
+  command -v cargo >/dev/null 2>&1 || die "Rust/Cargo is required to build from source (https://rustup.rs)."
   if ! command -v nsh >/dev/null 2>&1; then
     command -v brew >/dev/null 2>&1 || die "Homebrew (or nsh >= ${MIN_NSH_VERSION}) is required to build from source."
   fi
   require_nsh
   git clone --depth 1 "https://github.com/${REPO}.git" "${TMP_DIR}/stoa"
-  (cd "${TMP_DIR}/stoa" && bun install --frozen-lockfile && bash scripts/package-macos.sh --thin)
+  (cd "${TMP_DIR}/stoa" && bun install --frozen-lockfile && bash scripts/package-macos.sh --thin --skip-tests)
   echo "==> Installing ${APP_NAME} to ${INSTALL_DIR}..."
   install_app "${TMP_DIR}/stoa/apps/stoa/.nsh/out/${APP_NAME}" "${INSTALL_DIR}"
 }

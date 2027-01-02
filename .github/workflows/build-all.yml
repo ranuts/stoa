@@ -22,6 +22,7 @@ env:
 jobs:
   fast-checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
@@ -137,6 +138,7 @@ jobs:
     needs: fast-checks
     if: needs.fast-checks.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -179,8 +181,9 @@ jobs:
           bun run build
 
   package-desktop:
-    needs: fast-checks
+    needs: [fast-checks, verify]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -288,9 +291,10 @@ jobs:
           include-hidden-files: true
 
   package-android:
-    needs: fast-checks
+    needs: [fast-checks, verify]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -370,6 +374,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

@@ -28,8 +28,22 @@ const MAX_BACKOFF_MS = 15_000;
 /** A phone that watches says so again within this time; one that vanished does not keep the stream going. */
 const SCREEN_IDLE_MS = 180_000;
 
+function isSecureRelayOrigin(origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === "https:") return true;
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const isRelayConfigured = Boolean(
-  RELAY_ORIGIN && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY,
+  isSecureRelayOrigin(RELAY_ORIGIN) && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY,
 );
 
 let ws: WebSocket | null = null;

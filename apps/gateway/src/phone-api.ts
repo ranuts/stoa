@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CommandAnswer, E2eeEnvelope } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
-import { stateFor, stateVersion } from "./desktop-state.ts";
+import { stateFor, stateVersion, waitForStateChange } from "./desktop-state.ts";
 import { openCommand, seal } from "./envelope.ts";
 import { getLanIp } from "./net.ts";
 import { isRevoked, sawLanPeer } from "./peers.ts";
@@ -44,8 +44,18 @@ export async function handlePhoneRequest(
   });
 
   if (url === "/stoa/v1/status" && req.method === "GET") {
+    const clientVersion = header(req, "x-stoa-state", 80);
+    const rawUrl = req.url || url;
+    const rawWait = rawUrl.includes("?")
+      ? Number(new URL(rawUrl, "http://127.0.0.1").searchParams.get("wait") ?? "0")
+      : 0;
+    const waitMs = Number.isFinite(rawWait) && rawWait > 0 ? Math.min(25_000, Math.floor(rawWait)) : 0;
+    if (waitMs > 0 && clientVersion && clientVersion === stateVersion()) {
+      await waitForStateChange(clientVersion, waitMs, res);
+      if (res.destroyed || res.writableEnded) return;
+    }
     const version = stateVersion();
-    const isKnown = req.headers["x-stoa-state"] === version;
+    const isKnown = clientVersion === version;
     const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200), header(req, "x-stoa-reads", 40) === "session-parts");
     const state = latest ? await seal(latest, "state") : null;
     send(200, {

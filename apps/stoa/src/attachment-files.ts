@@ -197,7 +197,7 @@ export async function hydrateImages(
     images.map(async (img) => {
       if (!isLeftInFile(img)) return img;
       const fileName = img.dataUrl.slice(ATTACHMENT_PREFIX.length);
-      if (!fileName || fileName.includes("/") || fileName.includes("..")) return img;
+      if (!fileName || attachmentOfFile(fileName) !== fileName) return img;
       try {
         const dataUrl = await readPicture(`${aDir}/${fileName}`);
         if (!dataUrl) return img;

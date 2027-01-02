@@ -6,6 +6,7 @@ import {
   selectAcpPermissionOption,
 } from "./protocol/acp";
 import { createPromptMemory } from "./protocol/prompt-repeats";
+import { joinSessionParts, sessionPartsSince } from "./protocol/session-parts";
 import { continuesText, heldOf, joinText, type StreamedText, textSince } from "./protocol/streamed-text";
 import { isContextOverflowError, maskSecretsForCloud, maskSecretsInPayload } from "./secret-mask";
 
@@ -361,5 +362,90 @@ describe("@stoa/core pure package", () => {
     expect((msg.content[3] as { text: string }).text).toContain("[REDACTED_OPENAI_KEY]");
     expect(msg.reasoning_details).toEqual(payload.messages[0]!.reasoning_details);
     expect(msg.extra_content).toEqual(payload.messages[0]!.extra_content);
+  });
+
+  test("secret-mask redacts Stripe live/test secret keys and AWS STS ASIA temporary access keys", () => {
+    const fakeStripeLive = ["sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz123456"].join("_");
+    const stripeLive = maskSecretsForCloud(`STRIPE=${fakeStripeLive}`);
+    expect(stripeLive.maskedCount).toBe(1);
+    expect(stripeLive.text).toContain("[REDACTED_STRIPE_KEY]");
+    expect(stripeLive.text).not.toContain(fakeStripeLive);
+
+    const fakeStripeTest = ["sk", "test", "51AbCdEfGhIjKlMnOpQrStUvWxYz123456"].join("_");
+    const stripeTest = maskSecretsForCloud(`STRIPE=${fakeStripeTest}`);
+    expect(stripeTest.maskedCount).toBe(1);
+    expect(stripeTest.text).toContain("[REDACTED_STRIPE_KEY]");
+
+    const fakeAwsSts = ["ASIA", "IOSFODNN7EXAMPLE"].join("");
+    const awsSts = maskSecretsForCloud(`AWS_ACCESS_KEY_ID=${fakeAwsSts}`);
+    expect(awsSts.maskedCount).toBe(1);
+    expect(awsSts.text).toContain("[REDACTED_AWS_ACCESS_KEY]");
+    expect(awsSts.text).not.toContain(fakeAwsSts);
+  });
+
+  test("sessionPartsSince structural diff matches round-trip without JSON.stringify overhead", () => {
+    const before = [
+      {
+        id: "s1",
+        title: "First",
+        messages: [
+          {
+            id: "m1",
+            role: "user" as const,
+            content: "hello",
+          },
+          {
+            id: "m2",
+            role: "assistant" as const,
+            content: "hi",
+            toolCalls: [
+              { id: "t1", name: "read_text_file", args: "{}", status: "done" as const, result: "ok" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "s2",
+        title: "Unchanged",
+        messages: [{ id: "m3", role: "user" as const, content: "stay" }],
+      },
+    ];
+    const now = [
+      {
+        id: "s1",
+        title: "First",
+        messages: [
+          { id: "m1", role: "user" as const, content: "hello" },
+          {
+            id: "m2",
+            role: "assistant" as const,
+            content: "hi updated",
+            toolCalls: [
+              { id: "t1", name: "read_text_file", args: "{}", status: "done" as const, result: "ok" },
+              { id: "t2", name: "search_workspace", args: "{\"q\":\"a\"}", status: "running" as const },
+            ],
+          },
+        ],
+      },
+      {
+        id: "s2",
+        title: "Unchanged",
+        messages: [{ id: "m3", role: "user" as const, content: "stay" }],
+      },
+    ];
+    const parts = sessionPartsSince("rev-1", before, now);
+    expect(parts.sessions[1]).toBe("s2");
+    const s1Part = parts.sessions[0];
+    expect(typeof s1Part).toBe("object");
+    if (typeof s1Part === "object") {
+      expect(s1Part.messages[0]).toBe("m1");
+      const m2Part = s1Part.messages[1];
+      expect(typeof m2Part).toBe("object");
+      if (typeof m2Part === "object") {
+        expect(m2Part.toolCalls?.[0]).toBe("t1");
+        expect(typeof m2Part.toolCalls?.[1]).toBe("object");
+      }
+    }
+    expect(joinSessionParts(before, parts)).toEqual(now);
   });
 });

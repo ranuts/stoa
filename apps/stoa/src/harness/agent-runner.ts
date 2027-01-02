@@ -593,7 +593,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     ...dropOldPictures(history.slice(0, -1)).map(replayCachedTurnPrompt),
     { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
-  const latestUserMsg = history[history.length - 1];
+  const latestUserMsg = fullHistory[fullHistory.length - 1];
   if (latestUserMsg?.role === "user" && latestUserMsg.id) {
     rememberSentTurnPrompt(latestUserMsg.id, latestUserMsg.content, finalUserPrompt);
   }

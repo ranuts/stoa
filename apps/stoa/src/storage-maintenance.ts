@@ -439,28 +439,41 @@ export function parseThreadsBackupJson(raw: string): Session[] {
   return list.map(sessionFromBackup).filter((s): s is Session => s !== null);
 }
 
-/** Null for what is not a thread. */
+/** Null for what is not a thread. Allowlists only portable fields from untrusted backup files. */
 function sessionFromBackup(item: unknown): Session | null {
   if (!item || typeof item !== "object") return null;
-  const { loadError: _error, ...rec } = item as Partial<Session>;
+  const rec = item as Partial<Session>;
   if (typeof rec.id !== "string" || !rec.id.trim() || !Array.isArray(rec.messages)) return null;
-  const validMsgs = rec.messages.filter(
-    (m): m is Session["messages"][number] =>
-      Boolean(
-        m &&
-          typeof m === "object" &&
-          typeof m.id === "string" &&
-          (m.role === "user" || m.role === "assistant") &&
-          typeof m.content === "string",
-      ),
-  );
+  const isSafeInlineImage = (url: unknown): boolean =>
+    typeof url === "string" && /^data:image\/[a-z0-9.+-]+;base64,/i.test(url.slice(0, 64));
+  const validMsgs = rec.messages
+    .filter(
+      (m): m is Session["messages"][number] =>
+        Boolean(
+          m &&
+            typeof m === "object" &&
+            typeof m.id === "string" &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string",
+        ),
+    )
+    .map((m) => {
+      const cleaned = withoutStoredParts(m);
+      if (!cleaned.images) return cleaned;
+      const safeImages = cleaned.images.filter((img) => isSafeInlineImage(img?.dataUrl));
+      return safeImages.length === cleaned.images.length
+        ? cleaned
+        : { ...cleaned, images: safeImages.length > 0 ? safeImages : undefined };
+    });
   return {
-    ...rec,
     id: rec.id.trim(),
     title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Imported Thread",
-    messages: validMsgs.map(withoutStoredParts),
+    messages: validMsgs,
     messagesLoaded: true,
     updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
+    ...(typeof rec.pinned === "boolean" ? { pinned: rec.pinned } : {}),
+    ...(typeof rec.compactedThroughId === "string" ? { compactedThroughId: rec.compactedThroughId } : {}),
+    ...(typeof rec.forkOriginCount === "number" ? { forkOriginCount: rec.forkOriginCount } : {}),
   };
 }
 

@@ -220,6 +220,28 @@ export function isFailoverEligibleError(errMsg: string): boolean {
   return /\b(402|429|500|502|503|504|529)\b|fetch failed|econnrefused|network|timed out|stream stalled/i.test(errMsg);
 }
 
+let cooldownExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleNextCooldownExpiry(now = Date.now()): void {
+  if (cooldownExpiryTimer) {
+    clearTimeout(cooldownExpiryTimer);
+    cooldownExpiryTimer = null;
+  }
+  let earliest = Number.POSITIVE_INFINITY;
+  for (const st of healthMap.values()) {
+    if (st.cooldownUntil > now && st.cooldownUntil < earliest) {
+      earliest = st.cooldownUntil;
+    }
+  }
+  if (!Number.isFinite(earliest)) return;
+  const delay = Math.max(50, Math.min(earliest - now + 50, 10 * 60_000));
+  cooldownExpiryTimer = setTimeout(() => {
+    cooldownExpiryTimer = null;
+    providerHealthVersion.update((v) => v + 1);
+    scheduleNextCooldownExpiry();
+  }, delay);
+}
+
 export function recordProviderFailure(
   providerId: string,
   errMsg: string,
@@ -237,6 +259,7 @@ export function recordProviderFailure(
   st.cooldownUntil = now + cooldownMs;
   persistHealthMap();
   providerHealthVersion.update((v) => v + 1);
+  scheduleNextCooldownExpiry(now);
   return cooldownMs;
 }
 

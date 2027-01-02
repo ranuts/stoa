@@ -376,7 +376,7 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
 
     if (hasRfbCredentials()) {
       try {
-        if (!(await verifyMacScreenSharingOwner())) {
+        if (!rfbClient.isConnected() && !(await verifyMacScreenSharingOwner())) {
           throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
         }
         const frame = await rfbClient.captureFrame(getRfbCredentials());
@@ -625,7 +625,7 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
     wakeMacDisplay(25);
     if (hasRfbCredentials()) {
       try {
-        if (!(await verifyMacScreenSharingOwner())) {
+        if (!rfbClient.isConnected() && !(await verifyMacScreenSharingOwner())) {
           throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
         }
         const creds = getRfbCredentials();

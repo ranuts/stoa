@@ -399,7 +399,16 @@ export function registerPhoneSync(
           held = {};
           store.remoteStateStale.set(false);
         }
-        const res = await fetchRemoteDesktopStatus(cfg, stateVersion, held, ac.signal);
+        const wantLongPoll = Boolean(stateVersion);
+        const pollStartedAt = Date.now();
+        const res = await fetchRemoteDesktopStatus(
+          cfg,
+          stateVersion,
+          held,
+          ac.signal,
+          wantLongPoll ? 15_000 : 0,
+        );
+        const elapsedMs = Date.now() - pollStartedAt;
         if (cancelled || gen !== pollGen || ac.signal.aborted) return;
         inFlightAbort = null;
         consecutiveFailures = 0;
@@ -409,7 +418,13 @@ export function registerPhoneSync(
         if (res.rttMs) store.remoteRttMs.set(res.rttMs);
         if (res.capabilities) store.remoteHostCapabilities.set(res.capabilities);
         applySnapshot(res.state);
-        if (store.isGenerating()) nextDelay = 350;
+        if (res.state) {
+          nextDelay = store.isGenerating() ? 60 : 120;
+        } else if (wantLongPoll && elapsedMs >= 2000) {
+          nextDelay = 120;
+        } else {
+          nextDelay = store.isGenerating() ? 350 : 1200;
+        }
       } catch (err) {
         if (inFlightAbort === ac) inFlightAbort = null;
         // Aborted intentionally on background pause or immediate foreground re-probe

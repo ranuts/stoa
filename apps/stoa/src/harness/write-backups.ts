@@ -5,7 +5,13 @@ import process from "process";
 import { sha256Hex } from "../gateway-credentials";
 import { bytesToBase64 } from "../images";
 import { normalizeFsPath } from "../platform";
-import { resolveSymlinkTarget, resolveToolPath } from "./tools/sandbox";
+import {
+  isHiddenRunsLater,
+  isRealPathInsideWorkspace,
+  isSensitivePath,
+  resolveSymlinkTarget,
+  resolveToolPath,
+} from "./tools/sandbox";
 
 /** The old text of a larger file is not kept, so writing to it cannot be undone. */
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -97,23 +103,33 @@ function openBackups(): BackupIndex | null {
 
 const threadPrefix = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.`;
 
-const MAX_CACHED_TEXT_CHARS = 64 * 1024 * 1024;
+const MAX_CACHED_TEXT_CHARS = 16 * 1024 * 1024;
+const cachedAt = new Map<string, number>();
 
 /**
- * Only the old texts go when there are too many. An entry that went would be read again by the
- * screen that shows it, which would push out the next one, without end.
+ * Keeps cached diff texts bounded. Entries older than 2s that exist on disk are evicted so
+ * switching back to an earlier thread reloads them on demand; freshly loaded entries drop only
+ * their text to avoid reload thrashing if >16 MB of diffs are visible simultaneously.
  */
 function putCachedBackup(index: BackupIndex, toolCallId: string, value: SavedBackup | Promise<void>): void {
   index.entries.delete(toolCallId);
   index.entries.set(toolCallId, value);
+  cachedAt.set(toolCallId, Date.now());
   if (value instanceof Promise || !value.previousContent) return;
   const sizeOf = (e: SavedBackup | Promise<void>) => (e instanceof Promise ? 0 : (e.previousContent?.length ?? 0));
   let total = [...index.entries.values()].reduce((sum, e) => sum + sizeOf(e), 0);
+  const now = Date.now();
   for (const [id, entry] of index.entries) {
     if (total <= MAX_CACHED_TEXT_CHARS) return;
     if (entry instanceof Promise || id === toolCallId) continue;
     total -= sizeOf(entry);
-    index.entries.set(id, { ...entry, previousContent: undefined });
+    const ageMs = now - (cachedAt.get(id) ?? 0);
+    if (index.files.has(id) && ageMs > 2000) {
+      index.entries.delete(id);
+      cachedAt.delete(id);
+    } else {
+      index.entries.set(id, { ...entry, previousContent: undefined });
+    }
   }
 }
 
@@ -167,11 +183,16 @@ export async function captureWriteBackup(
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     const rawPath = String(parsed.path ?? "").trim();
     if (!rawPath) return null;
-    const fullPath = await resolveSymlinkTarget(resolveToolPath(rawPath, workspaceDir));
+    const rawResolved = resolveToolPath(rawPath, workspaceDir);
+    const fullPath = await resolveSymlinkTarget(rawResolved);
+    if (isSensitivePath(fullPath) || isHiddenRunsLater(rawResolved, fullPath)) return null;
+    if (workspaceDir && !(await isRealPathInsideWorkspace(fullPath, workspaceDir))) return null;
     const existed = await fs.exists(fullPath);
     const base = { fullPath, existed, isRewrite: toolName !== "edit_file" };
     if (!existed) return base;
-    if ((await fs.stat(fullPath)).size > MAX_BACKUP_BYTES) return { ...base, tooLarge: true };
+    const st = await fs.stat(fullPath);
+    if (!st.isFile()) return null;
+    if (st.size > MAX_BACKUP_BYTES) return { ...base, tooLarge: true };
     const previousContent = await fs.readFile(fullPath, "utf8").catch(() => null);
     // Text that does not survive a UTF-8 round trip cannot be restored faithfully.
     if (previousContent !== null && !previousContent.includes("\uFFFD")) return { ...base, previousContent };
@@ -361,6 +382,22 @@ export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteRe
     const backup = JSON.parse(raw) as SavedBackup;
     if (backup.tooLarge) return noBackup;
     if (backup.undone || isUndone) return { ok: false, code: "undone", message: "This edit was already undone" };
+    const lst = await fs.lstat(backup.fullPath).catch(() => null);
+    if (!lst || lst.isSymbolicLink() || !lst.isFile()) {
+      return {
+        ok: false,
+        code: "changed",
+        message: "File changed after this edit, so it was not undone",
+      };
+    }
+    const realTarget = await resolveSymlinkTarget(backup.fullPath);
+    if (normalizeFsPath(realTarget) !== normalizeFsPath(backup.fullPath) || isSensitivePath(realTarget)) {
+      return {
+        ok: false,
+        code: "changed",
+        message: "File changed after this edit, so it was not undone",
+      };
+    }
     const current = await fs.readFile(backup.fullPath, "utf8").catch(() => null);
     if (current === null || (await sha256Hex(current)) !== backup.writtenHash) {
       return {
@@ -370,12 +407,18 @@ export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteRe
       };
     }
     if (backup.existed) {
-      await fs.writeFile(
-        backup.fullPath,
+      const payload =
         backup.previousBytes !== undefined
           ? Uint8Array.from(atob(backup.previousBytes), (c) => c.charCodeAt(0))
-          : (backup.previousContent ?? ""),
-      );
+          : (backup.previousContent ?? "");
+      const tmpPath = `${backup.fullPath}.stoa-undo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+      try {
+        await fs.writeFile(tmpPath, payload);
+        await fs.rename(tmpPath, backup.fullPath);
+      } catch (writeErr) {
+        await fs.unlink(tmpPath).catch(() => undefined);
+        throw writeErr;
+      }
     } else {
       await fs.unlink(backup.fullPath);
     }

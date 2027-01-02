@@ -488,6 +488,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         !unloadInFlight &&
         !hooks.mainWindowOpen() &&
         store.runningModelId() &&
+        !store.busyModelId() &&
         !store.isGenerating() &&
         store.startingIds().length === 0
       ) {
@@ -499,6 +500,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
             unloadInFlight = false;
             if (
               !hooks.mainWindowOpen() &&
+              !store.busyModelId() &&
               !store.isGenerating() &&
               store.startingIds().length === 0 &&
               store.runningModelId() === unloadedId
@@ -520,6 +522,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       if (
         !unloadInFlight &&
         store.runningModelId() &&
+        !store.busyModelId() &&
         !store.isGenerating() &&
         store.startingIds().length === 0 &&
         Date.now() - hooks.getLastActivityAt() >= mins * 60_000
@@ -530,9 +533,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           try {
             await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
             if (
+              !store.busyModelId() &&
               !store.isGenerating() &&
               store.startingIds().length === 0 &&
-              store.runningModelId() === unloadedId
+              store.runningModelId() === unloadedId &&
+              Date.now() - hooks.getLastActivityAt() >= mins * 60_000
             ) {
               hooks.setIdleUnloadedModelId(unloadedId);
               hooks.stopEngine();

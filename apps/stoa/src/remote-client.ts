@@ -1097,6 +1097,7 @@ export async function fetchRemoteDesktopStatus(
   knownVersion = "",
   held: HeldRemoteState = {},
   signal?: AbortSignal,
+  waitMs = 0,
 ): Promise<{
   ok: boolean;
   lanIp: string | null;
@@ -1106,6 +1107,8 @@ export async function fetchRemoteDesktopStatus(
   rttMs?: number;
 }> {
   const t0 = Date.now();
+  const effectiveWait = knownVersion && waitMs > 0 ? Math.min(25_000, Math.floor(waitMs)) : 0;
+  const path = effectiveWait > 0 ? `/stoa/v1/status?wait=${effectiveWait}` : "/stoa/v1/status";
   const res = await fetchRemoteJson<{
     ok: boolean;
     lanIp: string | null;
@@ -1114,13 +1117,13 @@ export async function fetchRemoteDesktopStatus(
     state: E2eeEnvelope | null;
   }>(
     cfg,
-    "/stoa/v1/status",
+    path,
     {
       method: "GET",
       signal,
       headers: { ...(knownVersion ? { "X-Stoa-State": knownVersion } : {}), "X-Stoa-Has": describeHeld(held), "X-Stoa-Reads": "session-parts" },
     },
-    3500,
+    effectiveWait > 0 ? effectiveWait + 4000 : 3500,
   );
   const state = await openRemoteState(cfg, res.state, held);
   return {
@@ -1130,7 +1133,7 @@ export async function fetchRemoteDesktopStatus(
     version: held.isBehind ? "" : res.version,
     capabilities: res.capabilities,
     state,
-    rttMs: Math.max(1, Date.now() - t0),
+    rttMs: effectiveWait > 0 ? undefined : Math.max(1, Date.now() - t0),
   };
 }
 

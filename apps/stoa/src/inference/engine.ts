@@ -703,7 +703,7 @@ export function stopManagedEngine(): void {
   }
 }
 
-async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
+export async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
   const prev = activeChild;
   activeChild = null;
   if (!prev) return;

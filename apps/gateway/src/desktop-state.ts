@@ -9,6 +9,7 @@ let count = 0;
 /** As the desktop sent it: without `sessions` when only the rest changed. */
 let latestWire: RemoteDesktopSnapshot | null = null;
 let latestFull: RemoteDesktopSnapshot | null = null;
+const stateWaiters = new Set<() => void>();
 
 /** Phones on the same Wi-Fi ask one after another, so one of them may be a little behind. */
 const KEPT_VERSIONS = 3;
@@ -39,6 +40,40 @@ export function setDesktopState(snapshot: RemoteDesktopSnapshot): void {
   latestWire = enriched;
   count += 1;
   latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
+  if (stateWaiters.size > 0) {
+    const waiters = [...stateWaiters];
+    stateWaiters.clear();
+    for (const wake of waiters) wake();
+  }
+}
+
+/**
+ * Waits up to `waitMs` for `stateVersion()` to advance past `knownVersion`, or for the response
+ * socket to close. Enables push-grade LAN sync without short-polling radio wakeups.
+ */
+export function waitForStateChange(
+  knownVersion: string,
+  waitMs: number,
+  res: { once(ev: "close", fn: () => void): unknown; off(ev: "close", fn: () => void): unknown },
+): Promise<void> {
+  const clamped = Math.max(0, Math.min(25_000, Math.floor(waitMs)));
+  if (!knownVersion || clamped <= 0 || stateVersion() !== knownVersion) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stateWaiters.delete(finish);
+      res.off("close", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, clamped);
+    stateWaiters.add(finish);
+    res.once("close", finish);
+  });
 }
 
 /** Read-only covers this computer's screen too. Until the desktop told its mode, nothing may be clicked. */

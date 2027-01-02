@@ -15,7 +15,11 @@ import {
 } from "./src/ota-updater";
 import { restoreKvSlot } from "./src/inference/client";
 import { shutdownAllAcpClients } from "./src/acp-client";
-import { stopLocalGateway } from "./src/gateway";
+import { stopLocalGatewayAndWait } from "./src/gateway";
+import { stopManagedEngineAndWait } from "./src/inference/engine";
+import { disconnectAllRegistryStdio } from "./src/mcp-registry";
+import { disconnectChromeMcp } from "./src/mcp-stdio";
+import { stopWarmWhisperServer } from "./src/voice";
 import {
   CLOUD_PROVIDERS,
   isCloudConfigReady,
@@ -740,19 +744,35 @@ function App() {
     cleanup(dispose);
   });
 
-  // Persist drafts/deletes and release the Local Gateway port cleanly before in-process OTA restarts
+  // Persist drafts/deletes and cleanly stop desktop child servers before in-process OTA restarts
   effect(() => {
-    const unregisterOtaHook = registerBeforeOtaRestart(async () => {
-      turns.setClosing(true);
-      if (desktop) {
-        shutdownAllAcpClients();
-        stopLocalGateway();
-      }
-      // The system may end the app any moment now, so what can be lost goes first
-      await saveNow();
-      await finishPendingDeletes();
-      if (desktop) await new Promise<void>((r) => setTimeout(r, 120));
-    }, () => turns.setClosing(false));
+    let wasGatewayRunningBeforeOta = false;
+    const unregisterOtaHook = registerBeforeOtaRestart(
+      async () => {
+        turns.setClosing(true);
+        wasGatewayRunningBeforeOta = store.gatewayRunning();
+        if (desktop) {
+          shutdownAllAcpClients();
+          stopWarmWhisperServer();
+          disconnectChromeMcp();
+          disconnectAllRegistryStdio();
+          store.gatewayRunning.set(false);
+          store.runningModelId.set(null);
+        }
+        // The system may end the app any moment now, so what can be lost goes first
+        await Promise.all([
+          saveNow(),
+          finishPendingDeletes(),
+          ...(desktop ? [stopLocalGatewayAndWait(1200), stopManagedEngineAndWait(1200)] : []),
+        ]);
+      },
+      () => {
+        turns.setClosing(false);
+        if (desktop && wasGatewayRunningBeforeOta && !store.gatewayRunning()) {
+          void actions.autoStartGateway().catch(() => undefined);
+        }
+      },
+    );
     cleanup(unregisterOtaHook);
   });
 

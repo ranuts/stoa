@@ -434,7 +434,9 @@ export function EngineDrawer(props: SettingsModalProps) {
                               ? L("ota.restartPill", { build: otaReadyInfo()!.build })
                               : otaState() === "downloading"
                                 ? L("ota.downloadingPct", { pct: otaProgressPct() })
-                                : L("settings.checkForUpdates")}
+                                : otaState() === "checking"
+                                  ? L("ota.checking")
+                                  : L("settings.checkForUpdates")}
                           </Text>
                           <Text class="text-xs text-muted-foreground mt-0.5">
                             Stoa {getRunningBuildLabel()}

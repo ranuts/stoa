@@ -1,6 +1,7 @@
 import type { ShowNotice } from "../notice-duration";
 import { batch } from "nsh";
 import { workCopies } from "../harness/work-copy";
+import { waitForWorkCopyIdle } from "./work-copy-actions";
 import { leaveCopy } from "../work-copy-paths";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
@@ -95,8 +96,10 @@ async function deleteFiles({ store, ids, threads }: PendingDelete): Promise<void
   const copies = threads.flatMap(({ id, workCopy }) => (workCopy && gone.includes(id) ? [{ id, workCopy }] : []));
   await Promise.all([
     ...gone.map((id) => deletePersistedThread(id)),
-    // Its folder may have been deleted by hand
-    ...copies.map(({ id, workCopy }) => workCopies.removeWorkCopy(workCopy, id).catch(() => undefined)),
+    // Wait for any in-flight merge/discard on this thread before removing its worktree
+    ...copies.map(({ id, workCopy }) =>
+      waitForWorkCopyIdle(id).then(() => workCopies.removeWorkCopy(workCopy, id).catch(() => undefined)),
+    ),
   ]);
 }
 

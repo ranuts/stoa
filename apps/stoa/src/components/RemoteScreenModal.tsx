@@ -87,6 +87,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
   const inlineNotice = signal<{ text: string; isFailure: boolean } | null>(null);
   const recentFps = signal<number | null>(null);
+  const lastHeartbeatAt = signal(0);
   const frameTimestamps: number[] = [];
   let remoteInputRef: InputRef | null = null;
   let lastTapAt = 0;
@@ -129,7 +130,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const isSharingOff = () => frame()?.code === "screen_off";
 
-  let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
   let tapMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   let lanRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let wakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -137,10 +137,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let lastDeviceId = "";
 
   const clearInteractionTimers = () => {
-    if (pendingClickTimer) {
-      clearTimeout(pendingClickTimer);
-      pendingClickTimer = null;
-    }
     if (tapMarkerTimer) {
       clearTimeout(tapMarkerTimer);
       tapMarkerTimer = null;
@@ -178,6 +174,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       visibleSlot.set(0);
       hasDecodedOnce.set(false);
       imageError.set(null);
+      lastHeartbeatAt.set(0);
       if (resetModes) {
         liveMode.set(true);
         zoomScale.set(1);
@@ -209,6 +206,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     batch(() => {
       if (next.dataUrl) {
         const now = Date.now();
+        lastHeartbeatAt.set(now);
         frameTimestamps.push(now);
         while (frameTimestamps.length > 0 && now - frameTimestamps[0] > 5000) {
           frameTimestamps.shift();
@@ -314,6 +312,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (isRelayRoomUrl(cfg.url)) {
       if (!isConnected) return;
       const unsub = subscribeRemoteScreenFrames((next) => {
+        if (next.unchanged) lastHeartbeatAt.set(Date.now());
         if (next.dataUrl || next.error || next.code) applyFrame(next);
       });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -358,7 +357,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         const next = await fetchRemoteScreenFrame(cfg, lastHash || undefined);
         if (!cancelled) {
           if (next.hash) lastHash = next.hash;
-          if (!next.unchanged && (next.dataUrl || next.error)) {
+          if (next.unchanged) {
+            lastHeartbeatAt.set(Date.now());
+          } else if (next.dataUrl || next.error) {
             lastLanActivityAt = Date.now();
             applyFrame(next);
           }
@@ -428,21 +429,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const nx = lx / size.w;
     const ny = ly / size.h;
     const now = Date.now();
-    const isDouble =
-      e.clickCount >= 2 ||
-      (now - lastTapAt < 260 &&
-        Math.abs(lx - lastTapPos.x) < 28 &&
-        Math.abs(ly - lastTapPos.y) < 28);
-    lastTapAt = now;
+    const isQuickSecondTap =
+      now - lastTapAt < 260 &&
+      Math.abs(lx - lastTapPos.x) < 28 &&
+      Math.abs(ly - lastTapPos.y) < 28;
+    // Tap 1 already sent a single click immediately (0ms delay), so a rapid second tap sends
+    // another single click — the remote OS synthesizes a native double-click (1+1=2, not 1+2=3).
+    lastTapAt = isQuickSecondTap ? 0 : now;
     lastTapPos = { x: lx, y: ly };
     showTapFeedback(lx, ly, false);
-    // Send taps immediately (0ms delay) instead of imposing a 220ms wait on every single click;
-    // a quick second tap in place naturally dispatches double-click.
-    if (pendingClickTimer) {
-      clearTimeout(pendingClickTimer);
-      pendingClickTimer = null;
-    }
-    triggerInput({ action: isDouble ? "double_click" : "click", x: nx, y: ny });
+    triggerInput({ action: "click", x: nx, y: ny });
   };
 
   const handleScreenLongPress = (e: PressEvent) => {
@@ -513,7 +509,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (!f?.dataUrl) return L("remote.connectingShort");
     const rtt = props.remoteRttMs?.();
     const rttPart = typeof rtt === "number" && rtt > 0 ? ` · ${Math.round(rtt)}ms` : "";
-    const ageSec = Math.max(0, Math.floor((nowTick() - f.ts) / 1000));
+    const ageSec = Math.max(0, Math.floor((nowTick() - Math.max(f.ts, lastHeartbeatAt())) / 1000));
     if (liveMode()) {
       const fps = recentFps();
       const fpsPart = fps && fps >= 0.3 && ageSec <= 5 ? ` · ${fps.toFixed(1)} fps` : ageSec > 5 ? ` · ${ageSec}s` : "";
@@ -611,6 +607,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
+              accessibilityState={{ selected: liveMode() }}
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 liveMode() ? "bg-emerald-700" : "bg-zinc-800"
               }`}
@@ -853,19 +850,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View class="flex-row items-center gap-1.5">
               <View
                 role="button"
-                class={`h-11 px-3 rounded-lg border items-center justify-center active:scale-95 ${
-                  zoomed()
-                    ? "bg-sky-700 border-sky-600"
-                    : "bg-zinc-800 border-zinc-700/80"
-                }`}
-                onPress={cycleZoom}
-              >
-                <Text class="text-xs font-medium text-zinc-100">
-                  {`${zoomScale()}×`}
-                </Text>
-              </View>
-              <View
-                role="button"
                 class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => requestManualSnapshot()}
               >
@@ -952,7 +936,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <If when={keyboardFrame().height > 0}>
               <View
                 role="button"
-                accessibilityLabel={L("common.close")}
+                accessibilityLabel={L("a11y.dismissKeyboard")}
                 class="w-11 h-11 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95 shrink-0"
                 onPress={() => remoteInputRef?.blur()}
               >
@@ -961,10 +945,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </If>
             <View
               role="button"
+              accessibilityState={{ disabled: !textDraft() }}
               class={`h-11 px-3.5 rounded-lg items-center justify-center active:scale-95 shrink-0 ${
                 passwordMode() ? "bg-amber-700" : "bg-sky-700"
-              }`}
-              onPress={sendTypedText}
+              } ${textDraft() ? "" : "opacity-40"}`}
+              onPress={() => {
+                if (textDraft()) void sendTypedText();
+              }}
             >
               <Text class="text-xs font-medium text-white">
                 {passwordMode() ? L("remote.unlockSend") : L("remote.send")}

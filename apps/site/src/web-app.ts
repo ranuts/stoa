@@ -560,19 +560,38 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
   if (bodyEl && rowEl && thread.id === activeThreadId && !msg.error && !msg.incomplete && !msg.isPreview) {
     const dict = COPY[lang];
     const blocksHost = bodyEl.querySelector(":scope > .md-stream-blocks") as HTMLElement | null;
-    if (blocksHost && msg.content) {
-      // Finalize tail block without caret and with full syntax highlighting
-      const finalBlocks = renderMarkdownBlocks(msg.content, dict.copy, false);
-      const lastSlot = blocksHost.lastElementChild as HTMLElement | null;
-      if (lastSlot && finalBlocks.length === blocksHost.children.length) {
-        const finalTail = finalBlocks[finalBlocks.length - 1] ?? "";
-        renderedStreamHtml.set(lastSlot, finalTail);
-        lastSlot.innerHTML = finalTail;
-      } else {
-        bodyEl.innerHTML = renderAssistantInnerHtml(msg, false);
-      }
+    const thinkEl = bodyEl.querySelector(":scope > .thinking-box") as HTMLDetailsElement | null;
+    const needsFullBody =
+      (Boolean(msg.content) && !blocksHost) ||
+      (Boolean(msg.reasoning) && !thinkEl);
+    if (needsFullBody) {
+      bodyEl.innerHTML = renderAssistantInnerHtml(msg, false);
     } else {
-      bodyEl.querySelector(":scope > .stream-caret")?.remove();
+      if (thinkEl && msg.reasoning) {
+        const sum = thinkEl.querySelector("summary");
+        if (sum) sum.textContent = dict.thinking;
+        const body = thinkEl.querySelector(".thinking-content");
+        if (body) body.textContent = msg.reasoning;
+        if (msg.content) thinkEl.open = false;
+      }
+      if (blocksHost && msg.content) {
+        // Finalize every changed block without caret and with full syntax highlighting
+        const finalBlocks = renderMarkdownBlocks(msg.content, dict.copy, false);
+        if (finalBlocks.length === blocksHost.children.length) {
+          for (let i = 0; i < finalBlocks.length; i++) {
+            const slot = blocksHost.children[i] as HTMLElement | undefined;
+            const html = finalBlocks[i] ?? "";
+            if (slot && renderedStreamHtml.get(slot) !== html) {
+              renderedStreamHtml.set(slot, html);
+              slot.innerHTML = html;
+            }
+          }
+        } else {
+          bodyEl.innerHTML = renderAssistantInnerHtml(msg, false);
+        }
+      } else {
+        bodyEl.querySelector(":scope > .stream-caret")?.remove();
+      }
     }
     const existingMeta = rowEl.querySelector(":scope > .msg-meta-bar");
     if (!existingMeta) {
@@ -589,7 +608,7 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
     if (sendBtn) {
       sendBtn.setAttribute("data-action", "send");
       sendBtn.setAttribute("aria-label", dict.send);
-      sendBtn.classList.remove("stop");
+      sendBtn.classList.remove("streaming");
       sendBtn.classList.toggle("ready", Boolean(getDraft().trim() || getAttachments().length > 0));
       sendBtn.innerHTML = ICONS.arrowUp;
     }
@@ -1137,6 +1156,32 @@ function discardUnsavedSettingsIfOpen(): void {
   settings = loadWebSettings(safeLocal, safeSession);
 }
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to legacy textarea copy (e.g. non-secure context or restricted iframe)
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.pointerEvents = "none";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 document.addEventListener("click", (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
@@ -1162,15 +1207,14 @@ document.addEventListener("click", (e) => {
   if (copyCodeBtn) {
     const code =
       copyCodeBtn.closest(".md-code-wrap")?.querySelector("pre code")?.textContent ?? "";
-    void navigator.clipboard
-      ?.writeText(code)
-      .then(() => {
-        copyCodeBtn.textContent = COPY[lang].copied;
-        setTimeout(() => {
-          copyCodeBtn.textContent = COPY[lang].copy;
-        }, 1500);
-      })
-      .catch(() => undefined);
+    void copyTextWithFallback(code).then((ok) => {
+      if (!ok) return;
+      copyCodeBtn.textContent = COPY[lang].copied;
+      showToast(COPY[lang].copied);
+      setTimeout(() => {
+        copyCodeBtn.textContent = COPY[lang].copy;
+      }, 1500);
+    });
     return;
   }
 
@@ -1179,10 +1223,9 @@ document.addEventListener("click", (e) => {
     const id = copyMsgBtn.getAttribute("data-copy-msg");
     const msg = getActiveThread().messages.find((m) => m.id === id);
     if (msg) {
-      void navigator.clipboard
-        ?.writeText(msg.content)
-        .then(() => showToast(COPY[lang].copied))
-        .catch(() => undefined);
+      void copyTextWithFallback(msg.content).then((ok) => {
+        if (ok) showToast(COPY[lang].copied);
+      });
     }
     return;
   }
@@ -1268,6 +1311,7 @@ document.addEventListener("click", (e) => {
     }
     settings.providerId = prov;
     render();
+    (document.querySelector(`[data-settings-provider="${prov}"]`) as HTMLElement | null)?.focus();
     return;
   }
 
@@ -1276,6 +1320,7 @@ document.addEventListener("click", (e) => {
     captureSettingsFormDrafts();
     settingsTab = settingsTabBtn.getAttribute("data-settings-tab") as SettingsTab;
     render();
+    (document.querySelector(`[data-settings-tab="${settingsTab}"]`) as HTMLElement | null)?.focus();
     return;
   }
 
@@ -1438,15 +1483,18 @@ function runAction(act: string): void {
       break;
     }
     case "save-general": {
-      settings.systemPrompt =
+      const nextSysPrompt =
         (document.getElementById("set-sys-prompt") as HTMLTextAreaElement | null)?.value ?? "";
       const temp = (document.getElementById("set-temp") as HTMLInputElement | null)?.value.trim() ?? "";
       const parsedTemp = temp === "" ? NaN : Number(temp);
-      settings.temperature = Number.isFinite(parsedTemp)
-        ? Math.min(2, Math.max(0, parsedTemp))
-        : null;
+      const nextTemp = Number.isFinite(parsedTemp) ? Math.min(2, Math.max(0, parsedTemp)) : null;
       const thinkingEl = document.getElementById("set-thinking") as HTMLInputElement | null;
-      if (thinkingEl) settings.enableThinking = thinkingEl.checked;
+      const nextThinking = thinkingEl ? thinkingEl.checked : settings.enableThinking;
+      // Preserve keyStorage & API key changes made in another tab while this Settings modal was open.
+      settings = followWebSettings(settings, safeLocal, safeSession);
+      settings.systemPrompt = nextSysPrompt;
+      settings.temperature = nextTemp;
+      settings.enableThinking = nextThinking;
       if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
       render();

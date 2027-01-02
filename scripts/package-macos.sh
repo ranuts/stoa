@@ -179,13 +179,17 @@ else
   echo "==> Thin base package mode: skipping embedded llama-server (dependencies install on demand)"
 fi
 
-# Ensure macOS TCC microphone & speech usage descriptions exist for both full and thin builds
+# Ensure macOS TCC usage descriptions exist for both full and thin builds
 PLIST="$APP_BUNDLE/Contents/Info.plist"
 if [[ -f "$PLIST" ]]; then
   /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$PLIST" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Stoa uses the microphone for local offline voice dictation.'" "$PLIST"
   /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Stoa discovers and pairs with companion devices over your local Wi-Fi network.'" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Delete :NSAppleEventsUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'Stoa uses Apple Events when you explicitly approve automation or remote keyboard input.'" "$PLIST"
 fi
 BUNDLE_SIGN_OPTS=(--force --deep --sign "$SIGN_ID")
 if [[ "$SIGN_ID" != "-" ]]; then

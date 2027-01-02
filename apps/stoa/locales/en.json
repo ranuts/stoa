@@ -1071,7 +1071,9 @@
     "closePreview": "Close file preview",
     "mountedRag": "Added @{name}. Answers will look things up in it.",
     "moreLines": "… ({count} more lines)",
-    "switchSpeechLang": "Switch speech language"
+    "switchSpeechLang": "Switch speech language",
+    "dismissKeyboard": "Dismiss keyboard",
+    "attachedImage": "Attached image"
   },
   "mobileOnboard": {
     "title": "Welcome to Stoa",
@@ -1083,6 +1085,7 @@
   },
   "mobileNav": {
     "pinIpMissing": "Enter your computer's IP address first",
+    "pinCodeInvalid": "Enter the 6-digit pairing code",
     "pinRelayNotice": "The 6-digit code works on the same Wi-Fi only. For the forwarding server, scan the QR code or paste the pairing link.",
     "remoteTitle": "Computer",
     "pairedDevicesLabel": "Other paired computers",

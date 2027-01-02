@@ -345,6 +345,9 @@ export async function executeSingleToolCall(
         tc.name === "write_text_file" || tc.name === "edit_file"
           ? await captureWriteBackup(tc.name, tc.args, ctx.workspaceDir || undefined)
           : null;
+      if (ctx.abortSignal?.aborted) {
+        return "[Aborted by user]";
+      }
       const liveIndex = executedTools.length;
       const isShell = tc.name === "run_shell";
       executedTools.push({

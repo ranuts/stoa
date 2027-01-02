@@ -681,17 +681,27 @@ export function createTurnController(hooks: TurnControllerHooks) {
         const graceUntil = Date.now() + 3500;
         while (
           !store.remoteConnected() &&
+          store.remoteDesktop()?.id === remoteCfg.id &&
           store.remoteDesktop()?.url === remoteCfg.url &&
           Date.now() < graceUntil
         ) {
           await new Promise<void>((r) => setTimeout(r, 120));
         }
       }
-      const problem = target
-        ? await sendToComputer(remoteCfg, target, text, pendingImgs)
+      // Re-verify active desktop did not switch or unpair during the grace window, and re-read latest target session
+      const activeCfg = store.remoteDesktop();
+      if (!activeCfg || activeCfg.id !== remoteCfg.id || activeCfg.url !== remoteCfg.url) {
+        returnToComposer(fromComposer ? composerId : (target?.id ?? composerId), text, pendingImgs);
+        return;
+      }
+      const liveTarget = target
+        ? store.sessions().find((s) => s.id === target.id)
+        : store.activeSession();
+      const problem = liveTarget
+        ? await sendToComputer(activeCfg, liveTarget, text, pendingImgs)
         : tr(store.locale(), "notices.threadGone");
-      if (problem === null || store.remoteDesktop()?.url !== remoteCfg.url) return;
-      returnToComposer(fromComposer ? composerId : (target?.id ?? composerId), text, pendingImgs);
+      if (problem === null || store.remoteDesktop()?.url !== activeCfg.url) return;
+      returnToComposer(fromComposer ? composerId : (liveTarget?.id ?? composerId), text, pendingImgs);
       showNotice(problem, true);
       return;
     }

@@ -505,6 +505,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       notifyIfBackground("Stoa", text);
     },
   });
+  effect(() => cleanup(() => gatewayRestarter.cancel()));
 
   async function startGatewayWithCurrentConfig(
     preserveAuthToken?: string,
@@ -645,9 +646,22 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function handleSaveCustomRelayUrl(nextUrl: string) {
     const clean = nextUrl.trim();
-    if (clean && !clean.startsWith("https://") && !clean.startsWith("http://")) {
-      showNotice(tr(store.locale(), "remote.invalidRelayUrl"), true);
-      return;
+    if (clean) {
+      let valid = false;
+      try {
+        const parsed = new URL(clean);
+        const isLoopback =
+          parsed.hostname === "localhost" ||
+          parsed.hostname === "127.0.0.1" ||
+          parsed.hostname === "[::1]";
+        valid = parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopback);
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        showNotice(tr(store.locale(), "remote.invalidRelayUrl"), true);
+        return;
+      }
     }
     await saveCustomRelayUrl(clean);
     store.customRelayUrl.set(clean);

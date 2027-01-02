@@ -1071,7 +1071,9 @@
     "closePreview": "关闭文件预览",
     "mountedRag": "已添加 @{name}，回答时会查找它",
     "moreLines": "…（还有 {count} 行）",
-    "switchSpeechLang": "切换语音识别语言"
+    "switchSpeechLang": "切换语音识别语言",
+    "dismissKeyboard": "收起键盘",
+    "attachedImage": "附加图片"
   },
   "mobileOnboard": {
     "title": "欢迎使用 Stoa",
@@ -1083,6 +1085,7 @@
   },
   "mobileNav": {
     "pinIpMissing": "请先输入电脑的 IP 地址",
+    "pinCodeInvalid": "请输入 6 位数字配对码",
     "pinRelayNotice": "6 位配对码只能在同一 Wi-Fi 下使用；通过中转服务器连接时，请扫码或粘贴配对链接。",
     "remoteTitle": "电脑",
     "pairedDevicesLabel": "其他已配对的电脑",

@@ -211,7 +211,7 @@ export function stopLocalGateway(): void {
   activeRelayRoomId = null;
 }
 
-async function stopLocalGatewayAndWait(timeoutMs = 2000): Promise<void> {
+export async function stopLocalGatewayAndWait(timeoutMs = 2000): Promise<void> {
   const prev = gatewayChild;
   stopLocalGateway();
   if (!prev) return;

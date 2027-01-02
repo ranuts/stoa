@@ -109,26 +109,120 @@ function createPromptMemory(now = Date.now) {
 // packages/core/src/protocol/relay.ts
 var VALID_KINDS = new Set(["state", "screen_frame", "command", "ack"]);
 // packages/core/src/protocol/session-parts.ts
-function changed(now, before, partOf) {
+function deepEqual(a, b) {
+  if (a === b)
+    return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object")
+    return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length)
+      return false;
+    for (let i = 0;i < a.length; i++) {
+      if (!deepEqual(a[i], b[i]))
+        return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b))
+    return false;
+  const objA = a;
+  const objB = b;
+  for (const k of Object.keys(objA)) {
+    if (!deepEqual(objA[k], objB[k]))
+      return false;
+  }
+  for (const k of Object.keys(objB)) {
+    if (objB[k] !== undefined && !Object.hasOwn(objA, k))
+      return false;
+  }
+  return true;
+}
+function objectEqualExcluding(a, b, skipKey) {
+  if (a === b)
+    return true;
+  for (const k of Object.keys(a)) {
+    if (k === skipKey)
+      continue;
+    if (!deepEqual(a[k], b[k]))
+      return false;
+  }
+  for (const k of Object.keys(b)) {
+    if (k === skipKey)
+      continue;
+    if (b[k] !== undefined && !Object.hasOwn(a, k))
+      return false;
+  }
+  return true;
+}
+function diffSteps(now, before) {
   const known = new Map(before.map((item) => [item.id, item]));
-  return now.map((item) => {
+  let allSame = now.length === before.length;
+  const parts = now.map((item, idx) => {
     const old = known.get(item.id);
-    if (!old)
+    if (!old) {
+      allSame = false;
       return item;
-    if (old === item)
+    }
+    if (old === item || deepEqual(old, item)) {
+      if (before[idx]?.id !== item.id)
+        allSame = false;
       return item.id;
-    return JSON.stringify(old) === JSON.stringify(item) ? item.id : partOf(item, old);
+    }
+    allSame = false;
+    return item;
   });
+  return { parts, isUnchanged: allSame };
+}
+function diffMessages(now, before) {
+  const known = new Map(before.map((item) => [item.id, item]));
+  let allSame = now.length === before.length;
+  const parts = now.map((m, idx) => {
+    const old = known.get(m.id);
+    if (!old) {
+      allSame = false;
+      return m;
+    }
+    if (old === m) {
+      if (before[idx]?.id !== m.id)
+        allSame = false;
+      return m.id;
+    }
+    const metaSame = m.content === old.content && m.reasoning === old.reasoning && m.role === old.role && m.error === old.error && objectEqualExcluding(m, old, "toolCalls");
+    if (m.toolCalls && old.toolCalls) {
+      const steps = diffSteps(m.toolCalls, old.toolCalls);
+      if (metaSame && steps.isUnchanged) {
+        if (before[idx]?.id !== m.id)
+          allSame = false;
+        return m.id;
+      }
+      allSame = false;
+      return { ...m, toolCalls: steps.parts };
+    }
+    if (metaSame && m.toolCalls === old.toolCalls) {
+      if (before[idx]?.id !== m.id)
+        allSame = false;
+      return m.id;
+    }
+    allSame = false;
+    return m;
+  });
+  return { parts, isUnchanged: allSame };
 }
 function sessionPartsSince(base, before, now) {
-  const messagePart = (m, old) => m.toolCalls && old.toolCalls ? { ...m, toolCalls: changed(m.toolCalls, old.toolCalls, (step) => step) } : m;
-  return {
-    base,
-    sessions: changed(now, before, (s, old) => ({
-      ...s,
-      messages: changed(s.messages, old.messages, messagePart)
-    }))
-  };
+  const known = new Map(before.map((item) => [item.id, item]));
+  const sessions = now.map((s) => {
+    const old = known.get(s.id);
+    if (!old)
+      return s;
+    if (old === s)
+      return s.id;
+    const msgs = diffMessages(s.messages, old.messages);
+    const metaSame = s.title === old.title && s.updatedAt === old.updatedAt && s.workspaceDir === old.workspaceDir && s.loaded === old.loaded && objectEqualExcluding(s, old, "messages");
+    if (metaSame && msgs.isUnchanged)
+      return s.id;
+    return { ...s, messages: msgs.parts };
+  });
+  return { base, sessions };
 }
 // packages/core/src/protocol/streamed-text.ts
 var continuesText = (before, now) => before?.msgId === now.msgId && now.content.startsWith(before.content) && now.reasoning.startsWith(before.reasoning);
@@ -184,6 +278,7 @@ var stateEpoch = crypto2.randomUUID().slice(0, 13);
 var count = 0;
 var latestWire = null;
 var latestFull = null;
+var stateWaiters = new Set;
 var KEPT_VERSIONS = 3;
 var versions = [];
 function withSessionParts(snap, heldRev) {
@@ -208,6 +303,33 @@ function setDesktopState(snapshot) {
   latestWire = enriched;
   count += 1;
   latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
+  if (stateWaiters.size > 0) {
+    const waiters = [...stateWaiters];
+    stateWaiters.clear();
+    for (const wake of waiters)
+      wake();
+  }
+}
+function waitForStateChange(knownVersion, waitMs, res) {
+  const clamped = Math.max(0, Math.min(25000, Math.floor(waitMs)));
+  if (!knownVersion || clamped <= 0 || stateVersion() !== knownVersion) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      stateWaiters.delete(finish);
+      res.off("close", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, clamped);
+    stateWaiters.add(finish);
+    res.once("close", finish);
+  });
 }
 var mayControlScreen = () => latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 var latestState = () => latestFull;
@@ -1309,6 +1431,9 @@ class LocalRfbClient {
   constructor(port = 5900) {
     this.port = port;
   }
+  isConnected() {
+    return Boolean(this.socket && !this.socket.destroyed && this.reader);
+  }
   touchIdle() {
     if (this.idleTimer)
       clearTimeout(this.idleTimer);
@@ -1362,7 +1487,8 @@ class LocalRfbClient {
       if (!isAllowed())
         throw new RfbError("refused", "Input is no longer allowed");
       result = await fn();
-      this.touchIdle();
+      if (this.socket && !this.socket.destroyed)
+        this.touchIdle();
     });
     this.inputQueue = next;
     return next.then(() => result);
@@ -1701,19 +1827,25 @@ class LocalRfbClient {
     });
   }
   writePointer(mask, x, y) {
+    if (!this.socket || this.socket.destroyed || this.width <= 0 || this.height <= 0) {
+      throw new RfbError("unavailable", "RFB disconnected");
+    }
     const buf = Buffer.alloc(6);
     buf[0] = 5;
     buf[1] = mask;
-    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.width - 1), Math.round(x))), 2);
-    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.height - 1), Math.round(y))), 4);
-    this.socket?.write(buf);
+    buf.writeUInt16BE(Math.max(0, Math.min(this.width - 1, Math.round(x))), 2);
+    buf.writeUInt16BE(Math.max(0, Math.min(this.height - 1, Math.round(y))), 4);
+    this.socket.write(buf);
   }
   writeKey(down, keysym) {
+    if (!this.socket || this.socket.destroyed) {
+      throw new RfbError("unavailable", "RFB disconnected");
+    }
     const buf = Buffer.alloc(8, 0);
     buf[0] = 4;
     buf[1] = down ? 1 : 0;
     buf.writeUInt32BE(keysym >>> 0, 4);
-    this.socket?.write(buf);
+    this.socket.write(buf);
   }
   sendPointer(creds, action, nx, ny, dy = 0, isAllowed = () => true) {
     return this.enqueueInput(creds, isAllowed, async () => {
@@ -2139,7 +2271,7 @@ async function capture(previousHash) {
     }
     if (hasRfbCredentials()) {
       try {
-        if (!await verifyMacScreenSharingOwner()) {
+        if (!rfbClient.isConnected() && !await verifyMacScreenSharingOwner()) {
           throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
         }
         const frame = await rfbClient.captureFrame(getRfbCredentials());
@@ -2396,7 +2528,7 @@ async function executeScreenInputSerial(cmd) {
     wakeMacDisplay(25);
     if (hasRfbCredentials()) {
       try {
-        if (!await verifyMacScreenSharingOwner()) {
+        if (!rfbClient.isConnected() && !await verifyMacScreenSharingOwner()) {
           throw new RfbError("unavailable", "Port 5900 is not owned by macOS Screen Sharing (root)");
         }
         const creds = getRfbCredentials();
@@ -2579,7 +2711,19 @@ var FIRST_DROP_RETRY_MS = 250;
 var MIN_BACKOFF_MS = 1000;
 var MAX_BACKOFF_MS = 15000;
 var SCREEN_IDLE_MS = 180000;
-var isRelayConfigured = Boolean(RELAY_ORIGIN && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY);
+function isSecureRelayOrigin(origin) {
+  if (!origin)
+    return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === "https:")
+      return true;
+    return parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]");
+  } catch {
+    return false;
+  }
+}
+var isRelayConfigured = Boolean(isSecureRelayOrigin(RELAY_ORIGIN) && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY);
 var ws = null;
 var openSocket = () => ws?.readyState === WebSocket.OPEN ? ws : null;
 var reportedRelay = "";
@@ -3034,12 +3178,12 @@ function relayRevoke(clientId) {
 var SECRET_PATTERNS = [
   { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
   { name: "OPENAI_KEY", re: /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
-  { name: "STRIPE_KEY", re: /\\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g },
+  { name: "STRIPE_KEY", re: /\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g },
   { name: "SLACK_TOKEN", re: /\\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z-])/g },
   { name: "GITHUB_TOKEN", re: /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g },
   { name: "GITHUB_PAT", re: /\\bgithub_pat_[A-Za-z0-9_]{20,}\\b/g },
   { name: "GOOGLE_API_KEY", re: /\\bAIza[0-9A-Za-z_-]{25,}(?![0-9A-Za-z_-])/g },
-  { name: "AWS_ACCESS_KEY", re: /\\bAKIA[0-9A-Z]{16}\\b/g },
+  { name: "AWS_ACCESS_KEY", re: /\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b/g },
   { name: "BEARER_TOKEN", re: /((?:Authorization:\\s*)?Bearer\\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
   { name: "URI_CREDENTIAL", re: /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|rediss?|amqps?|https?|s?ftp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi },
   { name: "JWT", re: /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g },
@@ -4610,8 +4754,17 @@ async function handlePhoneRequest(req, res, url, ip) {
     lastSeenAt: Date.now()
   });
   if (url === "/stoa/v1/status" && req.method === "GET") {
+    const clientVersion = header(req, "x-stoa-state", 80);
+    const rawUrl = req.url || url;
+    const rawWait = rawUrl.includes("?") ? Number(new URL(rawUrl, "http://127.0.0.1").searchParams.get("wait") ?? "0") : 0;
+    const waitMs = Number.isFinite(rawWait) && rawWait > 0 ? Math.min(25000, Math.floor(rawWait)) : 0;
+    if (waitMs > 0 && clientVersion && clientVersion === stateVersion()) {
+      await waitForStateChange(clientVersion, waitMs, res);
+      if (res.destroyed || res.writableEnded)
+        return;
+    }
     const version = stateVersion();
-    const isKnown = req.headers["x-stoa-state"] === version;
+    const isKnown = clientVersion === version;
     const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200), header(req, "x-stoa-reads", 40) === "session-parts");
     const state = latest ? await seal(latest, "state") : null;
     send(200, {

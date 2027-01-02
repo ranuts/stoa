@@ -171,7 +171,9 @@ async function walkWorkspaceFiles(
         try {
           const st = await fs.lstat(c.full);
           if (st.isSymbolicLink()) return null;
-          return { ...c, isDir: st.isDirectory() };
+          const isDir = st.isDirectory();
+          if (!isDir && !st.isFile()) return null;
+          return { ...c, isDir };
         } catch {
           return null;
         }
@@ -486,6 +488,7 @@ export async function executeLocalTool(
               const full = `${realBaseDir}/${rel}`;
               try {
                 const st = await fs.stat(full);
+                if (!st.isFile()) return { kind: "unreadable" as const, rel };
                 if (st.size > MAX_SEARCH_FILE_BYTES) return { kind: "large" as const, rel };
                 const text = await fs.readFile(full, "utf8");
                 return { kind: "ok" as const, rel, text };
@@ -554,6 +557,9 @@ export async function executeLocalTool(
           return "Error: symlink pointing outside bound workspace is blocked";
         }
         const fileStat = await fs.stat(realPath);
+        if (!fileStat.isFile()) {
+          return "Error: path is not a regular file";
+        }
         if (fileStat.size > MAX_READ_TEXT_FILE_BYTES) {
           return `Error: file is too large to read directly (${Math.round(fileStat.size / (1024 * 1024))} MB > 4 MB limit). Use run_shell (head/tail/sed) or inspect a smaller file.`;
         }
@@ -760,6 +766,9 @@ export async function executeLocalTool(
         const newStr = String(args.new_str ?? "");
         if (!oldStr) return "Error: old_str must be non-empty";
         const st = await fs.stat(realPath);
+        if (!st.isFile()) {
+          return "Error: path is not a regular file";
+        }
         if (st.size > MAX_READ_TEXT_FILE_BYTES) {
           return `Error: file is ${(st.size / (1024 * 1024)).toFixed(1)} MB, exceeding the 4 MB limit for edit_file`;
         }

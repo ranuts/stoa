@@ -123,12 +123,19 @@ export function shellAccess(rawArgs: string, workspaceDir?: string): ShellAccess
 }
 
 const LOCAL_ADDRESS_RE = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]\S*)?$/;
+const PROXY_ENV_RE = /\b(?:https?_proxy|all_proxy|no_proxy|curl_home|wgetrc)=/i;
 const CURL_VALUE_OPTION_RE =
   /\s(?:-[A-Za-z]*[HoXdFTuAmwbce]|--(?:header|output|request|data(?:-\w+)*|json|form|upload-file|user|user-agent|max-time|write-out|cookie|cookie-jar|post-file|body-file|method))(?:\s+|=)\S+/g;
 const CURL_REDIRECTS_RE = /\s(?:-\w*[xK]|--(?:config|connect-to|resolve|proxy|preproxy|socks\w*|url|doh-url|next))(?=[\s=]|$)/;
 /** The only address in the command is this computer. A word of unknown meaning counts as another one. */
 function staysLocal(part: string): boolean {
-  if (/\b(?:nc|ncat|netcat)(?:\s+-\S+)*\s+(?:localhost|127\.0\.0\.1)\s+\d+\s*$/.test(part)) return true;
+  if (PROXY_ENV_RE.test(part)) return false;
+  if (
+    /\b(?:nc|ncat|netcat)(?:\s+-\S+)*\s+(?:localhost|127\.0\.0\.1)\s+\d+\s*$/.test(part) &&
+    !/\s(?:-[A-Za-z]*[xX]|--proxy(?:-\w+)?)(?=[\s=]|$)/.test(part)
+  ) {
+    return true;
+  }
   const args = /\b(?:curl|wget)(\s.*)$/.exec(part)?.[1];
   if (!args || CURL_REDIRECTS_RE.test(args)) return false;
   const words = args.replace(CURL_VALUE_OPTION_RE, " ").replace(/\d*[<>]+\s*\S+/g, " ").split(/\s+/);
@@ -138,11 +145,14 @@ function staysLocal(part: string): boolean {
 }
 
 const SENDS_FILES_RE = new RegExp(
-  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-[A-Za-z]*T|--upload-file\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post|body)-file\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
+  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-[A-Za-z]*[TK]|--(?:upload-file|config)\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post-file|body-file|config)\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
 );
+
+const SENDS_FILES_QUICK_RE = /\b(?:curl|wget|scp|sftp|rsync|nc|ncat|netcat)\b/;
 
 /** Whether the command sends files to another machine, where nothing masks what is in them. */
 function sendsFiles(visible: string): boolean {
+  if (!SENDS_FILES_QUICK_RE.test(visible)) return false;
   return visible
     .split(/[;&|\n]+/)
     .some((part) => SENDS_FILES_RE.test(part) && !staysLocal(part));
@@ -407,7 +417,12 @@ const TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)(?:\.bak)?$/i;
 /** The words of the command that name a file that usually holds credentials. */
 function sensitiveFilesNamed(visible: string): string[] {
   const found: string[] = [];
-  for (const segment of visible.replace(/\bhttps?:\/\/\S+/gi, "_").split(/[;&|\n\r()`]+/)) {
+  const seenCandidates = new Set<string>();
+  const tokens = visible.replace(/\bhttps?:\/\/\S+/gi, "_").split(/([;&|\n\r()`]+)/);
+  for (let t = 0; t < tokens.length; t += 2) {
+    const segment = tokens[t];
+    if (!segment || !segment.trim()) continue;
+    const isPipedOut = tokens[t + 1] === "|";
     const redirected = [...segment.matchAll(/[<>]\s*([^\s<>]+)/g)].map((m) => m[1]);
     const words = segment
       .replace(/\d*[<>]+\s*[^\s<>]+/g, " ")
@@ -417,7 +432,7 @@ function sensitiveFilesNamed(visible: string): string[] {
     const start = words.findIndex((w) => !/^\w+=/.test(w));
     const command = words[start]?.replace(/^.*\//, "") ?? "";
     let files = words;
-    if (command === "echo" || command === "printf") {
+    if ((command === "echo" || command === "printf") && !isPipedOut) {
       files = words.slice(0, Math.max(0, start));
     } else if (command === "git") {
       files = words.filter(
@@ -437,6 +452,8 @@ function sensitiveFilesNamed(visible: string): string[] {
         .flatMap((part) => (/^[A-Za-z]:[/\\]/.test(part) ? [part] : part.split(":"))),
     );
     for (const candidate of candidates) {
+      if (!candidate || seenCandidates.has(candidate)) continue;
+      seenCandidates.add(candidate);
       const file = candidate.replaceAll(KEPT_SPACE, " ");
       if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
       const expanded = file.replace(/^\$\{HOME\}(?=[/\\]|$)|^\$HOME(?=[/\\]|$)/, "~");
@@ -889,6 +906,9 @@ export async function buildWriteFileDiffPreview(
     }
     try {
       const st = await fs.stat(realTarget);
+      if (!st.isFile()) {
+        return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes; target is not a regular file)\n\n${capApprovalText(newContent)}`;
+      }
       if (st.size > MAX_BACKUP_BYTES) {
         return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes; existing file too large for inline diff)\n\n${capApprovalText(newContent)}`;
       }
@@ -909,7 +929,7 @@ export async function buildWriteFileDiffPreview(
 async function replaceAllScope(realPath: string, oldStr: string): Promise<string> {
   if (isSensitivePath(realPath) || !oldStr) return " (every occurrence)";
   const st = await fs.stat(realPath).catch(() => null);
-  if (!st || st.size > MAX_BACKUP_BYTES) return " (every occurrence)";
+  if (!st || !st.isFile() || st.size > MAX_BACKUP_BYTES) return " (every occurrence)";
   const text = await fs.readFile(realPath, "utf8").catch(() => null);
   return text === null
     ? " (every occurrence)"

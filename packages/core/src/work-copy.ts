@@ -344,6 +344,8 @@ export function createWorkCopies(host: WorkCopyHost) {
   /** Deletes a copy with everything in it, also its commits: see `keepCommits`. */
   async function removeWorkCopy(copy: WorkCopy, threadId: string): Promise<void> {
     if (!copy.root.startsWith(`${copiesDir}/`)) return;
+    const rel = copy.root.slice(copiesDir.length + 1);
+    if (!rel || rel.includes("/") || rel.includes("\\") || rel === "." || rel === "..") return;
     await tryGit(copy.repo, ["worktree", "remove", "--force", copy.root]).catch(() => undefined);
     await tryGit(copy.repo, ["update-ref", "-d", refOf(threadId)]).catch(() => undefined);
   }

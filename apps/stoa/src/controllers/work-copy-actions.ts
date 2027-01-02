@@ -25,6 +25,14 @@ export interface WorkCopyHooks {
 /** Tells whoever asked for it what came of it: the window, or a phone. */
 export type Say = ShowNotice;
 
+const inFlightWorkCopyOps = new Map<string, Promise<void>>();
+
+/** Waits for any active merge/discard operation on `threadId` before deleting its worktree. */
+export async function waitForWorkCopyIdle(threadId: string): Promise<void> {
+  const pending = inFlightWorkCopyOps.get(threadId);
+  if (pending) await pending.catch(() => undefined);
+}
+
 /** The copies in which threads change files while another one works in the same folder. */
 export function createWorkCopyActions(hooks: WorkCopyHooks) {
   const { store, showNotice, ownThread, updateOwn } = hooks;
@@ -148,14 +156,20 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       return;
     }
     busy.set(id, needsProject ? copy.repo : "");
-    try {
-      await work(copy);
-    } catch (err) {
-      say(L("workCopy.failed", { error: reasonOf(err) }), true);
-    } finally {
+    const run = (async () => {
+      try {
+        await work(copy);
+      } catch (err) {
+        say(L("workCopy.failed", { error: reasonOf(err) }), true);
+      }
+    })();
+    const tracked = run.finally(() => {
       busy.delete(id);
+      if (inFlightWorkCopyOps.get(id) === tracked) inFlightWorkCopyOps.delete(id);
       hooks.onFree();
-    }
+    });
+    inFlightWorkCopyOps.set(id, tracked);
+    await tracked;
   }
 
   const merge = (id: string, say: Say = showNotice): Promise<void> =>

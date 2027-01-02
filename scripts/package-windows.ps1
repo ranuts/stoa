@@ -29,12 +29,18 @@ if (Test-Path "assets/bin") {
   Remove-Item -Recurse -Force "assets/bin"
 }
 
+$outDir = ".nsh/out"
+if (Test-Path $outDir) {
+  Remove-Item -Recurse -Force $outDir
+}
+
 Write-Host "==> Packaging Stoa for Windows"
 Invoke-Nsh package --target windows
 
-$outDir = ".nsh/out"
-$exe = Get-ChildItem -Path $outDir -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $exe) { throw "nsh package wrote no .exe to $outDir" }
+$exe = Get-ChildItem -Path $outDir -Recurse -Filter "Stoa.exe" -ErrorAction SilentlyContinue |
+  Where-Object { $_.DirectoryName -notmatch '[\\/]bin$' } |
+  Select-Object -First 1
+if (-not $exe) { throw "nsh package wrote no Stoa.exe to $outDir" }
 $bundleRoot = Split-Path $exe.FullName
 
 if ($Standalone) {
