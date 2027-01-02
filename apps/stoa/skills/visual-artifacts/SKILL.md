@@ -8,6 +8,8 @@ descriptionZh: 生成可点选对比的 Artboard 方案画板、交互调参台�
 ---
 Use `publish_artifact` to present UI options, interactive parameter benches, slide decks, or verification reports visually (`Pick → Comment → Verify`). Skip when the user asks to refactor existing code in place (use `/unslop` or `/motion` instead).
 
+On short or open-ended prompts, **never interrogate with a wall of questions**: build one concrete visual artifact immediately with your best recommended option marked, and let the user pick or steer from the board.
+
 ### 1. Pick One Format
 
 - **Artboard**: 2–3 visual options side by side, mark one `Recommended` with a 1-sentence rationale, selectable cards + optional note + monochrome `Submit Choice` CTA.

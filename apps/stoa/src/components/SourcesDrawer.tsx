@@ -1,10 +1,10 @@
 import { Scroll, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { tr, type Locale } from "../i18n";
-import { isDesktopPlatform } from "../platform";
+import { detectPlatform, isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 import { BottomSheet } from "./ui/BottomSheet";
-import { glassDockCardClass, titleBarInsets } from "./ui/glass";
+import { GLASS_PILL_STYLE, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
@@ -98,17 +98,21 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
     );
   }
 
+  const mac = detectPlatform() === "macos";
+
   return (
     <View
-      class={`overflow-hidden flex-row transition-all duration-200 ease-out bg-sidebar ${
-        props.open() ? "w-72 opacity-100" : "w-0 opacity-0"
-      }`}
+      class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
+        mac ? "bg-transparent" : "bg-sidebar"
+      } ${props.open() ? (mac ? "w-72 opacity-100 pr-2 pb-1" : "w-72 opacity-100") : "w-0 opacity-0"}`}
     >
       <View class="w-full shrink-0 flex-col">
         <View
           desktop={{ windowDrag: true }}
-          class="h-11 pl-3 border-l border-border flex-row items-center justify-between gap-2"
-          style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
+          class={`h-11 flex-row items-center justify-between gap-2 ${
+            mac ? "pl-1" : "pl-3 border-l border-border"
+          }`}
+          style={{ paddingRight: Math.max(mac ? 2 : 8, titleBarInsets().right) }}
         >
           <View class="flex-row items-center gap-2 min-w-0">
             <Icon name="book-open" size={13} tone="muted" />
@@ -121,7 +125,8 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors shrink-0"
+            class={`w-7 h-7 rounded-xl items-center justify-center hover:bg-background/45 dark:hover:bg-white/10 active:scale-95 transition-colors shrink-0 ${glassClusterClass()}`}
+            style={mac ? GLASS_PILL_STYLE : undefined}
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>

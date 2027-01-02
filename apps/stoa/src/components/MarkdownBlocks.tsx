@@ -8,6 +8,7 @@ import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem } from "../types";
 import { Icon } from "./Icon";
+import { MOTION_SNAPPY_STYLE } from "./ui/Enter";
 
 const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
 const FOLD_LINE_THRESHOLD = 32;
@@ -568,11 +569,12 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.downloadCode")}
-                        class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+                        class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-colors duration-150 ${
                           copiedBlockKey() === `dl-${blockIdx()}`
-                            ? "bg-primary/10"
+                            ? "bg-emerald-500/10"
                             : "hover:bg-muted/80"
                         }`}
+                        style={MOTION_SNAPPY_STYLE}
                         onPress={() =>
                           triggerCodeDownload(`dl-${blockIdx()}`, codeBlock().lang || "txt", codeBlock().content)
                         }
@@ -580,7 +582,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         <Text
                           class={`text-xs transition-colors ${
                             copiedBlockKey() === `dl-${blockIdx()}`
-                              ? "text-accent dark:text-foreground font-medium"
+                              ? "text-emerald-600 dark:text-emerald-400 font-medium"
                               : "text-muted-foreground"
                           }`}
                         >
@@ -593,23 +595,24 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <View
                       role="button"
                       accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyCode")}
-                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${mobileBtnCls} ${
+                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-colors duration-150 ${mobileBtnCls} ${
                         copiedBlockKey() === `code-${blockIdx()}`
-                          ? "bg-primary/10"
+                          ? "bg-emerald-500/10"
                           : "hover:bg-muted/80"
                       }`}
+                      style={MOTION_SNAPPY_STYLE}
                       onPress={() => triggerBlockCopy(`code-${blockIdx()}`, codeBlock().content)}
                     >
                       <If
                         when={copiedBlockKey() === `code-${blockIdx()}`}
                         else={<Icon name="copy" size={12} tone="muted" />}
                       >
-                        <Text class="text-xs font-semibold text-accent dark:text-foreground">✓</Text>
+                        <Text class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">✓</Text>
                       </If>
                       <Text
                         class={`text-xs transition-colors ${
                           copiedBlockKey() === `code-${blockIdx()}`
-                            ? "text-accent dark:text-foreground font-medium"
+                            ? "text-emerald-600 dark:text-emerald-400 font-medium"
                             : "text-muted-foreground"
                         }`}
                       >
@@ -715,11 +718,14 @@ function TableCopyButton(props: { locale: () => Locale; isCopied: () => boolean;
     <View
       role="button"
       accessibilityLabel={tr(props.locale(), "a11y.copyTable")}
-      class={`absolute top-0 right-0 z-10 ${isDesktop ? "w-8 h-8" : "w-11 h-11"} rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+      class={`absolute top-0 right-0 z-10 ${isDesktop ? "w-8 h-8" : "w-11 h-11"} rounded-lg items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-opacity focus-visible:ring-2 focus-visible:ring-ring ${
+        props.isCopied() ? "bg-emerald-500/15" : "bg-secondary"
+      }`}
+      style={MOTION_SNAPPY_STYLE}
       onPress={props.onCopy}
     >
       <If when={props.isCopied()} else={<Icon name="copy" size={12} tone="muted" />}>
-        <Text class="text-xs font-semibold text-accent">✓</Text>
+        <Text class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">✓</Text>
       </If>
     </View>
   );

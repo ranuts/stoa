@@ -5,7 +5,7 @@ import { shortTime } from "../../short-time";
 import { groupTasks, hasFailed, taskStateOf, type TaskActivity, type TaskState } from "../../task-state";
 import type { Session } from "../../types";
 import { Icon, type IconName } from "../Icon";
-import { Enter } from "../ui/Enter";
+import { Enter, LiveDot, MOTION_SNAPPY_STYLE } from "../ui/Enter";
 
 /** From this width on, three conversations fit next to each other. */
 const THREE_CARDS_MIN_WIDTH = 960;
@@ -81,13 +81,19 @@ export function HomeIntro(props: {
   const row = (icon: IconName, label: () => string, onPress: () => void) => (
     <View
       role="button"
-      class={`${isPhone ? "h-11" : "h-9"} px-2 -mx-1 rounded-lg active:bg-muted flex-row items-center gap-2.5 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
+      class={`group ${isPhone ? "h-11" : "h-9"} px-2.5 rounded-xl border border-transparent hover:border-border/80 hover:bg-secondary/80 active:bg-muted active:scale-95 flex-row items-center gap-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
+      style={MOTION_SNAPPY_STYLE}
       onPress={onPress}
     >
-      <Icon name={icon} size={14} tone="muted" />
-      <Text class="flex-1 min-w-0 text-sm text-foreground/85" style={{ numberOfLines: 1 }}>
+      <View class="w-6 h-6 rounded-lg bg-secondary border border-border/60 items-center justify-center shrink-0">
+        <Icon name={icon} size={13} tone="muted" />
+      </View>
+      <Text class="flex-1 min-w-0 text-sm text-foreground/90" style={{ numberOfLines: 1 }}>
         {label()}
       </Text>
+      <View class="shrink-0 opacity-35 group-hover:opacity-90 transition-opacity">
+        <Icon name="chevron-right" size={13} tone="muted" />
+      </View>
     </View>
   );
 
@@ -98,7 +104,7 @@ export function HomeIntro(props: {
           <Text class="px-1 text-xs font-medium text-muted-foreground">{L("home.goOn")}</Text>
           <View class={windowSize().width < 430 ? "flex-col gap-2" : "flex-row gap-3"}>
             <Each of={recent()} key={(s) => s.id}>
-              {(s) => {
+              {(s, idx) => {
                 const state = () => taskStateOf(s().id, props.activity());
                 const isFailed = () => state() === "done" && hasFailed(s());
                 const label = () => {
@@ -107,35 +113,68 @@ export function HomeIntro(props: {
                   if (isFailed()) return L("home.failed");
                   return L(s().unread ? "home.unread" : "home.done");
                 };
+                const badgeTone = () => {
+                  if (isFailed()) return "bg-destructive/15 text-destructive";
+                  const now = state();
+                  if (now === "waiting") return "bg-amber-500/15 text-amber-700 dark:text-amber-400";
+                  if (now === "running") return "bg-accent/15 text-accent dark:text-foreground";
+                  if (now === "done" && s().unread) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
+                  return "";
+                };
                 return (
-                  <View
-                    role="button"
-                    accessibilityLabel={`${props.titleOf(s())}, ${label()}`}
-                    class="flex-1 min-w-0 p-3.5 rounded-xl bg-background hover:bg-secondary border border-border flex-col gap-1.5 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-                    onPress={() => props.onSelect(s().id)}
-                  >
-                    <View class="flex-row items-center gap-1.5">
-                      <View
-                        class={`w-1.5 h-1.5 rounded-full ${isFailed() ? "bg-destructive" : STATE_DOT[state()]}`}
-                      />
-                      <Text class="flex-1 min-w-0 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                        {label()}
+                  <Enter delay={idx() * 45} class="flex-1 min-w-0">
+                    <View
+                      role="button"
+                      accessibilityLabel={`${props.titleOf(s())}, ${label()}`}
+                      class="flex-1 min-w-0 p-3.5 rounded-xl bg-card hover:bg-secondary/85 border border-border hover:border-foreground/20 shadow-xs flex-col gap-1.5 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                      style={MOTION_SNAPPY_STYLE}
+                      onPress={() => props.onSelect(s().id)}
+                    >
+                      <View class="flex-row items-center justify-between gap-2">
+                        <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+                          <If
+                            when={state() === "running"}
+                            else={
+                              <If when={!badgeTone()}>
+                                <View
+                                  class={`w-1.5 h-1.5 rounded-full shrink-0 ${isFailed() ? "bg-destructive" : STATE_DOT[state()]}`}
+                                />
+                              </If>
+                            }
+                          >
+                            <LiveDot small />
+                          </If>
+                          <If
+                            when={Boolean(badgeTone())}
+                            else={
+                              <Text class="flex-1 min-w-0 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                                {label()}
+                              </Text>
+                            }
+                          >
+                            <View class={`px-1.5 py-0.5 rounded ${badgeTone()}`}>
+                              <Text class="text-xs font-medium" style={{ numberOfLines: 1 }}>
+                                {label()}
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                        <If when={state() === "done" && Boolean(s().updatedAt)}>
+                          <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                            {shortTime(s().updatedAt ?? 0, props.locale())}
+                          </Text>
+                        </If>
+                      </View>
+                      <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                        {props.titleOf(s())}
                       </Text>
-                      <If when={state() === "done" && Boolean(s().updatedAt)}>
-                        <Text class="shrink-0 text-xs text-muted-foreground">
-                          {shortTime(s().updatedAt ?? 0, props.locale())}
+                      <If when={Boolean(lastWords(s()))}>
+                        <Text class="text-xs leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
+                          {lastWords(s())}
                         </Text>
                       </If>
                     </View>
-                    <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                      {props.titleOf(s())}
-                    </Text>
-                    <If when={Boolean(lastWords(s()))}>
-                      <Text class="text-xs leading-5 text-muted-foreground" style={{ numberOfLines: 2 }}>
-                        {lastWords(s())}
-                      </Text>
-                    </If>
-                  </View>
+                  </Enter>
                 );
               }}
             </Each>

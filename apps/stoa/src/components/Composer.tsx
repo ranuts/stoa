@@ -26,6 +26,7 @@ import { getMonoFontFamily } from "../theme";
 import type { ComposerPopoverId } from "../store/useAppStore";
 import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from "../types";
 import { GLASS_CHROME_STYLE, GLASS_MOBILE_BAR_IOS, glassMobileComposerClass } from "./ui/glass";
+import { MOTION_SNAPPY_STYLE } from "./ui/Enter";
 import { Z_LAYER } from "./ui/layers";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
@@ -408,9 +409,10 @@ export function Composer(props: ComposerProps) {
       role="button"
       accessibilityLabel={L("composer.attachOptions")}
       tooltip={props.desktop ? <Tooltip>{L("composer.attachOptions")}</Tooltip> : undefined}
-      class={`${props.desktop ? "w-8 h-8 -ml-1.5" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`${props.desktop ? "w-8 h-8 -ml-1.5" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-colors duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         props.activePopover() === "plus" ? "bg-muted" : "hover:bg-muted/70"
       }`}
+      style={MOTION_SNAPPY_STYLE}
       onPress={() => props.onTogglePopover("plus")}
     >
       <Icon name="plus" size={props.desktop ? 16 : 20} tone="foreground" />
@@ -424,7 +426,7 @@ export function Composer(props: ComposerProps) {
         <If when={!props.workspaceDir()}>
           <View
             role="button"
-            class="h-8 px-2.5 rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-8 px-2.5 rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onChooseWorkspaceDir}
           >
             <Icon name="folder" size={13} tone="muted" />
@@ -456,7 +458,7 @@ export function Composer(props: ComposerProps) {
     </If>
   );
 
-  const queueButton = `${props.desktop ? "w-7 h-7" : "w-11 h-11"} rounded-lg hover:bg-muted active:scale-95 items-center justify-center transition-all focus-visible:ring-2 focus-visible:ring-ring`;
+  const queueButton = `${props.desktop ? "w-7 h-7" : "w-11 h-11"} rounded-lg hover:bg-muted active:scale-95 items-center justify-center transition-colors focus-visible:ring-2 focus-visible:ring-ring`;
 
   const queueRow = (item: () => QueuedMessage, index: () => number) => (
     <View class="min-h-11 flex-row items-center gap-1 pl-3 pr-1.5">
@@ -471,7 +473,7 @@ export function Composer(props: ComposerProps) {
       <If when={index() === 0 && props.canSteerNow()}>
         <View
           role="button"
-          class={`${props.desktop ? "h-7" : "h-11"} px-2.5 rounded-lg hover:bg-muted active:scale-95 justify-center transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+          class={`${props.desktop ? "h-7" : "h-11"} px-2.5 rounded-lg hover:bg-muted active:scale-95 justify-center transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={props.onSteerNow}
         >
           <Text class="text-xs font-medium text-foreground">{L("queue.sendNow")}</Text>
@@ -513,7 +515,8 @@ export function Composer(props: ComposerProps) {
               role="button"
               accessibilityLabel={L("composerBar.mic")}
               tooltip={props.desktop ? <Tooltip>{L("composerBar.mic")}</Tooltip> : undefined}
-              class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 hover:bg-muted/70`}
+              class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-colors duration-150 active:scale-95 hover:bg-muted/70`}
+              style={MOTION_SNAPPY_STYLE}
               onPress={() => props.onToggleVoice?.()}
             >
               <Icon name="mic" size={props.desktop ? 15 : 18} tone="muted" />
@@ -535,7 +538,8 @@ export function Composer(props: ComposerProps) {
           role="button"
           accessibilityLabel={L("composer.stopGeneration")}
           tooltip={<Tooltip>{L("composer.stopGeneration")}</Tooltip>}
-          class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-all`}
+          class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-opacity`}
+          style={MOTION_SNAPPY_STYLE}
           onPress={() => props.onStop()}
         >
           <Icon name="square" size={12} tone="primary-foreground" />
@@ -559,13 +563,14 @@ export function Composer(props: ComposerProps) {
             </Tooltip>
           ) : undefined
         }
-        class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-colors duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
           props.isGenerating() && !props.canSend()
             ? "bg-foreground shadow-xs hover:opacity-85"
             : props.canSend()
               ? "bg-primary shadow-xs hover:opacity-90"
               : "bg-muted"
         }`}
+        style={MOTION_SNAPPY_STYLE}
         onPress={() => {
           const hasInput = props.canSend();
           if (props.isGenerating() && !hasInput) {
@@ -665,8 +670,10 @@ export function Composer(props: ComposerProps) {
         class={`w-full transition-colors duration-200 ease-out ${
           phone
             ? glassMobileComposerClass()
-            : `rounded-2xl border bg-background px-4 pt-3 pb-2.5 ${
-                inputFocused() && !props.isVoiceRecording?.() ? "border-foreground/35" : "border-border"
+            : `rounded-2xl border bg-card px-4 pt-3 pb-2.5 ${
+                inputFocused() && !props.isVoiceRecording?.()
+                  ? "border-foreground/30 shadow-sm"
+                  : "border-border shadow-xs"
               }`
         }`}
         style={phone ? GLASS_CHROME_STYLE : undefined}
@@ -715,8 +722,8 @@ export function Composer(props: ComposerProps) {
                     tooltip={<Tooltip>{img().name}</Tooltip>}
                     class={
                       props.desktop
-                        ? "absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
-                        : "absolute -top-3.5 -right-3.5 w-11 h-11 items-center justify-center active:scale-90 transition-all"
+                        ? "absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-colors"
+                        : "absolute -top-3.5 -right-3.5 w-11 h-11 items-center justify-center active:scale-90 transition-opacity"
                     }
                     onPress={() => props.onRemoveImage(img().id)}
                   >

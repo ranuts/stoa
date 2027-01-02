@@ -7,7 +7,7 @@ import { detectPlatform } from "../../platform";
 import { titleOf, type AppStore } from "../../store/useAppStore";
 import { taskHeading, taskStateOf } from "../../task-state";
 import { Icon } from "../Icon";
-import { desktopShellClass, glassCanvasCardClass, titleBarInsets } from "../ui/glass";
+import { desktopShellClass, GLASS_PILL_STYLE, glassCanvasCardClass, glassClusterClass, titleBarInsets } from "../ui/glass";
 import { TaskPage } from "./TaskPage";
 import type { TurnActions } from "./TurnView";
 
@@ -117,25 +117,28 @@ export function SecondaryChatWindow(props: SecondaryChatWindowProps) {
         if (!e.open) props.onClose();
       }}
     >
-      <View class={`flex-1 flex-col ${desktopShellClass(platform)}`}>
-        {/* Unified h-11 Hairline Pro Top Bar (respects macOS left & Windows/Linux right caption buttons) */}
+      <View class={`flex-1 flex-col ${platform === "macos" ? "px-2 pb-2" : ""} ${desktopShellClass(platform)}`}>
+        {/* Unified h-11 Liquid Glass Top Bar (respects macOS left & Windows/Linux right caption buttons) */}
         <View
           desktop={{ windowDrag: true }}
           class="h-11 flex-row items-center justify-between gap-2"
           style={{
-            paddingLeft: Math.max(12, titleBarInsets(currentWindow()).left),
-            paddingRight: Math.max(12, titleBarInsets(currentWindow()).right),
+            paddingLeft: Math.max(platform === "macos" ? 4 : 12, titleBarInsets(currentWindow()).left),
+            paddingRight: Math.max(platform === "macos" ? 4 : 12, titleBarInsets(currentWindow()).right),
           }}
         >
           <Text class="flex-1 min-w-0 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
             {heading()}
           </Text>
-          <View class="h-8 flex-row items-center gap-0.5 shrink-0">
+          <View
+            class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+            style={platform === "macos" ? GLASS_PILL_STYLE : undefined}
+          >
             <View
               role="button"
               accessibilityLabel={L("task.newItem")}
               tooltip={<Tooltip>{L("task.newItem")}</Tooltip>}
-              class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors"
+              class="w-7 h-7 rounded-lg hover:bg-background/45 dark:hover:bg-white/10 items-center justify-center active:scale-95 transition-colors"
               onPress={() => {
                 const nextId = props.onNewSession();
                 props.onSelectSession(nextId);

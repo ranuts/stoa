@@ -39,6 +39,18 @@ function stripInlineMarkers(line: string): string {
   return s.replaceAll("**", "").replaceAll("__", "").replaceAll("`", "").trim();
 }
 
+/** Extracts the latest `maxLines` cleaned non-empty lines for live progressive-fade reasoning peek. */
+export function extractReasoningPeek(raw: string, maxLines = 3): string[] {
+  const cleaned = cleanReasoningText(raw);
+  if (!cleaned.trim()) return [];
+  const lines: string[] = [];
+  for (const rawLine of cleaned.split("\n")) {
+    const stripped = stripInlineMarkers(rawLine);
+    if (stripped) lines.push(stripped);
+  }
+  return lines.slice(-maxLines);
+}
+
 /**
  * Extracts a crisp single-line summary for the collapsed reasoning row:
  * - While streaming: advances to the first line of the latest completed paragraph.
@@ -230,17 +242,9 @@ export function TurnProcessView(props: TurnProcessViewProps) {
   };
 
   const reasoningSummary = computed(() => extractReasoningSummary(props.reasoning(), props.running()));
-  const reasoningPeek = computed(() => {
-    if (!props.running() || props.reasoningExpanded()) return [] as string[];
-    const cleaned = cleanReasoningText(props.reasoning());
-    if (!cleaned.trim()) return [] as string[];
-    const lines: string[] = [];
-    for (const rawLine of cleaned.split("\n")) {
-      const stripped = stripInlineMarkers(rawLine);
-      if (stripped) lines.push(stripped);
-    }
-    return lines.slice(-3);
-  });
+  const reasoningPeek = computed(() =>
+    !props.running() || props.reasoningExpanded() ? ([] as string[]) : extractReasoningPeek(props.reasoning(), 3),
+  );
   const reasoningCacheKey = `reasoning:${Math.random().toString(36).slice(2, 8)}`;
   cleanup(() => clearStreamingBlockCache(reasoningCacheKey));
   const reasoningBlocks = computed(() => {

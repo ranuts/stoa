@@ -5,8 +5,8 @@ import { changedFiles } from "../../task-state";
 import type { ChatMessage } from "../../types";
 import { Icon } from "../Icon";
 import { describeToolCall } from "../ToolActivityTimeline";
-import { extractReasoningSummary, isProcessOpen } from "../TurnProcessView";
-import { Enter, LiveDot } from "../ui/Enter";
+import { extractReasoningPeek, extractReasoningSummary, isProcessOpen } from "../TurnProcessView";
+import { Enter, LiveDot, ReasoningPeekLines } from "../ui/Enter";
 
 const RECENT_STEPS = 3;
 
@@ -83,6 +83,7 @@ export function RunningSteps(props: {
   );
   const current = computed(() => actions().findLast((s) => s.state === "current"));
   const thought = computed(() => extractReasoningSummary(props.reasoning(), true));
+  const reasoningPeek = computed(() => extractReasoningPeek(props.reasoning(), 3));
   const open = () => isProcessOpen(props.toggled(), props.processView(), true);
 
   const title = computed(() => {
@@ -120,6 +121,13 @@ export function RunningSteps(props: {
 
   // The step in the first line is not said twice; a plan is read as a whole
   const listed = () => (isPlan() ? steps() : steps().filter((s) => s.id !== current()?.id));
+  const showReasoningPeek = computed(() => {
+    if (props.waiting?.() || isWriting()) return false;
+    const peek = reasoningPeek();
+    if (peek.length === 0) return false;
+    if (peek.length === 1 && peek[0] === title()) return false;
+    return !open() || listed().length === 0;
+  });
   const hidden = () =>
     isPlan() || showAll() || props.processView() === "open" ? 0 : Math.max(0, listed().length - RECENT_STEPS);
 
@@ -150,6 +158,11 @@ export function RunningSteps(props: {
           <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
         </If>
       </View>
+      <If when={showReasoningPeek()}>
+        <View class="pl-5 pr-2 pb-1.5">
+          <ReasoningPeekLines lines={reasoningPeek} />
+        </View>
+      </If>
       <If when={open() && listed().length > 0}>
         <View class="pl-6 pr-2 pb-2 flex-col gap-1.5">
           <If when={hidden() > 0}>

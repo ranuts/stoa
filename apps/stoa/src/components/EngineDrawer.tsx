@@ -23,7 +23,15 @@ import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon, type IconName } from "./Icon";
-import { desktopShellClass, glassCanvasCardClass, titleBarInsets } from "./ui/glass";
+import {
+  GLASS_CHROME_STYLE,
+  GLASS_PILL_STYLE,
+  desktopShellClass,
+  glassActiveRowClass,
+  glassCanvasCardClass,
+  glassClusterClass,
+  titleBarInsets,
+} from "./ui/glass";
 import { Z_LAYER } from "./ui/layers";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -256,9 +264,12 @@ export function EngineDrawer(props: SettingsModalProps) {
       <View
         role="button"
         accessibilityState={{ selected: selected() }}
-        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-          selected() ? "bg-muted" : "hover:bg-muted/60"
+        class={`px-2.5 h-8 rounded-xl flex-row items-center justify-between gap-2 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+          selected()
+            ? glassActiveRowClass(detectPlatform())
+            : "border border-transparent hover:bg-background/30 dark:hover:bg-white/8"
         }`}
+        style={selected() && props.isMac ? GLASS_PILL_STYLE : undefined}
         onPress={() => {
           setSearchQuery("");
           props.onSelectTab(item().id);
@@ -485,8 +496,12 @@ export function EngineDrawer(props: SettingsModalProps) {
         }
       >
         <View class="flex-1 flex-row min-h-0">
-          {/* Left Settings Rail (w-60 Hairline Pro rail matching TaskSidebar) */}
-          <View class="w-60 shrink-0 flex-col justify-between bg-sidebar border-r border-border">
+          {/* Left Settings Rail (macOS native translucent Liquid Glass matching TaskSidebar) */}
+          <View
+            class={`w-60 shrink-0 flex-col justify-between ${
+              props.isMac ? "bg-transparent" : "bg-sidebar border-r border-border"
+            }`}
+          >
             <View class="flex-1 flex-col min-h-0">
               {/* Unified h-11 top bar aligned with dynamic OS window buttons */}
               <View
@@ -497,7 +512,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <View
                   role="button"
                   accessibilityLabel={L("settings.backToChat")}
-                  class="px-2 h-7 rounded-lg hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                  class="px-2 h-7 rounded-lg hover:bg-background/45 dark:hover:bg-white/10 active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={props.onClose}
                 >
                   <Icon name="chevron-left" size={14} tone="foreground" />
@@ -510,7 +525,14 @@ export function EngineDrawer(props: SettingsModalProps) {
 
               {/* Global Settings Search starts at exact y=44px */}
               <View class="px-2.5 pb-2">
-                <View class="px-2.5 h-8 rounded-lg flex-row items-center gap-2 bg-background border border-border">
+                <View
+                  class={`px-2.5 h-8 rounded-xl flex-row items-center gap-2 ${
+                    props.isMac
+                      ? "bg-background/35 dark:bg-white/8 border border-white/50 dark:border-white/15"
+                      : "bg-background border border-border"
+                  }`}
+                  style={props.isMac ? GLASS_CHROME_STYLE : undefined}
+                >
                   <Icon name="search" size={12} tone="muted" />
                   <Input
                     ref={(el: InputRef) => {
@@ -646,12 +668,12 @@ export function EngineDrawer(props: SettingsModalProps) {
             </View>
           </View>
 
-          {/* Right Centered Editorial Content Canvas (unified h-11 top bar + flush hairline canvas) */}
-          <View class="flex-1 min-w-0 flex-col bg-sidebar">
+          {/* Right Centered Editorial Content Canvas (elevated Ranui sheet over macOS Liquid Glass) */}
+          <View class={`flex-1 min-w-0 flex-col ${props.isMac ? "bg-transparent pr-2 pb-2" : "bg-sidebar"}`}>
             <View
               desktop={{ windowDrag: true }}
-              class="h-11 pl-4 flex-row items-center justify-between"
-              style={{ paddingRight: Math.max(12, titleBarInsets().right) }}
+              class={`h-11 flex-row items-center justify-between ${props.isMac ? "pl-2" : "pl-4"}`}
+              style={{ paddingRight: Math.max(props.isMac ? 4 : 12, titleBarInsets().right) }}
             >
               <Text class="text-sm font-semibold text-foreground">
                 {L(NAV_ITEMS.find((n) => n.id === props.activeTab())?.labelKey ?? "settings.tabGeneral")}
@@ -659,7 +681,8 @@ export function EngineDrawer(props: SettingsModalProps) {
               <View
                 role="button"
                 accessibilityLabel={L("common.close")}
-                class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                class={`w-7 h-7 rounded-xl hover:bg-background/45 dark:hover:bg-white/10 items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${glassClusterClass()}`}
+                style={props.isMac ? GLASS_PILL_STYLE : undefined}
                 onPress={props.onClose}
               >
                 <Text class="text-sm text-muted-foreground">×</Text>

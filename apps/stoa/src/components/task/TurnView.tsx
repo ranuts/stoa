@@ -15,6 +15,7 @@ import type { CommitRequest } from "../../commit-request";
 import type { ArtifactItem, ChatMessage } from "../../types";
 import { Icon, type IconName } from "../Icon";
 import { openActionMenu, type ActionMenuItem } from "../ui/ActionMenu";
+import { MOTION_SNAPPY_STYLE } from "../ui/Enter";
 import { MarkdownBlocks } from "../MarkdownBlocks";
 import { parseCompletedBlocksCached, type StreamingOverlay } from "../MessageList";
 import { TurnProcessView } from "../TurnProcessView";
@@ -61,23 +62,44 @@ export interface TurnViewProps {
   actions: TurnActions;
 }
 
-function QuietButton(props: { icon?: IconName; label: string; showLabel?: boolean; onPress: (at?: { x: number; y: number }) => void }) {
+function QuietButton(props: {
+  icon?: IconName;
+  label: string;
+  showLabel?: boolean;
+  activeTone?: "emerald";
+  onPress: (at?: { x: number; y: number }) => void;
+}) {
   return (
     <View
       role="button"
       accessibilityLabel={props.label}
       tooltip={props.showLabel ? undefined : <Tooltip>{props.label}</Tooltip>}
-      class="h-7 min-w-7 px-1.5 rounded-lg hover:bg-muted flex-row items-center justify-center gap-1.5 active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+      class={`h-7 min-w-7 px-1.5 rounded-lg flex-row items-center justify-center gap-1.5 active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+        props.activeTone === "emerald" ? "bg-emerald-500/10" : "hover:bg-muted"
+      }`}
+      style={MOTION_SNAPPY_STYLE}
       onPress={(e) => props.onPress(e.pagePosition)}
     >
-      <If when={props.icon !== undefined}>
-        <Icon name={props.icon ?? "copy"} size={13} tone="muted" />
+      <If when={props.activeTone === "emerald"} else={
+        <If when={props.icon !== undefined}>
+          <Icon name={props.icon ?? "copy"} size={13} tone="muted" />
+        </If>
+      }>
+        <Text class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">✓</Text>
       </If>
-      <If when={props.icon === undefined && !props.showLabel}>
+      <If when={props.icon === undefined && !props.showLabel && props.activeTone !== "emerald"}>
         <Text class="text-xs text-muted-foreground">···</Text>
       </If>
       <If when={props.showLabel}>
-        <Text class="text-xs text-muted-foreground">{props.label}</Text>
+        <Text
+          class={`text-xs ${
+            props.activeTone === "emerald"
+              ? "font-medium text-emerald-600 dark:text-emerald-400"
+              : "text-muted-foreground"
+          }`}
+        >
+          {props.label}
+        </Text>
       </If>
     </View>
   );
@@ -146,6 +168,7 @@ export function TurnView(props: TurnViewProps) {
   const reasoningToggled = signal<boolean | null>(null);
   const reasoningOpen = () => reasoningToggled() ?? props.processView() === "open";
   const copied = signal(false);
+  const userCopied = signal(false);
   const editDraft = signal<string | null>(null);
   let countedEditor = false;
   effect(() => {
@@ -168,6 +191,12 @@ export function TurnView(props: TurnViewProps) {
   effect(() => {
     if (!copied()) return;
     const id = setTimeout(() => copied.set(false), 1600);
+    cleanup(() => clearTimeout(id));
+  });
+
+  effect(() => {
+    if (!userCopied()) return;
+    const id = setTimeout(() => userCopied.set(false), 1600);
     cleanup(() => clearTimeout(id));
   });
 
@@ -310,11 +339,12 @@ export function TurnView(props: TurnViewProps) {
           <View class="shrink-0 flex-row items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
             <QuietButton
               icon="copy"
-              label={L("common.copy")}
+              activeTone={userCopied() ? "emerald" : undefined}
+              label={userCopied() ? L("common.copied") : L("common.copy")}
               onPress={() => {
                 const txt = user()?.content ?? "";
                 if (!txt) return;
-                void Clipboard.writeText(txt).then(() => props.actions.onNotice(L("common.copied")));
+                void Clipboard.writeText(txt).then(() => userCopied.set(true));
               }}
             />
             <If when={!props.busy()}>
@@ -519,11 +549,16 @@ export function TurnView(props: TurnViewProps) {
         </Text>
       </If>
       <If when={settled() && Boolean(content())}>
-        <View class="mt-3 -ml-1.5 flex-row flex-wrap items-center gap-0.5">
+        <View
+          class={`mt-3 -ml-1.5 flex-row flex-wrap items-center gap-0.5 transition-opacity duration-150 ${
+            props.isLast() || copied() ? "opacity-100" : "opacity-55 hover:opacity-100"
+          }`}
+        >
           <QuietButton
             icon="copy"
             showLabel={copied()}
-            label={copied() ? `✓ ${L("common.copied")}` : L("task.copyResult")}
+            activeTone={copied() ? "emerald" : undefined}
+            label={copied() ? L("common.copied") : L("task.copyResult")}
             onPress={() => {
               void Clipboard.writeText(content()).then(() => copied.set(true));
             }}

@@ -2,6 +2,7 @@ import { Image, keyboardFrame, Scroll, Text, View, type JSX } from "nsh";
 import appIcon from "../../assets/logo-mark.png";
 import { greetingKey } from "./task/HomeIntro";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
+import { MOTION_SNAPPY_STYLE } from "./ui/Enter";
 
 export interface WelcomeStageProps {
   t: () => UiStrings;
@@ -59,7 +60,8 @@ export function WelcomeStage(props: WelcomeStageProps) {
           </Text>
           <View
             role="button"
-            class="w-full max-w-xs h-12 rounded-full bg-primary items-center justify-center active:opacity-85 transition-all"
+            class="w-full max-w-xs h-12 rounded-full bg-primary items-center justify-center active:opacity-85 active:scale-95 transition-opacity"
+            style={MOTION_SNAPPY_STYLE}
             onPress={() => props.onOpenNetwork?.()}
           >
             <Text class="text-base font-semibold text-primary-foreground">

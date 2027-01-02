@@ -7,14 +7,15 @@ Built on **Ran Design (`ranui` v1.0.0 Graphite tokens)**, **macOS 27 Tahoe / iOS
 
 ---
 
-## 1. Aesthetic Philosophy: Ranui Graphite Hairlines + Selective Mobile Glass
+## 1. Aesthetic Philosophy: macOS Liquid Glass Outer Shell × Pure Flat Ranui Inner Sheet
 
-Stoa separates **reading surfaces** from **floating chrome** while maintaining strict anti-nesting restraint:
+Stoa separates **translucent outer chrome** from **crisp flat reading sheets** while maintaining strict anti-nesting restraint:
 
-1. **Desktop — Editorial Monochrome Split (Hairline Pro + Native OS Chrome)**
-   - Clean `1px` hairline dividers (`border-border`), neutral Graphite canvas (`#ffffff` light / `#0a0a0b` dark), and subtle sidebar (`#f7f7f8` / `#111113`).
+1. **Desktop — macOS Liquid Glass Outer Frame / Cross-Platform Hairline Pro**
+   - **macOS (26/27+)**: Native `<Window backdrop="sidebar">` shines through the transparent outer shell (`desktopShellClass("macos")`), interactive Liquid Glass topbar clusters, active nav/tab pills, and floating Jump-to-Latest FAB (`GLASS_PILL_STYLE`). Inside that luminous frame sits **ONE** elevated Ranui Graphite reading sheet (`glassCanvasCardClass("macos")` with razor-sharp `border-border/85 dark:border-white/12 shadow-md`) and an optional matching right inspector dock (`glassDockCardClass("macos")`).
+   - **Windows / Linux**: Flush Hairline Pro split with `1px` hairline dividers (`border-border`), neutral Graphite canvas (`#ffffff` light / `#0a0a0b` dark), and subtle sidebar (`#f7f7f8` / `#111113`).
    - Reactive native OS window chrome (`titleBarInsets()`) so macOS traffic lights (left), Windows 11 caption controls (right), and Linux GTK buttons each feel 100% native.
-   - **Zero card-inside-card nesting**: settings rows, thread rows, tool timelines, and diff blocks sit directly on the canvas separated by `1px` hairlines and `16–32px` whitespace rhythm — never boxed inside boxes.
+   - **Zero card-inside-card nesting**: inside the reading canvas and Settings sheet, rows, thread items, tool timelines, and diff blocks sit directly on the sheet separated by `1px` hairlines and `16–32px` whitespace rhythm — never boxed inside boxes.
 2. **Mobile — Floating Liquid Glass Companion (iOS 26+ / Android 13+)**
    - Unified 3-capsule Liquid Glass TopBar (`glassMobilePillClass()`), floating Liquid Glass Composer, and 24–28px rounded Glass BottomSheets (`WorkSheet`, `Notifications`, `RemoteModelSheet`) over a solid, high-contrast Ranui reading feed.
    - Dark surfaces (`MobileRemoteHub`, `RemoteScreenModal`) align directly to Ranui Dark (`#0a0a0b` / `#111113` / `#18181b`) with monochrome white primary CTAs.

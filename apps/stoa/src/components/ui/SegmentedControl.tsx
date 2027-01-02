@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { isMobilePlatform } from "../../platform";
+import { MOTION_SNAPPY_STYLE } from "./Enter";
 
 export interface SegmentedOption<T extends string> {
   id: T;
@@ -49,9 +50,10 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
               accessibilityState={{ selected: active() }}
               class={`${itemClass()} ${
                 active()
-                  ? "bg-background border border-border"
+                  ? "bg-background border border-border/80 shadow-xs"
                   : "border border-transparent hover:bg-background/50"
               }`}
+              style={MOTION_SNAPPY_STYLE}
               onPress={() => props.onChange(opt().id)}
             >
               <Text

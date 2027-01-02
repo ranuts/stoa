@@ -76,10 +76,10 @@ export function titleBarInsets(win?: WindowRef | null): TitleBarArea {
 /**
  * Outer desktop window shell background.
  * On macOS, `bg-transparent` lets `<Window backdrop="sidebar">` native
- * vibrancy / Liquid Glass shine through at full clarity with zero milky wash.
+ * Apple Liquid Glass vibrancy shine through at full clarity with zero milky wash.
  */
-export function desktopShellClass(_platform: StoaPlatform = detectPlatform()): string {
-  return "bg-sidebar";
+export function desktopShellClass(platform: StoaPlatform = detectPlatform()): string {
+  return platform === "macos" ? "bg-transparent" : "bg-sidebar";
 }
 
 /**
@@ -99,22 +99,42 @@ export function glassPopoverSurfaceClass(platform: StoaPlatform = detectPlatform
 
 /**
  * Surface fill paired with `GLASS_PILL_STYLE` / `GLASS_CHROME_STYLE` on
- * floating controls and top-bar glass clusters.
+ * floating controls and top-bar interactive Liquid Glass clusters.
  */
 export function glassClusterClass(platform: StoaPlatform = detectPlatform()): string {
+  if (platform === "macos") {
+    return "bg-background/30 dark:bg-white/10 border border-white/55 dark:border-white/15 shadow-xs";
+  }
   if (platform === "ios" || platform === "android") {
     return "bg-background/55 dark:bg-card/60 border border-white/55 dark:border-white/15 shadow-sm";
   }
-  return "bg-transparent";
+  return "bg-background/80 border border-border/80";
 }
 
-/** Primary desktop reading canvas (Editorial Hairline Pro: zero nested card gutters). */
-export function glassCanvasCardClass(_platform: StoaPlatform = detectPlatform()): string {
+/** Translucent Liquid Glass active row highlight on macOS; crisp Ranui muted fill elsewhere. */
+export function glassActiveRowClass(platform: StoaPlatform = detectPlatform()): string {
+  if (platform === "macos") {
+    return "bg-background/45 dark:bg-white/12 border border-white/55 dark:border-white/15 shadow-xs";
+  }
+  return "bg-muted border border-transparent";
+}
+
+/**
+ * Primary desktop reading canvas: on macOS, ONE elevated Ranui Graphite sheet floating cleanly
+ * over the translucent Liquid Glass frame (zero nested cards inside); flush Hairline Pro elsewhere.
+ */
+export function glassCanvasCardClass(platform: StoaPlatform = detectPlatform()): string {
+  if (platform === "macos") {
+    return "rounded-2xl bg-background border border-border/85 dark:border-white/12 shadow-md overflow-hidden";
+  }
   return "bg-background border-t border-border overflow-hidden";
 }
 
-/** Right-hand desktop inspector dock (Editorial Hairline Pro: crisp 1px dividers). */
-export function glassDockCardClass(_platform: StoaPlatform = detectPlatform()): string {
+/** Right-hand desktop inspector dock matching `glassCanvasCardClass`. */
+export function glassDockCardClass(platform: StoaPlatform = detectPlatform()): string {
+  if (platform === "macos") {
+    return "rounded-2xl bg-background border border-border/85 dark:border-white/12 shadow-md overflow-hidden";
+  }
   return "bg-background border-t border-l border-border overflow-hidden";
 }
 

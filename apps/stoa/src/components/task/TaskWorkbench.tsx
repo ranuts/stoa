@@ -13,7 +13,14 @@ import type { Session } from "../../types";
 import { Icon } from "../Icon";
 import { isActionMenuOpen, openActionMenu } from "../ui/ActionMenu";
 import { Enter, LiveDot } from "../ui/Enter";
-import { glassCanvasCardClass, titleBarInsets } from "../ui/glass";
+import {
+  GLASS_CHROME_STYLE,
+  GLASS_PILL_STYLE,
+  glassActiveRowClass,
+  glassCanvasCardClass,
+  glassClusterClass,
+  titleBarInsets,
+} from "../ui/glass";
 import { greetingKey, HomeIntro } from "./HomeIntro";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
@@ -266,7 +273,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
     onSend: send,
   };
 
-  const headerButton = "w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
+  const headerButton = "w-7 h-7 rounded-lg hover:bg-background/45 dark:hover:bg-white/10 items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
   const openTabs = computed(() => {
     const ids = props.openTabIds?.() ?? [];
     const byId = new Map(store.sessions().map((s) => [s.id, s]));
@@ -307,7 +314,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           <View
             accessibilityLabel={L("desktopShell.resetPaneWidth")}
             tooltip={<Tooltip>{L("desktopShell.resetPaneWidth")}</Tooltip>}
-            class="w-1.5 h-full items-center justify-center group -ml-1"
+            class={`w-1.5 h-full items-center justify-center group ${mac ? "" : "-ml-1"}`}
             style={{ cursor: "col-resize" }}
             onPressDown={(e) => {
               if (e.clickCount >= 2) props.onResetSidebarWidth?.();
@@ -319,19 +326,26 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         </If>
       </If>
 
-      {/* Center Column: unified h-11 Hairline Pro top chrome + multi-session tabs + seamless canvas */}
-      <View class="flex-1 min-w-0 flex-col bg-sidebar">
+      {/* Center Column: macOS translucent Liquid Glass chrome framing elevated Ranui Graphite canvas */}
+      <View
+        class={`flex-1 min-w-0 flex-col ${
+          mac ? `bg-transparent pr-2 pb-1 ${store.sidebarOpen() ? "" : "pl-2"}` : "bg-sidebar"
+        }`}
+      >
         <View
           desktop={{ windowDrag: true }}
           class="h-11 flex-row items-center justify-between gap-2"
           style={{
-            paddingLeft: store.sidebarOpen() ? 12 : Math.max(12, titleBarInsets().left),
+            paddingLeft: store.sidebarOpen() ? (mac ? 4 : 12) : Math.max(mac ? 4 : 12, titleBarInsets().left),
             paddingRight:
-              props.touchesWindowRight?.() === false ? 8 : Math.max(12, titleBarInsets().right),
+              props.touchesWindowRight?.() === false ? (mac ? 2 : 8) : Math.max(mac ? 4 : 12, titleBarInsets().right),
           }}
         >
           <If when={!store.sidebarOpen()}>
-            <View class="h-8 flex-row items-center gap-0.5 shrink-0">
+            <View
+              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+              style={mac ? GLASS_PILL_STYLE : undefined}
+            >
               <View
                 role="button"
                 accessibilityLabel={L("a11y.toggleSidebar")}
@@ -389,11 +403,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                         <View
                           role="tab"
                           accessibilityState={{ selected: active() }}
-                          class={`h-7 pl-2.5 pr-1.5 rounded-lg flex-row items-center gap-1.5 max-w-44 transition-colors ${
+                          class={`h-7 pl-2.5 pr-1.5 rounded-xl flex-row items-center gap-1.5 max-w-44 transition-colors ${
                             active()
-                              ? "bg-background border border-border"
-                              : "bg-transparent border border-transparent hover:bg-muted/70"
+                              ? glassActiveRowClass(platform)
+                              : "bg-transparent border border-transparent hover:bg-background/30 dark:hover:bg-white/8"
                           }`}
+                          style={active() && mac ? GLASS_CHROME_STYLE : undefined}
                           onPress={(e) => {
                             if (active() && e.clickCount >= 2) {
                               renamingId.set(tab().id);
@@ -402,16 +417,19 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                             }
                           }}
                         >
-                          <If when={tabState() === "running" || tabState() === "waiting"}>
-                            <View
-                              class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                tabState() === "waiting" ? "bg-amber-500" : "bg-accent"
-                              }`}
-                            />
+                          <If when={tabState() === "running"}>
+                            <LiveDot small />
+                          </If>
+                          <If when={tabState() === "waiting"}>
+                            <View class="w-1.5 h-1.5 rounded-full shrink-0 bg-amber-500" />
                           </If>
                           <Text
                             class={`text-xs shrink min-w-0 ${
-                              active() ? "font-semibold text-foreground" : "text-muted-foreground"
+                              active()
+                                ? "font-semibold text-foreground"
+                                : mac
+                                  ? "text-foreground/70"
+                                  : "text-muted-foreground"
                             }`}
                             style={{ numberOfLines: 1 }}
                           >
@@ -437,7 +455,9 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 role="button"
                 accessibilityLabel={L("task.newItem")}
                 tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
-                class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors shrink-0"
+                class={`w-7 h-7 rounded-lg items-center justify-center active:scale-95 transition-colors shrink-0 ${
+                  mac ? "hover:bg-background/40 dark:hover:bg-white/10" : "hover:bg-muted"
+                }`}
                 onPress={props.onNew}
               >
                 <Icon name="plus" size={13} tone="muted" />
@@ -451,19 +471,23 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 role="button"
                 accessibilityLabel={L("ota.restartPill")}
                 tooltip={<Tooltip>{`${L("ota.restartPill")} (#${otaReadyInfo()?.build ?? ""})`}</Tooltip>}
-                class="h-7 px-2.5 rounded-lg bg-accent/15 border border-accent/30 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                class="h-7 px-2.5 rounded-xl bg-accent/18 border border-accent/35 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                style={mac ? GLASS_PILL_STYLE : undefined}
                 onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
                 <Text class="text-xs font-medium text-accent dark:text-foreground">{L("ota.restartPill")}</Text>
               </View>
             </If>
-            <View class="h-8 flex-row items-center gap-0.5">
+            <View
+              class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
+              style={mac ? GLASS_PILL_STYLE : undefined}
+            >
               <View
                 role="button"
                 accessibilityLabel={L("notifications.title")}
                 tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
-                class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-muted" : ""}`}
+                class={`relative ${headerButton} ${props.notificationsOpen() ? "bg-background/60 dark:bg-white/15" : ""}`}
                 onPress={props.onToggleNotifications}
               >
                 <Icon name="bell" size={14} tone={props.notificationsOpen() ? "foreground" : "muted"} />
@@ -476,7 +500,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                   role="button"
                   accessibilityLabel={L("a11y.toggleWorkspaceDock")}
                   tooltip={<Tooltip>{L("a11y.toggleWorkspaceDock")}</Tooltip>}
-                  class={`${headerButton} ${store.workspacePanelOpen() ? "bg-muted" : ""}`}
+                  class={`${headerButton} ${store.workspacePanelOpen() ? "bg-background/60 dark:bg-white/15" : ""}`}
                   onPress={props.onToggleFiles}
                 >
                   <Icon name="folder" size={14} tone={store.workspacePanelOpen() ? "foreground" : "muted"} />
@@ -599,11 +623,14 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
               <View class="flex-1 px-8 flex-col">
                 <View class="h-1/6 max-h-36" />
                 <View class="w-full max-w-2xl mx-auto flex-col gap-4">
-                  <Enter class="px-1 pb-1 flex-col gap-1">
+                  <Enter class="px-1 pb-1 flex-col gap-2">
+                    <View class="self-start h-6 px-2.5 rounded-full bg-secondary border border-border flex-row items-center gap-1.5">
+                      <View class={`w-1.5 h-1.5 rounded-full ${isModelReady() ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        {homeLine()}
+                      </Text>
+                    </View>
                     <Text class="text-3xl leading-10 font-semibold tracking-tight text-foreground">{L(greeting)}</Text>
-                    <Text class="text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {homeLine()}
-                    </Text>
                   </Enter>
                   {props.renderComposer("down", composerOptions)}
                   <If when={schedule() !== null}>

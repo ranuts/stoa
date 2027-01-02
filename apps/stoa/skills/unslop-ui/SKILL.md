@@ -6,7 +6,7 @@ labelZh: 界面去噪与质感重构
 description: Audit and redesign generic AI-generated dashboards, admin screens, or settings pages via content inventory and 5-layer fixes
 descriptionZh: 按内容守恒清单与 5 层重构法，将“AI 味/卡片套卡片”的仪表盘、后台或设置页打磨成克制高级的产品界面
 ---
-Redesign a generic ("vibecoded") dashboard, admin screen, or settings page into a calm Ranui-grade product UI while **never dropping or fabricating a single data point**. Skip for pure motion tweaks (`/motion`) or multi-option visual proposals (`/design`).
+Redesign a generic ("vibecoded") dashboard, admin screen, or settings page into a calm Ranui-grade product UI while **never dropping or fabricating a single data point**. On brief prompts, act decisively on the first pass instead of interrogating with clarifying questions — deliver the redesigned UI plus 2–3 concise `Before → After` reasons. Skip for pure motion tweaks (`/motion`) or multi-option visual proposals (`/design`).
 
 ### Step 1: Content Inventory Contract (Before Editing)
 

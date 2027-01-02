@@ -14,7 +14,7 @@ import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
-import { SPRING_TRANSITION_STYLE, glassDockCardClass, titleBarInsets } from "./ui/glass";
+import { GLASS_PILL_STYLE, SPRING_TRANSITION_STYLE, glassActiveRowClass, glassClusterClass, glassDockCardClass, titleBarInsets } from "./ui/glass";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 import { SimulatorTab } from "./workspace/SimulatorTab";
 import { TerminalTab } from "./workspace/TerminalTab";
@@ -338,23 +338,44 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     return SPRING_TRANSITION_STYLE;
   };
 
+  const mac = platform === "macos";
+
   const tabClass = (active: boolean) =>
-    `h-11 px-2 border-b-2 items-center justify-center transition-colors shrink-0 ${
+    mac
+      ? `h-7 px-2.5 rounded-xl items-center justify-center transition-colors shrink-0 ${
+          active
+            ? glassActiveRowClass(platform)
+            : "border border-transparent hover:bg-background/30 dark:hover:bg-white/8"
+        }`
+      : `h-11 px-2 border-b-2 items-center justify-center transition-colors shrink-0 ${
+          active
+            ? "border-foreground"
+            : "border-transparent hover:bg-muted/50"
+        }`;
+
+  const tabTextClass = (active: boolean) =>
+    `text-xs ${
       active
-        ? "border-foreground"
-        : "border-transparent hover:bg-muted/50"
+        ? "font-semibold text-foreground"
+        : mac
+          ? "font-medium text-foreground/70"
+          : "font-medium text-muted-foreground"
     }`;
 
   return (
     <View
-      class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} flex-col bg-sidebar`}
+      class={`${props.dockWidth ? "shrink-0" : wideDock() ? "w-full max-w-xl" : "w-96"} flex-col ${
+        mac ? "bg-transparent pr-2 pb-1" : "bg-sidebar"
+      }`}
       style={dockWidthStyle()}
     >
-      {/* Unified h-11 Hairline Pro top chrome aligned with traffic lights & Windows/Linux caption buttons */}
+      {/* Unified h-11 top chrome aligned with traffic lights & Windows/Linux caption buttons */}
       <View
         desktop={{ windowDrag: true }}
-        class="h-11 pl-2 border-l border-border flex-row items-center justify-between gap-1"
-        style={{ paddingRight: Math.max(8, titleBarInsets().right) }}
+        class={`h-11 flex-row items-center justify-between gap-1 ${
+          mac ? "pl-1" : "pl-2 border-l border-border"
+        }`}
+        style={{ paddingRight: Math.max(mac ? 2 : 8, titleBarInsets().right) }}
       >
         <Scroll horizontal class="flex-1 min-w-0">
           <View
@@ -365,13 +386,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               role="tab"
               accessibilityState={{ selected: props.activeTab() === "files" }}
               class={tabClass(props.activeTab() === "files")}
+              style={mac && props.activeTab() === "files" ? GLASS_PILL_STYLE : undefined}
               onPress={() => props.onSelectTab("files")}
             >
-              <Text
-                class={`text-xs font-medium ${
-                  props.activeTab() === "files" ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
+              <Text class={tabTextClass(props.activeTab() === "files")}>
                 {L("workspace.filesTab")}
               </Text>
             </View>
@@ -379,13 +397,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               role="tab"
               accessibilityState={{ selected: props.activeTab() === "changes" }}
               class={tabClass(props.activeTab() === "changes")}
+              style={mac && props.activeTab() === "changes" ? GLASS_PILL_STYLE : undefined}
               onPress={() => props.onSelectTab("changes")}
             >
-              <Text
-                class={`text-xs font-medium ${
-                  props.activeTab() === "changes" ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
+              <Text class={tabTextClass(props.activeTab() === "changes")}>
                 {L("changes.tab")}
                 {(props.deliverables?.() ?? []).length > 0
                   ? ` (${(props.deliverables?.() ?? []).length})`
@@ -397,13 +412,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 role="tab"
                 accessibilityState={{ selected: props.activeTab() === "preview" }}
                 class={tabClass(props.activeTab() === "preview")}
+                style={mac && props.activeTab() === "preview" ? GLASS_PILL_STYLE : undefined}
                 onPress={() => props.onSelectTab("preview")}
               >
-                <Text
-                  class={`text-xs font-medium ${
-                    props.activeTab() === "preview" ? "text-foreground" : "text-muted-foreground"
-                  }`}
-                >
+                <Text class={tabTextClass(props.activeTab() === "preview")}>
                   {L("desktopShell.previewTab")}
                 </Text>
               </View>
@@ -411,13 +423,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 role="tab"
                 accessibilityState={{ selected: props.activeTab() === "terminal" }}
                 class={tabClass(props.activeTab() === "terminal")}
+                style={mac && props.activeTab() === "terminal" ? GLASS_PILL_STYLE : undefined}
                 onPress={() => props.onSelectTab("terminal")}
               >
-                <Text
-                  class={`text-xs font-medium ${
-                    props.activeTab() === "terminal" ? "text-foreground" : "text-muted-foreground"
-                  }`}
-                >
+                <Text class={tabTextClass(props.activeTab() === "terminal")}>
                   {L("desktopShell.terminalTab")}
                 </Text>
               </View>
@@ -426,13 +435,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               role="tab"
               accessibilityState={{ selected: props.activeTab() === "artifact" }}
               class={tabClass(props.activeTab() === "artifact")}
+              style={mac && props.activeTab() === "artifact" ? GLASS_PILL_STYLE : undefined}
               onPress={() => props.onSelectTab("artifact")}
             >
-              <Text
-                class={`text-xs font-medium ${
-                  props.activeTab() === "artifact" ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
+              <Text class={tabTextClass(props.activeTab() === "artifact")}>
                 {L("workspace.artifactTab")}
               </Text>
             </View>
@@ -441,13 +447,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 role="tab"
                 accessibilityState={{ selected: props.activeTab() === "simulator" }}
                 class={tabClass(props.activeTab() === "simulator")}
+                style={mac && props.activeTab() === "simulator" ? GLASS_PILL_STYLE : undefined}
                 onPress={() => props.onSelectTab("simulator")}
               >
-                <Text
-                  class={`text-xs font-medium ${
-                    props.activeTab() === "simulator" ? "text-foreground" : "text-muted-foreground"
-                  }`}
-                >
+                <Text class={tabTextClass(props.activeTab() === "simulator")}>
                   {L("simulator.tab")}
                 </Text>
               </View>
@@ -456,12 +459,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         </Scroll>
 
         <View
-          class="h-8 flex-row items-center gap-0.5 shrink-0"
+          class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 shrink-0 ${glassClusterClass(platform)}`}
+          style={mac ? GLASS_PILL_STYLE : undefined}
         >
           <View
             role="button"
             accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/45 dark:hover:bg-white/10 active:scale-95 transition-colors"
             onPress={() => wideDock.update((v) => !v)}
           >
             <Icon
@@ -473,7 +477,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <View
             role="button"
             accessibilityLabel={L("workspace.closePanel")}
-            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted active:scale-95 transition-colors"
+            class="w-7 h-7 rounded-lg items-center justify-center hover:bg-background/45 dark:hover:bg-white/10 active:scale-95 transition-colors"
             onPress={props.onClose}
           >
             <Text class="text-sm text-muted-foreground">×</Text>
@@ -514,7 +518,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </Text>
                 <View
                   role="button"
-                  class="px-3 py-1.5 rounded-xl bg-primary active:scale-95 transition-all duration-150"
+                  class="px-3 py-1.5 rounded-xl bg-primary active:scale-95 transition-colors duration-150"
                   onPress={props.onChooseFolder}
                 >
                   <Text class="text-xs font-medium text-primary-foreground">

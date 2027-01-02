@@ -80,11 +80,17 @@ export function StatusStrip(props: StatusStripProps) {
 
   const bootedSim = computed(() => simulatorDevices().find((d) => d.state === "booted") ?? null);
   const pct = () => Math.max(0, Math.min(100, props.contextPercent()));
-  const pillBtn =
-    "h-5 px-1.5 rounded-md hover:bg-muted active:scale-95 flex-row items-center gap-1 transition-colors";
+  const pillBtn = mac
+    ? "h-5 px-1.5 rounded-md hover:bg-background/40 dark:hover:bg-white/10 active:scale-95 flex-row items-center gap-1 transition-colors"
+    : "h-5 px-1.5 rounded-md hover:bg-muted active:scale-95 flex-row items-center gap-1 transition-colors";
+  const subtleInk = mac ? "text-foreground/70" : "text-muted-foreground";
 
   return (
-    <View class="h-7 px-3 border-t border-border bg-sidebar flex-row items-center justify-between gap-3 shrink-0">
+    <View
+      class={`h-7 px-3 flex-row items-center justify-between gap-3 shrink-0 ${
+        mac ? "bg-transparent" : "border-t border-border bg-sidebar"
+      }`}
+    >
       {/* Left Cluster: Workspace + Git Branch + Dev Ports + Terminal Quick Launch */}
       <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
         <View
@@ -137,7 +143,7 @@ export function StatusStrip(props: StatusStripProps) {
           onPress={props.onOpenTerminal}
         >
           <Icon name="terminal" size={11} tone="muted" />
-          <Text class="text-xs text-muted-foreground">{L("desktopShell.terminalTab")}</Text>
+          <Text class={`text-xs ${subtleInk}`}>{L("desktopShell.terminalTab")}</Text>
         </View>
       </View>
 
@@ -181,8 +187,8 @@ export function StatusStrip(props: StatusStripProps) {
               />
             </View>
             <Text
-              class={`text-xs ${
-                pct() >= 75 ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+              class={`text-xs tabular-nums ${
+                pct() >= 75 ? "font-medium text-amber-600 dark:text-amber-400" : subtleInk
               }`}
             >
               {`${pct()}%`}
@@ -214,7 +220,7 @@ export function StatusStrip(props: StatusStripProps) {
             onPress={() => props.onNewWindow?.()}
           >
             <Icon name="plus" size={11} tone="muted" />
-            <Text class="text-xs text-muted-foreground">{L("desktopShell.newWindow")}</Text>
+            <Text class={`text-xs ${subtleInk}`}>{L("desktopShell.newWindow")}</Text>
           </View>
         </If>
       </View>

@@ -7,7 +7,14 @@ import { groupSessionsByWorkspace, groupTasks, type TaskActivity } from "../../t
 import type { DownloadProgress } from "../../inference/engine";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
-import { titleBarInsets } from "../ui/glass";
+import { LiveDot } from "../ui/Enter";
+import {
+  GLASS_CHROME_STYLE,
+  GLASS_PILL_STYLE,
+  glassActiveRowClass,
+  glassClusterClass,
+  titleBarInsets,
+} from "../ui/glass";
 
 const DONE_LIMIT = 12;
 
@@ -39,18 +46,24 @@ export interface TaskSidebarProps {
   onDeleteMarked: () => void;
 }
 
-function GroupLabel(props: { label: string; count?: number; urgent?: boolean }) {
+function GroupLabel(props: { label: string; count?: number; urgent?: boolean; mac?: boolean }) {
   return (
     <View class="px-2.5 pt-4 pb-1 flex-row items-center gap-1.5">
       <Text
         class={`text-xs font-medium ${
-          props.urgent ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+          props.urgent
+            ? "text-amber-700 dark:text-amber-400"
+            : props.mac
+              ? "text-sidebar-foreground/65"
+              : "text-muted-foreground"
         }`}
       >
         {props.label}
       </Text>
       <If when={Boolean(props.count)}>
-        <Text class="text-xs text-muted-foreground">{String(props.count ?? "")}</Text>
+        <Text class={`text-xs tabular-nums ${props.mac ? "text-sidebar-foreground/55" : "text-muted-foreground"}`}>
+          {String(props.count ?? "")}
+        </Text>
       </If>
     </View>
   );
@@ -118,11 +131,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
       accessibilityState={
         props.marked() === null ? { selected: props.selectedId() === s().id } : { checked: isMarked(s().id) }
       }
-      class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
         props.selectedId() === s().id
-          ? "bg-muted"
-          : "hover:bg-muted/60"
+          ? glassActiveRowClass(platform)
+          : "border border-transparent hover:bg-background/30 dark:hover:bg-white/8"
       }`}
+      style={props.selectedId() === s().id && mac ? GLASS_PILL_STYLE : undefined}
       onPress={() => press(s().id)}
       onContextMenu={(e) => props.onMenu(s(), e.pagePosition)}
     >
@@ -153,16 +167,20 @@ export function TaskSidebar(props: TaskSidebarProps) {
       <If
         when={mark() === "queued"}
         else={
-          <If when={mark() !== null}>
-            <View
-              class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                mark() === "waiting"
-                  ? "bg-amber-500"
-                  : mark() === "failed"
-                    ? "bg-destructive"
-                    : "bg-accent"
-              }`}
-            />
+          <If when={mark() === "running"} else={
+            <If when={mark() !== null}>
+              <View
+                class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  mark() === "waiting"
+                    ? "bg-amber-500"
+                    : mark() === "failed"
+                      ? "bg-destructive"
+                      : "bg-accent"
+                }`}
+              />
+            </If>
+          }>
+            <LiveDot small />
           </If>
         }
       >
@@ -173,22 +191,27 @@ export function TaskSidebar(props: TaskSidebarProps) {
 
   return (
     <View
-      class={`${props.width ? "shrink-0" : "w-60"} h-full flex-col bg-sidebar border-r border-border`}
+      class={`${props.width ? "shrink-0" : "w-60"} h-full flex-col ${
+        mac ? "bg-transparent" : "bg-sidebar border-r border-border"
+      }`}
       style={props.width ? { width: props.width() } : undefined}
     >
-      {/* Unified h-11 Hairline Pro top bar aligned with dynamic OS window buttons */}
+      {/* Unified h-11 Liquid Glass top bar aligned with dynamic OS window buttons */}
       <View
         desktop={{ windowDrag: true }}
         class="h-11 pr-2.5 flex-row items-center justify-end gap-1"
         style={{ paddingLeft: Math.max(10, titleBarInsets().left) }}
       >
-        <View class="h-8 flex-row items-center gap-0.5">
+        <View
+          class={`h-8 px-0.5 rounded-xl flex-row items-center gap-0.5 ${glassClusterClass(platform)}`}
+          style={mac ? GLASS_PILL_STYLE : undefined}
+        >
           <If when={Boolean(props.onToggleSidebar)}>
             <View
               role="button"
               accessibilityLabel={L("a11y.toggleSidebar")}
               tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
-              class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+              class="w-7 h-7 rounded-lg hover:bg-background/45 dark:hover:bg-white/10 items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => props.onToggleSidebar?.()}
             >
               <Icon name="panel-left" size={14} tone="muted" />
@@ -198,7 +221,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
             role="button"
             accessibilityLabel={L("task.newItem")}
             tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
-            class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            class="w-7 h-7 rounded-lg hover:bg-background/45 dark:hover:bg-white/10 items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onNew}
           >
             <Icon name="plus" size={14} tone="foreground" />
@@ -211,7 +234,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
         <View
           role="button"
           accessibilityLabel={L("task.newOrFind")}
-          class="flex-1 min-w-0 h-8 px-2.5 rounded-lg flex-row items-center gap-2 bg-background border border-border hover:border-foreground/25 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+          class={`flex-1 min-w-0 h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            mac
+              ? "bg-background/35 dark:bg-white/8 border border-white/50 dark:border-white/15 hover:bg-background/50"
+              : "bg-background border border-border hover:border-foreground/25"
+          }`}
+          style={mac ? GLASS_CHROME_STYLE : undefined}
           onPress={props.onSearch}
         >
           <Icon name="search" size={13} tone="muted" />
@@ -235,11 +263,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
                   : L("desktopShell.groupByWorkspace")}
               </Tooltip>
             }
-            class={`w-8 h-8 rounded-lg items-center justify-center active:scale-95 transition-colors shrink-0 ${
+            class={`w-8 h-8 rounded-xl items-center justify-center active:scale-95 transition-colors shrink-0 ${
               groupByWorkspace()
-                ? "bg-muted border border-border"
-                : "hover:bg-muted/60 border border-transparent"
+                ? glassClusterClass(platform)
+                : "hover:bg-background/35 dark:hover:bg-white/8 border border-transparent"
             }`}
+            style={groupByWorkspace() && mac ? GLASS_PILL_STYLE : undefined}
             onPress={() => groupByWorkspace.update((v) => !v)}
           >
             <Icon name="folder" size={13} tone={groupByWorkspace() ? "foreground" : "muted"} />
@@ -252,13 +281,13 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <Text class="px-2.5 pt-4 text-xs leading-5 text-muted-foreground">{L("task.emptyList")}</Text>
         </If>
         <If when={groups().waiting.length > 0}>
-          <GroupLabel label={L("task.groupWaiting")} urgent />
+          <GroupLabel label={L("task.groupWaiting")} urgent mac={mac} />
           <Each of={groups().waiting} key={(s) => s.id}>
             {(s) => row(s, () => "waiting")}
           </Each>
         </If>
         <If when={groups().active.length > 0}>
-          <GroupLabel label={L("task.groupActive")} />
+          <GroupLabel label={L("task.groupActive")} mac={mac} />
           <Each of={groups().active} key={(s) => s.id}>
             {(s) =>
               row(s, () => (props.activity().runningIds.includes(s().id) ? "running" : "queued"))
@@ -266,7 +295,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
           </Each>
         </If>
         <If when={groups().failed.length > 0}>
-          <GroupLabel label={L("task.groupFailed")} />
+          <GroupLabel label={L("task.groupFailed")} mac={mac} />
           <Each of={failedRows()} key={(s) => s.id}>
             {(s) => row(s, () => "failed")}
           </Each>
@@ -287,7 +316,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
             when={groupByWorkspace() && hasMultipleWorkspaces()}
             else={
               <>
-                <GroupLabel label={L("task.groupDone")} />
+                <GroupLabel label={L("task.groupDone")} mac={mac} />
                 <Each of={doneRows()} key={(s) => s.id}>
                   {(s) => row(s, () => (s().unread ? "unread" : null))}
                 </Each>
@@ -377,7 +406,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
         </If>
       </Scroll>
 
-      <View class="mx-2.5 h-px bg-sidebar-border/60" />
+      <View class={`mx-2.5 h-px ${mac ? "bg-foreground/10" : "bg-sidebar-border/60"}`} />
       <If
         when={props.marked() === null}
         else={
@@ -454,11 +483,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <View
             role="button"
             accessibilityLabel={L("task.openScheduled")}
-            class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            class={`h-8 px-2.5 rounded-xl flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
               props.scheduledOpen()
-                ? "bg-muted"
-                : "hover:bg-muted/60"
+                ? glassActiveRowClass(platform)
+                : "border border-transparent hover:bg-background/30 dark:hover:bg-white/8"
             }`}
+            style={props.scheduledOpen() && mac ? GLASS_PILL_STYLE : undefined}
             onPress={props.onOpenScheduled}
           >
             <Icon name="clock" size={14} tone="muted" />
@@ -470,7 +500,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <View
             role="button"
             accessibilityLabel={L("sidebar.settings")}
-            class="h-8 px-2.5 rounded-lg hover:bg-muted/60 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-8 px-2.5 rounded-xl border border-transparent hover:bg-background/30 dark:hover:bg-white/8 flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onOpenSettings}
           >
             <Icon name="settings" size={14} tone="muted" />

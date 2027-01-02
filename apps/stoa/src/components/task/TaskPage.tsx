@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
+import { detectPlatform } from "../../platform";
 import type { ProcessView } from "../../storage";
 import { toTurns, type TaskState, type TaskTurn } from "../../task-state";
 import type { Session } from "../../types";
@@ -7,7 +8,8 @@ import type { PendingApprovalState } from "../../harness/approvals";
 import type { PendingAskUserState } from "../../harness/approvals";
 import type { StreamingOverlay } from "../MessageList";
 import { Icon } from "../Icon";
-import { Enter, LiveDot } from "../ui/Enter";
+import { Enter, LiveDot, MOTION_SNAPPY_STYLE } from "../ui/Enter";
+import { GLASS_PILL_STYLE } from "../ui/glass";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
@@ -49,6 +51,7 @@ export interface TaskPageProps {
 /** One item from request to result: the newest exchange in full, earlier ones on demand. */
 export function TaskPage(props: TaskPageProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const mac = detectPlatform() === "macos";
   let list: ListRef | undefined;
   const earlierShown = signal(0);
   const isFarFromEnd = signal(false);
@@ -205,7 +208,12 @@ export function TaskPage(props: TaskPageProps) {
             <View
               role="button"
               accessibilityLabel={L("a11y.scrollToLatestMessage")}
-              class="relative w-9 h-9 rounded-full bg-popover/95 border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+              class={`relative w-9 h-9 rounded-full items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+                mac
+                  ? "bg-popover/75 border border-white/55 dark:border-white/15 shadow-lg hover:bg-popover/90"
+                  : "bg-popover/95 border border-border shadow-md hover:bg-muted"
+              }`}
+              style={mac ? { ...GLASS_PILL_STYLE, ...MOTION_SNAPPY_STYLE } : MOTION_SNAPPY_STYLE}
               onPress={() => list?.scrollToEnd({ animated: true })}
             >
               <Icon name="chevron-down" size={16} tone="foreground" />
