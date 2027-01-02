@@ -172,7 +172,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
       <If when={!props.embedded}>
         <View
           role="button"
-          class="self-start px-2.5 py-1 rounded-lg hover:bg-muted/60 active:scale-95 flex-row items-center gap-2 transition-all duration-150"
+          class="self-start px-2.5 py-1 rounded-lg hover:bg-muted/60 active:scale-95 flex-row items-center gap-2 transition-colors"
           onPress={() => groupOverride.set(!groupOpen())}
         >
           <View
@@ -197,7 +197,6 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
         >
           <Each of={props.tools()} key={(tc) => tc.id}>
             {(tc) => {
-              const open = computed(() => Boolean(expandedTools()[tc().id]));
               const desc = computed(() => describeToolCall(tc(), props.locale()));
               const statusTone = computed(() => {
                 const explicit = tc().status;
@@ -208,6 +207,11 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                 if (!res && props.running()) return "running";
                 if (/^(Error:|Tool .* timed out|\[Denied|\[Aborted)/i.test(res.trim())) return "error";
                 return "done";
+              });
+              // Auto-expand failed tool calls until explicitly toggled; folds back automatically on recovery
+              const open = computed(() => {
+                const override = expandedTools()[tc().id];
+                return override !== undefined ? override : statusTone() === "error";
               });
               const formattedArgs = computed(() => {
                 const raw = (tc().args ?? "").trim();
@@ -228,12 +232,12 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                     <View
                       role="button"
                       accessibilityLabel={`${desc().verb}${desc().summary ? ` ${desc().summary}` : ""} (${statusTone()})`}
-                      accessibilityState={{ expanded: Boolean(expandedTools()[tc().id]) }}
+                      accessibilityState={{ expanded: open() }}
                       class="flex-row items-center gap-2 flex-1 min-w-0"
                       onPress={() =>
                         expandedTools.update((prev) => ({
                           ...prev,
-                          [tc().id]: !prev[tc().id],
+                          [tc().id]: !open(),
                         }))
                       }
                     >
