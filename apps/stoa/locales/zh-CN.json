@@ -1512,5 +1512,24 @@
     "choose": "在哪个文件夹里做",
     "none": "选文件夹",
     "gone": "电脑上已经没有这个文件夹了。请新建对话，再选一个。"
+  },
+  "simulator": {
+    "tab": "模拟器",
+    "noDevices": "未检测到模拟器",
+    "bootBtn": "启动",
+    "bootAndPreview": "启动并实时预览",
+    "refresh": "刷新模拟器画面",
+    "bootedNotice": "模拟器已就绪：{{name}}",
+    "enabledNotice": "本机模拟器已开启，助手现在可以直接查看、点击和验证模拟器。",
+    "disabledNotice": "已关闭助手的本机模拟器权限。",
+    "aiDisabledHint": "开启后，助手可直接在这里启动、看图并点击验证模拟器。",
+    "enableAiBtn": "允许 AI 操控",
+    "bootHint": "{{name}} 尚未启动，点击启动后可在此处实时预览并点击操作。",
+    "installHint": "安装 Xcode（iOS 模拟器）或 Android SDK（adb / emulator）即可使用本机模拟器。",
+    "canvasA11y": "模拟器实时画面，点击任意位置即可操作",
+    "tapHint": "直接点击画面即可交互，AI 操作时同步高亮",
+    "homeBtn": "主屏幕",
+    "backBtn": "返回",
+    "typePlaceholder": "输入文字到模拟器…"
   }
 }

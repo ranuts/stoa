@@ -25,13 +25,19 @@ const READ_ONLY_GMAIL_TOOLS = new Set([
   "gmail__get_profile",
 ]);
 
+const READ_ONLY_SIM_TOOLS = new Set([
+  "sim__list_devices",
+  "sim__describe_ui",
+  "sim__screenshot",
+]);
+
 // A second verb, as in `get_and_delete_item`, may do anything
 const READ_ONLY_MCP_VERB_RE =
   /^(?:get|list|read|search|find|fetch|query|describe|inspect|show|check|status)_(?!(?:.*_)?(?:and|then|or)_)/i;
 
-/** Browser, mail and MCP tools: `chrome__x`, `gmail__x`, `mcp__x` and `mcp_<server>__x`. */
+/** Browser, simulator, mail and MCP tools: `chrome__x`, `sim__x`, `gmail__x`, `mcp__x` and `mcp_<server>__x`. */
 export function isExternalTool(name: string): boolean {
-  return /^(?:chrome|gmail|mcp|mcp_.*?)__/.test(name);
+  return /^(?:chrome|sim|gmail|mcp|mcp_.*?)__/.test(name);
 }
 
 /** The name the server gave the tool, without the prefix that routes the call. */
@@ -44,7 +50,13 @@ export function toolDisplayName(name: string): string {
   if (!isExternalTool(name)) return name;
   const prefix = name.slice(0, name.indexOf("__"));
   const origin =
-    prefix === "chrome" ? "Chrome" : prefix === "gmail" ? "Gmail" : prefix.replace(/^mcp_?/, "");
+    prefix === "chrome"
+      ? "Chrome"
+      : prefix === "sim"
+        ? "Simulator"
+        : prefix === "gmail"
+          ? "Gmail"
+          : prefix.replace(/^mcp_?/, "");
   return origin ? `${externalToolName(name)} (${origin})` : externalToolName(name);
 }
 
@@ -167,6 +179,9 @@ export function isMutatingTool(name: string): boolean {
   }
   if (name.startsWith("gmail__")) {
     return !READ_ONLY_GMAIL_TOOLS.has(name);
+  }
+  if (name.startsWith("sim__")) {
+    return !READ_ONLY_SIM_TOOLS.has(name);
   }
   const ann = getMcpToolAnnotations(name);
   if (ann) {

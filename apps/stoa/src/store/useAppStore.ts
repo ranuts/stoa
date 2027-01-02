@@ -215,6 +215,7 @@ export function createAppStore(mobile: boolean) {
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
   const chromeMcpAutoConnect = signal<boolean>(false);
+  const simulatorEnabled = signal<boolean>(false);
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
@@ -531,6 +532,7 @@ export function createAppStore(mobile: boolean) {
     toolsEnabled,
     webSearchEnabled,
     chromeMcpAutoConnect,
+    simulatorEnabled,
     searchApiProvider,
     searchApiKey,
     permissionMode,
@@ -872,6 +874,7 @@ export function hydrateAppStore(
   if (s.cloudVoice !== undefined) store.cloudVoice.set(s.cloudVoice);
     if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
+  if (s.simulatorEnabled !== undefined) store.simulatorEnabled.set(s.simulatorEnabled);
   if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
   store.isReadonlyFromPhone.set(s.isReadonlyFromPhone ?? false);
@@ -1062,6 +1065,7 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.cloudVoice();
   store.webSearchEnabled();
   store.chromeMcpAutoConnect();
+  store.simulatorEnabled();
   store.searchApiProvider();
   store.permissionMode();
   store.isReadonlyFromPhone();
@@ -1139,6 +1143,7 @@ export function snapshotAppStore(
       cloudVoice: store.cloudVoice(),
       webSearchEnabled: store.webSearchEnabled(),
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
+      simulatorEnabled: store.simulatorEnabled(),
       searchApiProvider: store.searchApiProvider(),
       permissionMode: store.permissionMode(),
       isReadonlyFromPhone: store.isReadonlyFromPhone(),

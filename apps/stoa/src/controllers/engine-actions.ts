@@ -705,7 +705,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   async function handleConnectApp(appId: string) {
     const app = CONNECTOR_CATALOG.find((c) => c.id === appId);
     // A second click would open a second sign-in and drop the first
-    if (!app?.defaultMcpUrl || connectingApps.has(appId)) return;
+    if (!app || (!app.defaultMcpUrl && !app.defaultCommand) || connectingApps.has(appId)) return;
     connectingApps.add(appId);
     try {
       await connectApp(app);
@@ -719,9 +719,19 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     const services = store.mcpRegistryEntries();
     const existing = appServiceOf(app, services);
     const name = services.some((e) => e.name === app.name) ? `${app.name} (${app.id})` : app.name;
+    const isStdio = app.kind === "mcp-stdio" && Boolean(app.defaultCommand);
     const entry: McpRegistryEntry = existing
       ? { ...existing, enabled: true }
-      : { id: mcpServerId(name), name, transport: "http", url: app.defaultMcpUrl, enabled: true };
+      : isStdio
+        ? {
+            id: mcpServerId(name),
+            name,
+            transport: "stdio",
+            command: app.defaultCommand,
+            args: app.defaultArgs,
+            enabled: true,
+          }
+        : { id: mcpServerId(name), name, transport: "http", url: app.defaultMcpUrl, enabled: true };
     batch(() => {
       store.mcpRegistryEntries.set([...services.filter((e) => e !== existing), entry]);
       // Without a connection the app shows as being connected

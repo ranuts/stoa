@@ -13,8 +13,9 @@ import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
+import { SimulatorTab } from "./workspace/SimulatorTab";
 
-export type RightDockTab = "files" | "changes" | "artifact";
+export type RightDockTab = "files" | "changes" | "artifact" | "simulator";
 
 export interface WorkspacePanelProps {
   locale: () => Locale;
@@ -28,6 +29,8 @@ export interface WorkspacePanelProps {
   /** Gets the comments on the changes as one message; without it lines cannot be commented. */
   onSendComments?: (text: string) => void;
   jumpToFile?: () => { path: string; line?: number } | null;
+  simulatorEnabled?: () => boolean;
+  onToggleSimulator?: () => void;
   onChooseFolder: () => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
   onNotice: ShowNotice;
@@ -327,6 +330,24 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               {L("workspace.artifactTab")}
             </Text>
           </View>
+          <If when={isDesktopPlatform()}>
+            <View
+              role="tab"
+              accessibilityState={{ selected: props.activeTab() === "simulator" }}
+              class={`px-2 py-1 rounded-lg transition-colors ${
+                props.activeTab() === "simulator" ? "bg-card shadow-xs" : ""
+              }`}
+              onPress={() => props.onSelectTab("simulator")}
+            >
+              <Text
+                class={`text-xs font-medium ${
+                  props.activeTab() === "simulator" ? "text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {L("simulator.tab")}
+              </Text>
+            </View>
+          </If>
         </View>
 
         <View class="flex-row items-center gap-1">
@@ -719,6 +740,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             </If>
           </If>
         </View>
+      </If>
+      {/* TAB 4: WYSIWYG SIMULATOR */}
+      <If when={props.activeTab() === "simulator" && isDesktopPlatform()}>
+        <SimulatorTab
+          locale={props.locale}
+          simulatorEnabled={() => props.simulatorEnabled?.() ?? false}
+          onToggleSimulator={() => props.onToggleSimulator?.()}
+          onNotice={props.onNotice}
+        />
       </If>
     </View>
   );

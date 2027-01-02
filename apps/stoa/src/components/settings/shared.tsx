@@ -141,6 +141,8 @@ export interface SettingsModalProps {
   onAddHfModel?: (spec: ModelSpec) => void;
   chromeMcpConn: () => StdioMcpConnection | null;
   onToggleChromeMcp: () => void;
+  simulatorEnabled?: () => boolean;
+  onToggleSimulator?: () => void;
   gmailSession?: () => GmailSession | null;
   onToggleGmail?: () => void;
   remoteDevices?: () => RemoteDesktopConfig[];

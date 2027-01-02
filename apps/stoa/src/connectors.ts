@@ -1,7 +1,7 @@
 import type { IconName } from "./components/Icon";
 
-export type ConnectorId = "chrome" | "github" | "gmail" | "context7" | (string & {});
-export type ConnectorKind = "chrome-stdio" | "mcp-http" | "builtin-oauth";
+export type ConnectorId = "chrome" | "simulator" | "maestro" | "github" | "gmail" | "context7" | (string & {});
+export type ConnectorKind = "chrome-stdio" | "builtin-simulator" | "mcp-http" | "mcp-stdio" | "builtin-oauth";
 
 export interface ConnectorCatalogEntry {
   id: ConnectorId;
@@ -13,6 +13,9 @@ export interface ConnectorCatalogEntry {
   descEn: string;
   desktopOnly?: boolean;
   defaultMcpUrl?: string;
+  /** Optional stdio MCP launch command & args (e.g. `maestro mcp`). */
+  defaultCommand?: string;
+  defaultArgs?: string[];
   /** Optional local CLI credential helper (e.g. `gh auth token` for GitHub). */
   cliTokenFallback?: "gh";
   /** Optional copyable helper URL shown next to the connector card. */
@@ -34,6 +37,28 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     descEn: "Searches and reads pages in the Chrome you have open",
     desktopOnly: true,
     helperUrl: "chrome://inspect/#remote-debugging",
+  },
+  {
+    id: "simulator",
+    kind: "builtin-simulator",
+    icon: "monitor",
+    name: "Simulator",
+    badge: "Native · iOS & Android",
+    descZh: "直接启动并点击操控本机 iOS / Android 模拟器，所见即所得验证",
+    descEn: "Boot, inspect, screenshot, and tap local iOS Simulators & Android Emulators",
+    desktopOnly: true,
+  },
+  {
+    id: "maestro",
+    kind: "mcp-stdio",
+    icon: "terminal",
+    name: "Maestro",
+    badge: "MCP · E2E",
+    descZh: "接入本机 Maestro MCP 执行移动端自动化与 YAML 回归测试",
+    descEn: "Connect local Maestro MCP for mobile UI automation and YAML flows",
+    desktopOnly: true,
+    defaultCommand: "maestro",
+    defaultArgs: ["mcp"],
   },
   {
     id: "github",
@@ -68,12 +93,18 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
   },
 ];
 
-/** The first of the user's services at a listed app's address is that app's connection. */
-export function appServiceOf<T extends { url?: string }>(
+/** The first of the user's services at a listed app's address or command is that app's connection. */
+export function appServiceOf<T extends { url?: string; command?: string }>(
   app: ConnectorCatalogEntry,
   services: readonly T[],
 ): T | undefined {
-  return services.find((s) => s.url !== undefined && s.url === app.defaultMcpUrl);
+  if (app.defaultMcpUrl !== undefined) {
+    return services.find((s) => s.url !== undefined && s.url === app.defaultMcpUrl);
+  }
+  if (app.defaultCommand !== undefined) {
+    return services.find((s) => s.command !== undefined && s.command === app.defaultCommand);
+  }
+  return undefined;
 }
 
 export function filterConnectorCatalog(

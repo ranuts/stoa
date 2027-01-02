@@ -334,6 +334,18 @@ export function SettingsHost(props: SettingsHostProps) {
         onAddHfModel={(spec) => actions.handleAddHfModel(spec)}
         chromeMcpConn={store.chromeMcpConn}
         onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
+        simulatorEnabled={store.simulatorEnabled}
+        onToggleSimulator={() => {
+          const next = !store.simulatorEnabled();
+          store.simulatorEnabled.set(next);
+          if (next) {
+            store.rightDockTab.set("simulator");
+            store.workspacePanelOpen.set(true);
+            showNotice(tr(store.locale(), "simulator.enabledNotice"));
+          } else {
+            showNotice(tr(store.locale(), "simulator.disabledNotice"));
+          }
+        }}
         gmailSession={store.gmailSession}
         onToggleGmail={() => {
           if (store.gmailSession()) {

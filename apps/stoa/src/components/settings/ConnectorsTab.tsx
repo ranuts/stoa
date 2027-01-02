@@ -93,7 +93,9 @@ export function ConnectorsTab(props: SettingsModalProps) {
       services: props.mcpRegistryEntries?.() ?? [],
       connections: props.mcpRegistryConns?.() ?? [],
       gmailSession: props.gmailSession?.() ?? null,
+      simulatorEnabled: props.simulatorEnabled?.() ?? false,
       onToggleChromeMcp: props.onToggleChromeMcp,
+      onToggleSimulator: props.onToggleSimulator,
       onConnectApp: props.onConnectApp,
       onDisconnectApp: (id) => {
         const service = props.mcpRegistryEntries?.().find((s) => s.id === id);

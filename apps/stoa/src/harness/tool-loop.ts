@@ -1,3 +1,4 @@
+import { decodeToolMediaResult, encodeToolMediaResult } from "@stoa/inference";
 import { formatApprovalDetail } from "./approvals";
 import {
   checkReadPathSecurity,
@@ -427,15 +428,20 @@ export async function executeSingleToolCall(
         const reason = toolErr instanceof Error ? toolErr.message : String(toolErr);
         rawOut = `Error running ${tc.name}: ${reason}${givenUp.signal.aborted ? `. ${MAY_HAVE_RUN}` : ""}`;
       }
-      output = await spillAndCompactToolOutput(
+      const decodedMedia = decodeToolMediaResult(rawOut);
+      const compactedText = await spillAndCompactToolOutput(
         tc.name,
-        rawOut,
-        toolOutputLimit(ctx.contextTokens, tc, rawOut),
+        decodedMedia.text,
+        toolOutputLimit(ctx.contextTokens, tc, decodedMedia.text),
       );
+      output =
+        decodedMedia.images.length > 0
+          ? encodeToolMediaResult(compactedText, decodedMedia.images)
+          : compactedText;
       // The model is told to check what a call without an answer has done, so it may look again too
-      const hasChanged = !FAILED_OUTPUT_RE.test(rawOut) || rawOut.endsWith(MAY_HAVE_RUN);
+      const hasChanged = !FAILED_OUTPUT_RE.test(decodedMedia.text) || decodedMedia.text.endsWith(MAY_HAVE_RUN);
       if (isMutatingTool(tc.name) && hasChanged) ctx.onChanged?.();
-      if (!rawOut.startsWith("Error")) {
+      if (!decodedMedia.text.startsWith("Error")) {
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
         if (backup) await saveWriteBackup(sessionId, tcId, backup);
       }
@@ -443,8 +449,8 @@ export async function executeSingleToolCall(
         id: tcId,
         name: tc.name,
         args: tc.args,
-        result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
-        status: rawOut.startsWith("Error") ? "error" : "done",
+        result: compactToolOutput(compactedText, RECORDED_OUTPUT_CHARS),
+        status: decodedMedia.text.startsWith("Error") ? "error" : "done",
       };
     }
   }

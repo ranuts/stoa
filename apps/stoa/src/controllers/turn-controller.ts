@@ -388,7 +388,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
         maxContextTokens: store.localContextTokens(),
         fits: m.rssGb <= store.hardware().usableBudgetGb,
       }));
-    const builtinCtx = { gmailSession: store.gmailSession() };
+    const builtinCtx = {
+      gmailSession: store.gmailSession(),
+      simulatorEnabled: desktop && store.simulatorEnabled(),
+    };
     const builtinTools = listBuiltinConnectors().flatMap((p) =>
       p.isConnected(builtinCtx) ? p.getTools() : [],
     );
@@ -447,7 +450,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
           ...builtinTools,
         ],
         callExtraMcpTool: async (toolName, rawArgs, signal) => {
-          const liveCtx = { gmailSession: store.gmailSession() };
+          const liveCtx = {
+            gmailSession: store.gmailSession(),
+            simulatorEnabled: desktop && store.simulatorEnabled(),
+          };
           for (const provider of listBuiltinConnectors()) {
             if (toolName.startsWith(provider.toolPrefix) && provider.isConnected(liveCtx)) {
               const out = await provider.callTool(toolName, rawArgs, liveCtx);

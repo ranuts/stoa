@@ -4,6 +4,7 @@ import {
   GMAIL_OPENAI_TOOLS,
   type GmailSession,
 } from "./gmail";
+import { callSimulatorTool, SIMULATOR_OPENAI_TOOLS } from "./simulator";
 import { appServiceOf, type ConnectorCatalogEntry } from "./connectors";
 import type { McpRegistryConnection, McpRegistryEntry } from "./mcp-registry";
 import type { StdioMcpConnection } from "./mcp-stdio";
@@ -17,6 +18,7 @@ import type { StdioMcpConnection } from "./mcp-stdio";
 export interface BuiltinConnectorContext {
   gmailSession?: GmailSession | null;
   onRefreshGmail?: (next: GmailSession) => void;
+  simulatorEnabled?: boolean;
 }
 
 export interface BuiltinConnectorProvider {
@@ -46,8 +48,21 @@ const gmailBuiltinProvider: BuiltinConnectorProvider = {
   },
 };
 
+const simulatorBuiltinProvider: BuiltinConnectorProvider = {
+  id: "simulator",
+  toolPrefix: "sim__",
+  toolCount: SIMULATOR_OPENAI_TOOLS.length,
+  isConnected: (ctx) => Boolean(ctx.simulatorEnabled),
+  getTools: () => SIMULATOR_OPENAI_TOOLS,
+  async callTool(toolName, rawArgs, ctx) {
+    if (!toolName.startsWith("sim__") || !ctx.simulatorEnabled) return null;
+    return await callSimulatorTool(toolName, rawArgs);
+  },
+};
+
 const builtinConnectors = new Map<string, BuiltinConnectorProvider>([
   [gmailBuiltinProvider.id, gmailBuiltinProvider],
+  [simulatorBuiltinProvider.id, simulatorBuiltinProvider],
 ]);
 
 export function getBuiltinConnector(id: string): BuiltinConnectorProvider | undefined {
@@ -63,7 +78,9 @@ export interface ConnectorRuntimeInput {
   services: readonly McpRegistryEntry[];
   connections: readonly McpRegistryConnection[];
   gmailSession: GmailSession | null;
+  simulatorEnabled?: boolean;
   onToggleChromeMcp: () => void;
+  onToggleSimulator?: () => void;
   onConnectApp: (appId: string) => void;
   onDisconnectApp: (serviceId: string) => void;
   onToggleGmail?: () => void;
@@ -102,6 +119,21 @@ export function resolveConnectorRuntime(
       statusText: conn ? ctx.formatToolsCount(conn.tools.length) : "",
       actionLabel: conn ? ctx.labels.disconnect : ctx.labels.connect,
       onAction: ctx.onToggleChromeMcp,
+      helperLabel,
+      onHelper,
+    };
+  }
+
+  if (entry.kind === "builtin-simulator") {
+    const builtin = getBuiltinConnector(entry.id);
+    const connected = Boolean(ctx.simulatorEnabled);
+    return {
+      connected,
+      statusText: connected ? ctx.formatToolsCount(builtin?.toolCount ?? SIMULATOR_OPENAI_TOOLS.length) : "",
+      actionLabel: connected ? ctx.labels.disconnect : ctx.labels.connect,
+      onAction: () => {
+        ctx.onToggleSimulator?.();
+      },
       helperLabel,
       onHelper,
     };

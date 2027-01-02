@@ -1,3 +1,4 @@
+import { encodeToolMediaResult, isValidToolImageDataUrl } from "@stoa/inference";
 import pkg from "../package.json";
 import type { OpenAIToolDef } from "./harness";
 import {
@@ -81,17 +82,33 @@ export const MAY_HAVE_RUN = "It may still have been carried out: check that befo
 
 export interface McpToolResult {
   isError?: boolean;
-  content?: Array<{ type?: string; text?: string }>;
+  content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }>;
 }
 
 /** What the model reads. Begins with "Error" when the tool did not do its work, which marks the step as failed. */
 export function mcpResultText(toolName: string, result: McpToolResult): string {
-  const text = (result.content ?? [])
-    .map((c) => c.text ?? "")
-    .filter(Boolean)
-    .join("\n");
-  const shown = text || JSON.stringify(result);
-  return result.isError ? `Error: MCP tool ${toolName} failed: ${shown}` : shown;
+  const texts: string[] = [];
+  const images: string[] = [];
+  for (const item of result.content ?? []) {
+    if (typeof item.text === "string" && item.text) {
+      texts.push(item.text);
+    } else if (item.type === "image" && typeof item.data === "string" && item.data) {
+      const mime = typeof item.mimeType === "string" && /^image\/[a-z0-9.+-]+$/i.test(item.mimeType)
+        ? item.mimeType
+        : "image/png";
+      const dataUrl = item.data.startsWith("data:image/") ? item.data : `data:${mime};base64,${item.data}`;
+      if (isValidToolImageDataUrl(dataUrl)) {
+        images.push(dataUrl);
+      }
+    }
+  }
+  const text = texts.join("\n");
+  if (result.isError) {
+    const shown = text || JSON.stringify(result);
+    return `Error: MCP tool ${toolName} failed: ${shown}`;
+  }
+  const summary = text || (images.length > 0 ? `[Captured ${images.length} image(s) from ${toolName}]` : JSON.stringify(result));
+  return images.length > 0 ? encodeToolMediaResult(summary, images) : summary;
 }
 
 /** Tells the server that nobody waits for this request any more. */

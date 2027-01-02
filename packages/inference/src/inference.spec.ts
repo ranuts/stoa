@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildAnthropicMessagesPayload,
   buildChatUrl,
   buildHardwareProfile,
   buildModelSpecFromHfFile,
@@ -485,5 +486,33 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  test("buildAnthropicMessagesPayload forwards recent _toolImages as image blocks and prunes older screenshots to 2", () => {
+    const img1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const img2 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const img3 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const payload = buildAnthropicMessagesPayload(
+      [{ id: "u1", role: "user", content: "verify simulator" }],
+      [
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "sim__screenshot", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c1", content: "shot 1", _toolImages: [img1] },
+        { role: "assistant", content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "sim__screenshot", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c2", content: "shot 2", _toolImages: [img2] },
+        { role: "assistant", content: null, tool_calls: [{ id: "c3", type: "function", function: { name: "sim__screenshot", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c3", content: "shot 3", _toolImages: [img3] },
+      ],
+      false,
+    );
+    const toolResults = payload
+      .flatMap((m) => (Array.isArray(m.content) ? (m.content as Array<Record<string, unknown>>) : []))
+      .filter((b) => b.type === "tool_result");
+    expect(toolResults.length).toBe(3);
+    // Oldest screenshot (c1) is pruned to plain text; c2 and c3 carry image blocks
+    expect(typeof toolResults[0]?.content).toBe("string");
+    expect(Array.isArray(toolResults[1]?.content)).toBe(true);
+    expect(Array.isArray(toolResults[2]?.content)).toBe(true);
+    const c2Blocks = toolResults[1]?.content as Array<Record<string, unknown>>;
+    expect(c2Blocks[1]?.type).toBe("image");
   });
 });

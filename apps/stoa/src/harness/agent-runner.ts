@@ -1125,13 +1125,14 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               : m,
           );
           extraMessages = dropSignedThinking(extraMessages).map((em, i, all) => {
+            const { _toolImages: _dropImg, ...rest } = em;
             const limit = i >= all.length - 2 ? 1200 : 480;
-            if (em.role !== "tool" || typeof em.content !== "string" || em.content.length <= limit) {
-              return em;
+            if (rest.role !== "tool" || typeof rest.content !== "string" || rest.content.length <= limit) {
+              return rest;
             }
             const content =
-              `${em.content.slice(0, limit)}\n… [compacted tool output] ${savedOutputNote(em.content)}`.trimEnd();
-            return { ...em, content };
+              `${rest.content.slice(0, limit)}\n… [compacted tool output] ${savedOutputNote(rest.content)}`.trimEnd();
+            return { ...rest, content };
           });
           currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
         } else {

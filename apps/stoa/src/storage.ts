@@ -71,6 +71,7 @@ export interface PersistedSettings {
   cloudVoice?: boolean;
   webSearchEnabled?: boolean;
   chromeMcpAutoConnect?: boolean;
+  simulatorEnabled?: boolean;
   searchApiProvider?: SearchApiProvider;
   isReadonlyFromPhone?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
@@ -286,6 +287,7 @@ function normalizeSettings(saved?: Partial<PersistedSettings>): PersistedSetting
     cloudVoice: raw?.cloudVoice ?? false,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
+    simulatorEnabled: raw?.simulatorEnabled ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
     isReadonlyFromPhone: Boolean(raw?.isReadonlyFromPhone),

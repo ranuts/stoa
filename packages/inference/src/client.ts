@@ -13,6 +13,7 @@ import type {
 } from "@stoa/core/types";
 import { resolveProviderCapabilities } from "./cloud-presets";
 import { createRepetitionGuard } from "./stream-guard";
+import { isValidToolImageDataUrl } from "./tool-media";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
   const trimmed = raw.trim() || fallback;
@@ -376,12 +377,78 @@ function assistantTurnOf(
   };
 }
 
+const MAX_RETAINED_TOOL_IMAGES = 2;
+
+/**
+ * Selects only the newest `MAX_RETAINED_TOOL_IMAGES` tool screenshots across `extraMessages`
+ * so multi-step UI verification loops never blow up vision token budgets.
+ */
+function recentToolImageIndices(extraMessages: readonly Record<string, unknown>[]): Set<number> {
+  const keep = new Set<number>();
+  let remaining = MAX_RETAINED_TOOL_IMAGES;
+  for (let i = extraMessages.length - 1; i >= 0 && remaining > 0; i--) {
+    const imgs = extraMessages[i]?._toolImages;
+    if (Array.isArray(imgs) && imgs.some(isValidToolImageDataUrl)) {
+      keep.add(i);
+      remaining -= Math.min(remaining, imgs.filter(isValidToolImageDataUrl).length);
+    }
+  }
+  return keep;
+}
+
 /** The rounds so far: as the provider sent them if it is still the same model, plain for any other. */
 function roundsFor(params: StreamChatParams): Array<Record<string, unknown>> {
-  return (params.extraMessages ?? []).map(({ replay, ...plain }) => {
+  const extra = params.extraMessages ?? [];
+  const keepImagesAt = recentToolImageIndices(extra);
+  const out: Array<Record<string, unknown>> = [];
+  let pendingImages: string[] = [];
+
+  const flushPendingImages = (mergeIntoUser?: Record<string, unknown>): Record<string, unknown> | null => {
+    if (pendingImages.length === 0) return mergeIntoUser ?? null;
+    const imgs = pendingImages.splice(0, pendingImages.length);
+    const parts: OpenAIContentPart[] = [
+      {
+        type: "text",
+        text:
+          typeof mergeIntoUser?.content === "string" && mergeIntoUser.content
+            ? `${mergeIntoUser.content}\n\n[Screenshot(s) captured by the tool above]`
+            : "[Screenshot(s) captured by the tool above]",
+      },
+      ...imgs.map((url): OpenAIContentPart => ({ type: "image_url", image_url: { url } })),
+    ];
+    return { role: "user", content: parts };
+  };
+
+  for (let i = 0; i < extra.length; i++) {
+    const { replay, _toolImages, ...plain } = extra[i];
     const own = replay as ProviderReplay | undefined;
-    return params.route === "cloud" && own?.source === sourceOf(params) ? own.message : plain;
-  });
+    const msg = params.route === "cloud" && own?.source === sourceOf(params) ? own.message : plain;
+    if (msg.role === "tool") {
+      out.push(msg);
+      if (keepImagesAt.has(i) && Array.isArray(_toolImages)) {
+        for (const url of _toolImages) {
+          if (isValidToolImageDataUrl(url)) pendingImages.push(url);
+        }
+      }
+      continue;
+    }
+    if (pendingImages.length > 0) {
+      if (msg.role === "user" && typeof msg.content === "string") {
+        const merged = flushPendingImages(msg);
+        if (merged) out.push(merged);
+        continue;
+      }
+      const imgMsg = flushPendingImages();
+      if (imgMsg) out.push(imgMsg);
+    }
+    out.push(msg);
+  }
+
+  if (pendingImages.length > 0) {
+    const imgMsg = flushPendingImages();
+    if (imgMsg) out.push(imgMsg);
+  }
+  return out;
 }
 
 const isThinkingBlock = (block: unknown): boolean =>
@@ -683,7 +750,9 @@ export function buildAnthropicMessagesPayload(
     }
   }
 
-  for (const extra of extraMessages) {
+  const keepToolImagesAt = recentToolImageIndices(extraMessages);
+  for (let idx = 0; idx < extraMessages.length; idx++) {
+    const extra = extraMessages[idx];
     if (extra.role === "assistant" && Array.isArray(extra.content)) {
       appendAnthropicMessage(messages, "assistant", extra.content.map(maskAnthropicBlock));
     } else if (extra.role === "assistant") {
@@ -708,11 +777,27 @@ export function buildAnthropicMessagesPayload(
       }
       appendAnthropicMessage(messages, "assistant", blocks);
     } else if (extra.role === "tool" && typeof extra.content === "string") {
+      const maskedText = maskSecretsForCloud(extra.content).text;
+      const rawImgs = keepToolImagesAt.has(idx) && Array.isArray(extra._toolImages) ? extra._toolImages : [];
+      const imgBlocks: Array<Record<string, unknown>> = [];
+      for (const url of rawImgs) {
+        if (!isValidToolImageDataUrl(url)) continue;
+        const parsed = parseDataUrlBase64(url);
+        if (parsed) {
+          imgBlocks.push({
+            type: "image",
+            source: { type: "base64", media_type: parsed.mediaType, data: parsed.data },
+          });
+        }
+      }
       appendAnthropicMessage(messages, "user", [
         {
           type: "tool_result",
           tool_use_id: String(extra.tool_call_id ?? "call_0"),
-          content: maskSecretsForCloud(extra.content).text,
+          content:
+            imgBlocks.length > 0
+              ? [{ type: "text", text: maskedText }, ...imgBlocks]
+              : maskedText,
         },
       ]);
     } else if (extra.role === "user" && typeof extra.content === "string" && extra.content) {

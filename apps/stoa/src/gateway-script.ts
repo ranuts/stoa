@@ -3594,6 +3594,9 @@ function resolveProviderCapabilities(baseUrl, opts) {
   };
 }
 
+// packages/inference/src/tool-media.ts
+var MAX_SINGLE_TOOL_IMAGE_CHARS = 4 * 1024 * 1024;
+
 // packages/inference/src/client.ts
 function normalizeBaseUrl(raw, fallback = "http://127.0.0.1:8080") {
   const trimmed = raw.trim() || fallback;

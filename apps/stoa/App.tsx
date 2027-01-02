@@ -19,6 +19,7 @@ import { stopLocalGatewayAndWait } from "./src/gateway";
 import { stopManagedEngineAndWait } from "./src/inference/engine";
 import { disconnectAllRegistryStdio } from "./src/mcp-registry";
 import { disconnectChromeMcp } from "./src/mcp-stdio";
+import { onSimulatorAiActivity } from "./src/simulator";
 import { stopWarmWhisperServer } from "./src/voice";
 import {
   CLOUD_PROVIDERS,
@@ -611,6 +612,18 @@ function App() {
     onNewDeepLink: () => {
       openOrCreateEmptyThread(store);
     },
+  });
+
+  // Auto-open the desktop WYSIWYG Simulator pane whenever the AI interacts with a simulator
+  effect(() => {
+    if (!desktop) return;
+    onSimulatorAiActivity(() => {
+      batch(() => {
+        store.rightDockTab.set("simulator");
+        store.workspacePanelOpen.set(true);
+      });
+    });
+    cleanup(() => onSimulatorAiActivity(null));
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -1908,6 +1921,12 @@ function App() {
           session={store.activeSession}
           onSendComments={(text) => void sendPrompt(text, store.activeSession().id, [])}
           jumpToFile={store.jumpToFile}
+          simulatorEnabled={store.simulatorEnabled}
+          onToggleSimulator={() => {
+            const next = !store.simulatorEnabled();
+            store.simulatorEnabled.set(next);
+            showNotice(tr(store.locale(), next ? "simulator.enabledNotice" : "simulator.disabledNotice"));
+          }}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
           onInsertMention={(fileName, fullPath) => {
             const threadId = store.activeSessionId();

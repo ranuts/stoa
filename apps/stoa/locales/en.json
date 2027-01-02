@@ -1512,5 +1512,24 @@
     "choose": "Which folder to work in",
     "none": "Pick a folder",
     "gone": "This folder is no longer there on the computer. Start a new conversation and pick another one."
+  },
+  "simulator": {
+    "tab": "Simulator",
+    "noDevices": "No simulator found",
+    "bootBtn": "Boot",
+    "bootAndPreview": "Boot & preview",
+    "refresh": "Refresh simulator screenshot",
+    "bootedNotice": "Simulator ready: {{name}}",
+    "enabledNotice": "Simulator connected — the assistant can now inspect and tap local simulators.",
+    "disabledNotice": "Simulator disconnected from assistant tools.",
+    "aiDisabledHint": "Enable Simulator tools so the assistant can inspect and tap directly.",
+    "enableAiBtn": "Allow AI",
+    "bootHint": "{{name}} is shutdown. Click Boot to start it and preview live here.",
+    "installHint": "Install Xcode (iOS Simulator) or Android SDK (adb/emulator) to use local simulators.",
+    "canvasA11y": "Live simulator screen — click anywhere to tap",
+    "tapHint": "Click directly on the screen to tap",
+    "homeBtn": "Home",
+    "backBtn": "Back",
+    "typePlaceholder": "Type into simulator…"
   }
 }
