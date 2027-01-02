@@ -680,7 +680,16 @@
     "deleteFile": "Delete file",
     "moveFile": "Move file",
     "think": "Think",
-    "anyTool": "Use a tool"
+    "anyTool": "Use a tool",
+    "simList": "List simulators",
+    "simBoot": "Boot simulator",
+    "simLaunch": "Launch on simulator",
+    "simDescribe": "Inspect simulator UI",
+    "simScreenshot": "Capture simulator",
+    "simTap": "Tap simulator",
+    "simSwipe": "Swipe simulator",
+    "simType": "Type on simulator",
+    "simButton": "Press simulator button"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -1194,6 +1203,9 @@
     "askFetch": "Open this web page?",
     "askClipboard": "Read the clipboard?",
     "askScript": "Run this script?",
+    "askSimBoot": "Boot a local simulator?",
+    "askSimLaunch": "Open this in the simulator?",
+    "askSimInteract": "Interact with the simulator?",
     "askTool": "Use {{tool}}?",
     "impactNormal": "Nothing happens until you answer.",
     "impactHigh": "This may not be reversible. Check it before you allow it.",
@@ -1530,6 +1542,13 @@
     "tapHint": "Click directly on the screen to tap",
     "homeBtn": "Home",
     "backBtn": "Back",
-    "typePlaceholder": "Type into simulator…"
+    "typePlaceholder": "Type into simulator…",
+    "cardTitle": "Local Simulator",
+    "cardSubtitle": "Live interactive preview — click to inspect or control",
+    "openPreview": "View",
+    "livePill": "Live",
+    "pausedPill": "Paused",
+    "aiActing": "AI is interacting",
+    "refreshDevices": "Rescan devices"
   }
 }

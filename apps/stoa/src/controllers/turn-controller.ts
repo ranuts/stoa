@@ -8,6 +8,7 @@ import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { listBuiltinConnectors } from "../connector-registry";
+import { simulatorDevices, simulatorFrame } from "../simulator";
 import { hydrateSessionMessages } from "../storage";
 import { forkSessionAtMessage } from "./session-actions";
 import { tr } from "../i18n";
@@ -445,6 +446,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
         systemPrompt: store.systemPrompt(),
         customSystemPrompt: store.customSystemPrompt(),
         chromeMcpConn: store.chromeMcpConn(),
+        simulatorActive:
+          desktop &&
+          (simulatorFrame() !== null || simulatorDevices().some((d) => d.state === "booted")),
         extraMcpTools: [
           ...registryToolsToOpenAI(store.mcpRegistryConns(), store.mcpRegistryEntries()),
           ...builtinTools,

@@ -287,7 +287,7 @@ function normalizeSettings(saved?: Partial<PersistedSettings>): PersistedSetting
     cloudVoice: raw?.cloudVoice ?? false,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
-    simulatorEnabled: raw?.simulatorEnabled ?? false,
+    simulatorEnabled: raw?.simulatorEnabled ?? true,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
     isReadonlyFromPhone: Boolean(raw?.isReadonlyFromPhone),

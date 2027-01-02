@@ -221,6 +221,79 @@ const BUILTIN_DESCRIPTORS = new Map<string, ToolDescriptor>([
       display: { icon: "sliders", verbKey: "tools.maskSecrets", argKey: "count" },
     },
   ],
+  [
+    "sim__list_devices",
+    {
+      name: "sim__list_devices",
+      mutating: false,
+      parallelizable: true,
+      display: { icon: "monitor", verbKey: "tools.simList" },
+    },
+  ],
+  [
+    "sim__boot_device",
+    {
+      name: "sim__boot_device",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simBoot", argKey: "deviceId" },
+    },
+  ],
+  [
+    "sim__launch_app",
+    {
+      name: "sim__launch_app",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simLaunch", argKey: "bundleId" },
+    },
+  ],
+  [
+    "sim__describe_ui",
+    {
+      name: "sim__describe_ui",
+      mutating: false,
+      display: { icon: "monitor", verbKey: "tools.simDescribe" },
+    },
+  ],
+  [
+    "sim__screenshot",
+    {
+      name: "sim__screenshot",
+      mutating: false,
+      display: { icon: "monitor", verbKey: "tools.simScreenshot" },
+    },
+  ],
+  [
+    "sim__tap",
+    {
+      name: "sim__tap",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simTap", argKey: "target" },
+    },
+  ],
+  [
+    "sim__swipe",
+    {
+      name: "sim__swipe",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simSwipe", argKey: "direction" },
+    },
+  ],
+  [
+    "sim__type_text",
+    {
+      name: "sim__type_text",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simType", argKey: "text" },
+    },
+  ],
+  [
+    "sim__press_button",
+    {
+      name: "sim__press_button",
+      mutating: true,
+      display: { icon: "monitor", verbKey: "tools.simButton", argKey: "button" },
+    },
+  ],
 ]);
 
 const mcpAnnotationsMap = new Map<string, McpToolAnnotations>();

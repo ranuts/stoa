@@ -1493,6 +1493,12 @@ function App() {
       store.workspacePanelOpen.set(true);
     });
   };
+  const openSimulatorPanel = () => {
+    batch(() => {
+      store.rightDockTab.set("simulator");
+      store.workspacePanelOpen.set(true);
+    });
+  };
   const openWorkspaceFile = (filePath: string, line?: number) => {
     batch(() => {
       store.jumpToFile.set({ path: filePath, line });
@@ -1579,6 +1585,7 @@ function App() {
             onEnableWebAndRetry: enableWebAndRetry,
             onOpenModels: () => openDrawer("models"),
             onOpenArtifact: openArtifact,
+            onOpenSimulator: openSimulatorPanel,
             onOpenFile: openWorkspaceFile,
             onToggleSources: toggleSources,
             onNotice: showNotice,

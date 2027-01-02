@@ -745,7 +745,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       <If when={props.activeTab() === "simulator" && isDesktopPlatform()}>
         <SimulatorTab
           locale={props.locale}
-          simulatorEnabled={() => props.simulatorEnabled?.() ?? false}
+          simulatorEnabled={() => props.simulatorEnabled?.() ?? true}
           onToggleSimulator={() => props.onToggleSimulator?.()}
           onNotice={props.onNotice}
         />

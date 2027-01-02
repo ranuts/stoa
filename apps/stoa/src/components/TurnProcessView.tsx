@@ -134,6 +134,7 @@ export interface TurnProcessViewProps {
   reasoningExpanded: () => boolean;
   onToggleReasoning: () => void;
   onOpenArtifact?: (item: ArtifactItem) => void;
+  onOpenSimulator?: () => void;
   onCopied: (msg: string) => void;
 }
 
@@ -377,6 +378,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 locale={props.locale}
                 running={props.running}
                 embedded
+                onOpenSimulator={props.onOpenSimulator}
                 onNotice={props.onCopied}
               />
             </If>

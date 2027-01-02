@@ -8,6 +8,7 @@ import { friendlyModelName } from "../../inference/model-names";
 import { saysHowItEnded } from "./ResultHeader";
 import type { ProcessView } from "../../storage";
 import { parseStreamingBlocksCached } from "../../stream-smooth";
+import { simulatorDevices, simulatorFrame } from "../../simulator";
 import type { TaskTurn } from "../../task-state";
 import type { WorkActions } from "@stoa/core/protocol";
 import type { CommitRequest } from "../../commit-request";
@@ -31,6 +32,7 @@ export interface TurnActions {
   onEnableWebAndRetry: (msgId: string) => void;
   onOpenModels: () => void;
   onOpenArtifact: (artifact: ArtifactItem) => void;
+  onOpenSimulator?: () => void;
   onOpenFile: (path: string, line?: number) => void;
   onToggleSources: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
   onNotice: (msg: string) => void;
@@ -362,6 +364,7 @@ export function TurnView(props: TurnViewProps) {
           reasoningExpanded={reasoningOpen}
           onToggleReasoning={() => reasoningToggled.set(!reasoningOpen())}
           onOpenArtifact={props.actions.onOpenArtifact}
+          onOpenSimulator={props.actions.onOpenSimulator}
           onCopied={props.actions.onNotice}
         />
       </If>
@@ -400,6 +403,37 @@ export function TurnView(props: TurnViewProps) {
             workActions={() => props.actions.workActions?.(reply()?.id ?? "") ?? null}
             onCommit={(wanted) => props.actions.onCommit?.(reply()?.id ?? "", wanted) ?? Promise.resolve()}
           />
+        </View>
+      </If>
+
+      <If
+        when={
+          Boolean(props.actions.onOpenSimulator) &&
+          (reply()?.toolCalls ?? []).some((tc) => tc.name.startsWith("sim__"))
+        }
+      >
+        <View
+          role="button"
+          accessibilityLabel={L("simulator.cardTitle")}
+          class="mt-4 h-14 px-4 rounded-2xl bg-card border border-border hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+          onPress={() => props.actions.onOpenSimulator?.()}
+        >
+          <View class="relative w-8 h-8 rounded-xl bg-secondary items-center justify-center shrink-0">
+            <Icon name="monitor" size={14} tone="foreground" />
+            <If when={simulatorDevices().some((d) => d.state === "booted")}>
+              <View class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-card" />
+            </If>
+          </View>
+          <View class="flex-1 min-w-0 flex-col">
+            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {simulatorFrame()?.deviceName ?? L("simulator.cardTitle")}
+            </Text>
+            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {L("simulator.cardSubtitle")}
+            </Text>
+          </View>
+          <Text class="text-xs text-muted-foreground shrink-0">{L("task.preview")}</Text>
+          <Icon name="chevron-right" size={13} tone="muted" />
         </View>
       </If>
 

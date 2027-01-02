@@ -80,7 +80,12 @@ export function describeToolCall(
 
   const desc = getToolDescriptor(tc.name)?.display;
   if (desc) {
-    const rawVal = desc.argKey ? str(desc.argKey) || desc.defaultArg || "" : "";
+    let rawVal = desc.argKey ? str(desc.argKey) || desc.defaultArg || "" : "";
+    if (!rawVal && tc.name === "sim__launch_app") {
+      rawVal = str("url") || shortPath(str("appPath"));
+    } else if (!rawVal && tc.name === "sim__tap" && typeof parsed.x === "number" && typeof parsed.y === "number") {
+      rawVal = `(${Math.round(parsed.x * 100)}%, ${Math.round(parsed.y * 100)}%)`;
+    }
     const summary = desc.shortPath
       ? shortPath(rawVal)
       : desc.stripProtocol
@@ -138,6 +143,7 @@ export interface ToolActivityTimelineProps {
   locale: () => Locale;
   running: () => boolean;
   embedded?: boolean;
+  onOpenSimulator?: () => void;
   onNotice: ShowNotice;
 }
 
@@ -257,6 +263,18 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </If>
                     </View>
                     <View class="shrink-0 flex-row items-center gap-1.5">
+                      <If when={tc().name.startsWith("sim__") && Boolean(props.onOpenSimulator)}>
+                        <View
+                          role="button"
+                          accessibilityLabel={tr(props.locale(), "simulator.openPreview")}
+                          class="px-2 py-0.5 rounded-md bg-card border border-border/80 hover:bg-muted active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                          onPress={() => props.onOpenSimulator?.()}
+                        >
+                          <Text class="text-xs font-medium text-foreground">
+                            {tr(props.locale(), "simulator.openPreview")}
+                          </Text>
+                        </View>
+                      </If>
                       <If when={isTooLargeToUndo(tc().id)}>
                         <Text class="text-xs text-muted-foreground">
                           {tr(props.locale(), "tools.tooLargeToUndo")}

@@ -11,7 +11,7 @@ import {
   Text,
   View,
 } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import {
   bootSimulatorDevice,
@@ -29,6 +29,7 @@ import {
   typeIntoSimulator,
 } from "../../simulator";
 import { Icon } from "../Icon";
+import { LiveDot } from "../ui/Enter";
 
 export interface SimulatorTabProps {
   locale: () => Locale;
@@ -38,9 +39,10 @@ export interface SimulatorTabProps {
 }
 
 /**
- * Interactive WYSIWYG local iOS Simulator / Android Emulator panel inside the
- * desktop right dock. Shows live frames updated by AI actions and supports direct
- * click-to-tap, scrolling, hardware buttons, and Unicode text input.
+ * Interactive WYSIWYG local iOS Simulator / Android Emulator preview pane inside
+ * the desktop right dock. Follows Claude Desktop's calm, canvas-first Preview
+ * language: minimal header bar, framed interactive viewport, floating status
+ * pill during AI actions, and a composer-matched footer for direct control.
  */
 export function SimulatorTab(props: SimulatorTabProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
@@ -102,13 +104,13 @@ export function SimulatorTab(props: SimulatorTabProps) {
     });
   });
 
-  // Tick every 500ms only while an action overlay badge is visible (< 2.5s old)
+  // Tick every 500ms only while an action overlay badge is visible (< 2.8s old)
   effect(() => {
     const act = simulatorLastAction();
     if (!act) return;
     nowTick.set(Date.now());
     const t = setInterval(() => nowTick.set(Date.now()), 500);
-    const stop = setTimeout(() => clearInterval(t), 2800);
+    const stop = setTimeout(() => clearInterval(t), 3100);
     cleanup(() => {
       clearInterval(t);
       clearTimeout(stop);
@@ -118,15 +120,16 @@ export function SimulatorTab(props: SimulatorTabProps) {
   const visibleAction = computed(() => {
     const act = simulatorLastAction();
     if (!act) return null;
-    return nowTick() - act.ts < 2500 ? act : null;
+    return nowTick() - act.ts < 2800 ? act : null;
   });
 
   const canvasBox = computed(() => {
     const vp = viewport();
     const f = simulatorFrame();
     const ratio = f && f.width > 0 && f.height > 0 ? f.width / f.height : 9 / 19.5;
-    const availW = Math.max(0, vp.w - 24);
-    const availH = Math.max(0, vp.h - 24);
+    // Leave generous calm breathing room around the device bezel (Claude Desktop Preview framing)
+    const availW = Math.max(0, vp.w - 40);
+    const availH = Math.max(0, vp.h - 56);
     if (availW > 0 && availH > 0) {
       const w = Math.min(availW, availH * ratio);
       const h = w / ratio;
@@ -176,14 +179,17 @@ export function SimulatorTab(props: SimulatorTabProps) {
     runInteraction(() => typeIntoSimulator({ deviceId: dev.id, text, submit: true, source: "user" }));
   };
 
+  const controlPill =
+    "h-7 px-2.5 rounded-lg bg-card border border-border/80 hover:bg-muted items-center justify-center active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
+
   return (
-    <View class="flex-1 flex-col">
-      {/* Device Header & Controls */}
-      <View class="px-3 py-2 border-b border-border flex-col gap-2">
+    <View class="flex-1 flex-col bg-sidebar">
+      {/* Minimal Claude Desktop-style Device Header */}
+      <View class="px-3 py-2 border-b border-sidebar-border flex-col gap-2">
         <View class="flex-row items-center justify-between gap-2">
           <View
             role="button"
-            class="flex-1 min-w-0 flex-row items-center gap-1.5 py-0.5 rounded-md hover:bg-muted/60"
+            class="flex-1 min-w-0 px-2 py-1 -ml-1 rounded-lg hover:bg-muted/70 flex-row items-center gap-2 transition-colors"
             onPress={() => devicePickerOpen.update((v) => !v)}
           >
             <View
@@ -191,11 +197,12 @@ export function SimulatorTab(props: SimulatorTabProps) {
                 activeDevice()?.state === "booted" ? "bg-emerald-500" : "bg-muted-foreground/40"
               }`}
             />
-            <Text class="text-xs font-medium text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
-              {activeDevice()
-                ? `${activeDevice()!.name} · ${activeDevice()!.runtime}`
-                : L("simulator.noDevices")}
+            <Text class="text-xs font-medium text-foreground shrink min-w-0" style={{ numberOfLines: 1 }}>
+              {activeDevice() ? activeDevice()!.name : L("simulator.noDevices")}
             </Text>
+            <If when={Boolean(activeDevice()?.runtime)}>
+              <Text class="text-xs text-muted-foreground shrink-0">{activeDevice()!.runtime}</Text>
+            </If>
             <If when={simulatorDevices().length > 1}>
               <Icon name={devicePickerOpen() ? "chevron-down" : "chevron-right"} size={11} tone="muted" />
             </If>
@@ -208,8 +215,8 @@ export function SimulatorTab(props: SimulatorTabProps) {
                 <View
                   role="button"
                   accessibilityState={{ disabled: simulatorBusy() || !activeDevice() }}
-                  class={`px-2.5 py-1 rounded-md bg-primary active:scale-95 ${
-                    simulatorBusy() || !activeDevice() ? "opacity-50" : ""
+                  class={`h-7 px-3 rounded-lg bg-primary items-center justify-center active:scale-95 transition-opacity ${
+                    simulatorBusy() || !activeDevice() ? "opacity-50" : "hover:opacity-90"
                   }`}
                   onPress={handleBoot}
                 >
@@ -222,43 +229,49 @@ export function SimulatorTab(props: SimulatorTabProps) {
               <View
                 role="button"
                 accessibilityState={{ selected: liveMode() }}
-                class={`px-2 py-1 rounded-md border active:scale-95 ${
+                class={`h-7 px-2.5 rounded-lg border flex-row items-center gap-1.5 active:scale-95 transition-colors ${
                   liveMode()
-                    ? "bg-emerald-600/15 border-emerald-600/40"
-                    : "bg-muted/80 border-border"
+                    ? "bg-card border-border text-foreground"
+                    : "bg-transparent border-transparent hover:bg-muted/70"
                 }`}
                 onPress={() => liveMode.update((v) => !v)}
               >
+                <View
+                  class={`w-1.5 h-1.5 rounded-full ${
+                    liveMode() ? "bg-emerald-500" : "bg-muted-foreground/40"
+                  }`}
+                />
                 <Text
                   class={`text-xs font-medium ${
-                    liveMode() ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"
+                    liveMode() ? "text-foreground" : "text-muted-foreground"
                   }`}
                 >
-                  {L("remote.liveBtn")}
+                  {liveMode() ? L("simulator.livePill") : L("simulator.pausedPill")}
                 </Text>
               </View>
               <View
                 role="button"
                 accessibilityLabel={L("simulator.refresh")}
-                class="w-6 h-6 rounded-md bg-muted/80 hover:bg-muted items-center justify-center active:scale-95"
+                tooltip={<Tooltip>{L("simulator.refresh")}</Tooltip>}
+                class="w-7 h-7 rounded-lg hover:bg-muted items-center justify-center active:scale-95 transition-colors"
                 onPress={() => void refreshAll(false)}
               >
-                <Icon name="rotate-ccw" size={11} tone="foreground" />
+                <Icon name="rotate-ccw" size={12} tone="muted" />
               </View>
             </If>
           </View>
         </View>
 
-        {/* Collapsible Device Picker */}
+        {/* Clean Card Popover Device Picker */}
         <If when={devicePickerOpen() && simulatorDevices().length > 0}>
-          <Scroll class="max-h-36 rounded-lg bg-background border border-border">
+          <Scroll class="max-h-40 rounded-xl bg-card border border-border shadow-sm">
             <View class="p-1 flex-col gap-0.5">
               <Each of={simulatorDevices()} key={(d) => d.id}>
                 {(dev) => (
                   <View
                     role="button"
-                    class={`px-2 py-1.5 rounded-md flex-row items-center justify-between gap-2 ${
-                      activeDevice()?.id === dev().id ? "bg-accent/15" : "hover:bg-muted/70"
+                    class={`px-2.5 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
+                      activeDevice()?.id === dev().id ? "bg-secondary" : "hover:bg-muted/60"
                     }`}
                     onPress={() => {
                       simulatorActiveDeviceId.set(dev().id);
@@ -268,13 +281,20 @@ export function SimulatorTab(props: SimulatorTabProps) {
                       }
                     }}
                   >
-                    <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
                       <View
                         class={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           dev().state === "booted" ? "bg-emerald-500" : "bg-muted-foreground/40"
                         }`}
                       />
-                      <Text class="text-xs text-foreground flex-1 min-w-0" style={{ numberOfLines: 1 }}>
+                      <Text
+                        class={`text-xs flex-1 min-w-0 ${
+                          activeDevice()?.id === dev().id
+                            ? "font-medium text-foreground"
+                            : "text-foreground/85"
+                        }`}
+                        style={{ numberOfLines: 1 }}
+                      >
                         {dev().name}
                       </Text>
                     </View>
@@ -286,26 +306,26 @@ export function SimulatorTab(props: SimulatorTabProps) {
           </Scroll>
         </If>
 
-        {/* One-click AI Enablement Hint */}
+        {/* Quiet Inline Note only if user explicitly disabled AI Simulator access */}
         <If when={!props.simulatorEnabled()}>
-          <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
-            <Text class="text-xs text-foreground flex-1 min-w-0" style={{ numberOfLines: 2 }}>
+          <View class="px-2.5 py-1.5 rounded-xl bg-secondary border border-border/70 flex-row items-center justify-between gap-2">
+            <Text class="text-xs text-muted-foreground flex-1 min-w-0" style={{ numberOfLines: 2 }}>
               {L("simulator.aiDisabledHint")}
             </Text>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-primary shrink-0 active:scale-95"
+              class="h-6 px-2.5 rounded-lg bg-card border border-border hover:bg-muted items-center justify-center shrink-0 active:scale-95"
               onPress={props.onToggleSimulator}
             >
-              <Text class="text-xs font-medium text-primary-foreground">{L("simulator.enableAiBtn")}</Text>
+              <Text class="text-xs font-medium text-foreground">{L("simulator.enableAiBtn")}</Text>
             </View>
           </View>
         </If>
       </View>
 
-      {/* WYSIWYG Interactive Simulator Screen Viewport */}
+      {/* Calm, Canvas-First Interactive Preview Stage */}
       <View
-        class="flex-1 items-center justify-center p-3 overflow-hidden"
+        class="flex-1 bg-secondary/40 items-center justify-center p-4 overflow-hidden relative"
         onLayout={(e) => {
           const { width, height } = e.bounds.size;
           if (width > 0 && height > 0) viewport.set({ w: width, h: height });
@@ -314,8 +334,8 @@ export function SimulatorTab(props: SimulatorTabProps) {
         <If
           when={Boolean(simulatorFrame()?.dataUrl) && activeDevice()?.state === "booted"}
           else={
-            <View class="items-center justify-center px-4 gap-3">
-              <View class="w-10 h-10 rounded-2xl bg-muted items-center justify-center">
+            <View class="items-center justify-center px-5 gap-3 max-w-xs">
+              <View class="w-11 h-11 rounded-2xl bg-card border border-border shadow-xs items-center justify-center">
                 <Icon name="monitor" size={18} tone="muted" />
               </View>
               <Text class="text-xs text-muted-foreground text-center leading-5">
@@ -324,12 +344,23 @@ export function SimulatorTab(props: SimulatorTabProps) {
                     ? L("simulator.bootHint", { name: activeDevice()!.name })
                     : L("simulator.installHint"))}
               </Text>
-              <If when={Boolean(activeDevice())}>
+              <If
+                when={Boolean(activeDevice())}
+                else={
+                  <View
+                    role="button"
+                    class="h-8 px-3 rounded-xl bg-card border border-border hover:bg-muted items-center justify-center active:scale-95"
+                    onPress={() => void refreshAll(false)}
+                  >
+                    <Text class="text-xs font-medium text-foreground">{L("simulator.refreshDevices")}</Text>
+                  </View>
+                }
+              >
                 <View
                   role="button"
                   accessibilityState={{ disabled: simulatorBusy() }}
-                  class={`px-3.5 py-1.5 rounded-lg bg-primary active:scale-95 ${
-                    simulatorBusy() ? "opacity-50" : ""
+                  class={`h-8 px-4 rounded-xl bg-primary items-center justify-center active:scale-95 transition-opacity ${
+                    simulatorBusy() ? "opacity-50" : "hover:opacity-90"
                   }`}
                   onPress={handleBoot}
                 >
@@ -341,60 +372,69 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
           }
         >
-          <View class="flex-col items-center gap-1.5">
-            <View
-              role="button"
-              accessibilityLabel={L("simulator.canvasA11y")}
-              class="relative rounded-2xl border border-border bg-zinc-950 shadow-sm overflow-hidden"
-              style={{ width: canvasBox().w, height: canvasBox().h }}
-              onPress={handleCanvasPress}
-            >
-              <Image
-                src={simulatorFrame()!.dataUrl}
+          <View class="flex-col items-center gap-2.5">
+            {/* Refined Hardware Bezel Frame */}
+            <View class="p-1.5 rounded-3xl bg-zinc-950 border border-border shadow-md">
+              <View
+                role="button"
+                accessibilityLabel={L("simulator.canvasA11y")}
+                class="relative rounded-2xl bg-zinc-950 overflow-hidden"
                 style={{ width: canvasBox().w, height: canvasBox().h }}
-              />
-              {/* Live Tap / AI Action Visual Indicator */}
-              <If
-                when={
-                  visibleAction() !== null &&
-                  typeof visibleAction()?.nx === "number" &&
-                  typeof visibleAction()?.ny === "number"
-                }
+                onPress={handleCanvasPress}
               >
-                <View
-                  class="absolute w-7 h-7 rounded-full border-2 border-accent bg-accent/25"
-                  style={{
-                    left: Math.max(0, Math.round(visibleAction()!.nx! * canvasBox().w) - 14),
-                    top: Math.max(0, Math.round(visibleAction()!.ny! * canvasBox().h) - 14),
-                    pointerEvents: "none",
-                  }}
+                <Image
+                  src={simulatorFrame()!.dataUrl}
+                  style={{ width: canvasBox().w, height: canvasBox().h }}
                 />
-              </If>
-              <If when={Boolean(visibleAction()?.label)}>
-                <View
-                  class="absolute bottom-2 left-2 right-2 items-center"
-                  style={{ pointerEvents: "none" }}
+                {/* Crisp Tap Location Ring */}
+                <If
+                  when={
+                    visibleAction() !== null &&
+                    typeof visibleAction()?.nx === "number" &&
+                    typeof visibleAction()?.ny === "number"
+                  }
                 >
-                  <View class="px-2.5 py-1 rounded-full bg-zinc-900/85 border border-zinc-700/80">
-                    <Text class="text-xs font-medium text-white" style={{ numberOfLines: 1 }}>
-                      {`${visibleAction()!.source === "ai" ? "AI · " : ""}${visibleAction()!.label}`}
-                    </Text>
+                  <View
+                    class="absolute w-7 h-7 rounded-full border-2 border-accent bg-accent/20"
+                    style={{
+                      left: Math.max(0, Math.round(visibleAction()!.nx! * canvasBox().w) - 14),
+                      top: Math.max(0, Math.round(visibleAction()!.ny! * canvasBox().h) - 14),
+                      pointerEvents: "none",
+                    }}
+                  />
+                </If>
+                {/* Floating Claude-style Status Pill during AI / User Interaction */}
+                <If when={Boolean(visibleAction()?.label)}>
+                  <View
+                    class="absolute bottom-2.5 left-2.5 right-2.5 items-center"
+                    style={{ pointerEvents: "none" }}
+                  >
+                    <View class="px-3 py-1 rounded-full bg-card/95 border border-border shadow-sm flex-row items-center gap-1.5">
+                      <If when={visibleAction()!.source === "ai"}>
+                        <LiveDot />
+                      </If>
+                      <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                        {visibleAction()!.source === "ai"
+                          ? `${L("simulator.aiActing")} · ${visibleAction()!.label}`
+                          : visibleAction()!.label}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              </If>
+                </If>
+              </View>
             </View>
             <Text class="text-xs text-muted-foreground">{L("simulator.tapHint")}</Text>
           </View>
         </If>
       </View>
 
-      {/* Quick Control Bar & Unicode Input */}
+      {/* Clean Claude-style Control & Composer Footer */}
       <If when={activeDevice()?.state === "booted"}>
-        <View class="px-3 py-2 border-t border-border flex-col gap-2">
+        <View class="px-3 py-2.5 border-t border-sidebar-border bg-sidebar flex-col gap-2">
           <View class="flex-row flex-wrap items-center gap-1.5">
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+              class={controlPill}
               onPress={() =>
                 runInteraction(() =>
                   pressSimulatorButton({ deviceId: activeDevice()?.id, button: "home", source: "user" }),
@@ -405,7 +445,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+              class={controlPill}
               onPress={() =>
                 runInteraction(() =>
                   pressSimulatorButton({ deviceId: activeDevice()?.id, button: "back", source: "user" }),
@@ -416,7 +456,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+              class={controlPill}
               onPress={() =>
                 runInteraction(() =>
                   swipeSimulator({ deviceId: activeDevice()?.id, direction: "down", source: "user" }),
@@ -427,7 +467,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+              class={controlPill}
               onPress={() =>
                 runInteraction(() =>
                   swipeSimulator({ deviceId: activeDevice()?.id, direction: "up", source: "user" }),
@@ -438,7 +478,7 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
+              class={controlPill}
               onPress={() => {
                 const nextDark = !darkPreview();
                 darkPreview.set(nextDark);
@@ -457,10 +497,10 @@ export function SimulatorTab(props: SimulatorTabProps) {
             </View>
           </View>
 
-          <View class="flex-row items-center gap-1.5">
+          <View class="pl-3 pr-1 py-1 rounded-xl bg-card border border-border flex-row items-center gap-1.5">
             <Input
               accessibilityLabel={L("simulator.typePlaceholder")}
-              class="flex-1 h-8 px-2.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+              class="flex-1 h-7 bg-transparent text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={L("simulator.typePlaceholder")}
               value={textDraft()}
               onChange={(e) => textDraft.set(e.value)}
@@ -468,13 +508,14 @@ export function SimulatorTab(props: SimulatorTabProps) {
             />
             <View
               role="button"
+              accessibilityLabel={L("common.send")}
               accessibilityState={{ disabled: !textDraft() }}
-              class={`h-8 px-2.5 rounded-lg bg-primary items-center justify-center active:scale-95 ${
-                textDraft() ? "" : "opacity-40"
+              class={`w-7 h-7 rounded-full bg-primary items-center justify-center active:scale-95 transition-opacity ${
+                textDraft() ? "hover:opacity-90" : "opacity-40"
               }`}
               onPress={handleSendText}
             >
-              <Text class="text-xs font-medium text-primary-foreground">{L("common.send")}</Text>
+              <Icon name="arrow-up" size={13} tone="primary-foreground" />
             </View>
           </View>
         </View>

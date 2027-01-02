@@ -215,7 +215,7 @@ export function createAppStore(mobile: boolean) {
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
   const chromeMcpAutoConnect = signal<boolean>(false);
-  const simulatorEnabled = signal<boolean>(false);
+  const simulatorEnabled = signal<boolean>(true);
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");

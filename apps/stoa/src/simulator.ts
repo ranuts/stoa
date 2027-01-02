@@ -1215,7 +1215,9 @@ export async function callSimulatorTool(toolName: string, rawArgs: string): Prom
   }
 
   const deviceId = typeof args.deviceId === "string" ? args.deviceId : undefined;
-  activityListener?.();
+  if (toolName !== "sim__list_devices") {
+    activityListener?.();
+  }
 
   try {
     switch (toolName) {
@@ -1223,6 +1225,9 @@ export async function callSimulatorTool(toolName: string, rawArgs: string): Prom
         const list = await listSimulatorDevices();
         if (list.length === 0) {
           return "No local iOS Simulators or Android devices detected.";
+        }
+        if (list.some((d) => d.state === "booted")) {
+          activityListener?.();
         }
         return list
           .slice(0, 20)

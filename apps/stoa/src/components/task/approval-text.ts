@@ -16,6 +16,12 @@ const QUESTIONS: Record<string, I18nKey> = {
   read_chrome_tab: "task.askChromeTab",
   open_app_or_url: "task.askOpen",
   fetch_url: "task.askFetch",
+  sim__boot_device: "task.askSimBoot",
+  sim__launch_app: "task.askSimLaunch",
+  sim__tap: "task.askSimInteract",
+  sim__swipe: "task.askSimInteract",
+  sim__type_text: "task.askSimInteract",
+  sim__press_button: "task.askSimInteract",
 };
 
 /** Typed risk code -> i18n key map (primary lookup; no English prose coupling). */

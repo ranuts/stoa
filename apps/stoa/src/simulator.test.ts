@@ -1,8 +1,11 @@
 import { expect, test } from "nsh/test";
 import { decodeToolMediaResult, encodeToolMediaResult, stripToolMediaMarker } from "@stoa/inference";
+import { approvalQuestion } from "./components/task/approval-text";
+import { describeToolCall } from "./components/ToolActivityTimeline";
 import { CONNECTOR_CATALOG, appServiceOf } from "./connectors";
 import { resolveConnectorRuntime, type ConnectorRuntimeInput } from "./connector-registry";
-import { isExternalTool, isMutatingTool, toolDisplayName } from "./harness/tools/schema";
+import { isExternalTool, isMutatingTool, selectToolsForTurn, toolDisplayName } from "./harness/tools/schema";
+import { buildStaticSystemPrompt } from "./harness/turn-prompts";
 import { mcpResultText } from "./mcp";
 import {
   formatUiElementsForLlm,
@@ -134,4 +137,106 @@ test("mcpResultText encodes MCP image content blocks cleanly without leaking raw
   expect(decoded.images).toEqual([`data:image/png;base64,${b64}`]);
   expect(stripToolMediaMarker(raw)).toBe("Captured frame");
   expect(encodeToolMediaResult("plain", ["not-an-image"])).toBe("plain");
+});
+
+test("selectToolsForTurn auto-exposes all sim__* tools on cloud and contextually on local without MCP truncation", () => {
+  const cloudTools = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "ask",
+    userText: "Check the login flow",
+    routeTarget: "cloud",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    platform: "macos",
+  });
+  const cloudSimNames = cloudTools.map((t) => t.function.name).filter((n) => n.startsWith("sim__"));
+  expect(cloudSimNames.length).toBe(9);
+
+  const readonlyTools = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "readonly",
+    userText: "Open simulator",
+    routeTarget: "cloud",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    platform: "macos",
+  });
+  const roSimNames = readonlyTools.map((t) => t.function.name).filter((n) => n.startsWith("sim__"));
+  expect(roSimNames).toEqual(["sim__list_devices", "sim__describe_ui", "sim__screenshot"]);
+
+  const localPlain = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "ask",
+    userText: "What is 2 + 2?",
+    routeTarget: "local",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    platform: "macos",
+  });
+  expect(localPlain.some((t) => t.function.name.startsWith("sim__"))).toBe(false);
+
+  const localHint = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "ask",
+    userText: "打开本机模拟器帮我点一下设置",
+    routeTarget: "local",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    platform: "macos",
+  });
+  expect(localHint.filter((t) => t.function.name.startsWith("sim__")).length).toBe(9);
+
+  const localActive = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
+    permissionMode: "ask",
+    userText: "Verify the next screen",
+    routeTarget: "local",
+    mcpTools: SIMULATOR_OPENAI_TOOLS,
+    simulatorActive: true,
+    platform: "macos",
+  });
+  expect(localActive.filter((t) => t.function.name.startsWith("sim__")).length).toBe(9);
+});
+
+test("buildStaticSystemPrompt, describeToolCall, and approvalQuestion support localized simulator UX", () => {
+  const now = new Date("2027-01-02T12:00:00Z");
+  expect(buildStaticSystemPrompt("Base.", now, "en")).not.toContain("[Local Simulator]");
+  expect(buildStaticSystemPrompt("Base.", now, "en", { hasSimulator: true })).toContain("[Local Simulator]");
+  expect(buildStaticSystemPrompt("基础提示词", now, "zh", { hasSimulator: true })).toContain("[本机模拟器]");
+
+  const tapTarget = describeToolCall(
+    { id: "t1", name: "sim__tap", args: JSON.stringify({ target: "Settings" }) },
+    "zh",
+  );
+  expect(tapTarget).toMatchObject({ icon: "monitor", verb: "点击模拟器", summary: "Settings" });
+
+  const tapCoords = describeToolCall(
+    { id: "t2", name: "sim__tap", args: JSON.stringify({ x: 0.5, y: 0.25 }) },
+    "en",
+  );
+  expect(tapCoords).toMatchObject({ icon: "monitor", verb: "Tap simulator", summary: "(50%, 25%)" });
+
+  expect(
+    approvalQuestion(
+      { toolName: "sim__boot_device", summary: "iPhone 16 Pro", detail: "{}", riskLevel: "normal" },
+      "zh",
+    ),
+  ).toBe("可以启动本机模拟器吗？");
+  expect(
+    approvalQuestion(
+      { toolName: "sim__tap", summary: "Settings", detail: "{}", riskLevel: "normal" },
+      "en",
+    ),
+  ).toBe("Interact with the simulator?");
 });

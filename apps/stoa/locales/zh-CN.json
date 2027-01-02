@@ -680,7 +680,16 @@
     "deleteFile": "删除文件",
     "moveFile": "移动文件",
     "think": "思考",
-    "anyTool": "使用工具"
+    "anyTool": "使用工具",
+    "simList": "查找本机模拟器",
+    "simBoot": "启动模拟器",
+    "simLaunch": "在模拟器中打开",
+    "simDescribe": "查看模拟器界面",
+    "simScreenshot": "截取模拟器画面",
+    "simTap": "点击模拟器",
+    "simSwipe": "滑动模拟器",
+    "simType": "在模拟器输入",
+    "simButton": "按下模拟器按键"
   },
   "shortcuts": {
     "title": "快捷键",
@@ -1194,6 +1203,9 @@
     "askFetch": "可以打开这个网页吗？",
     "askClipboard": "可以读取剪贴板吗？",
     "askScript": "可以运行这段脚本吗？",
+    "askSimBoot": "可以启动本机模拟器吗？",
+    "askSimLaunch": "可以在模拟器中打开它吗？",
+    "askSimInteract": "可以操作本机模拟器吗？",
     "askTool": "可以使用 {{tool}} 吗？",
     "impactNormal": "你回答之前，它不会动手。",
     "impactHigh": "这一步可能无法撤销，看清楚再允许。",
@@ -1530,6 +1542,13 @@
     "tapHint": "直接点击画面即可交互，AI 操作时同步高亮",
     "homeBtn": "主屏幕",
     "backBtn": "返回",
-    "typePlaceholder": "输入文字到模拟器…"
+    "typePlaceholder": "输入文字到模拟器…",
+    "cardTitle": "本机模拟器",
+    "cardSubtitle": "实时交互预览 · 点击查看并直接操控",
+    "openPreview": "查看",
+    "livePill": "实时",
+    "pausedPill": "已暂停",
+    "aiActing": "AI 正在操作",
+    "refreshDevices": "重新扫描设备"
   }
 }

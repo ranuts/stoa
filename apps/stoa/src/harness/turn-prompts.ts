@@ -11,16 +11,23 @@ export function buildStaticSystemPrompt(
   basePrompt: string,
   now: Date = new Date(),
   lang: "zh" | "en" = "en",
+  opts?: { hasSimulator?: boolean },
 ): string {
   const pad2 = (n: number) => String(n).padStart(2, "0");
   if (lang === "zh") {
     const weekdaysZh = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
     const dateZh = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${weekdaysZh[now.getDay()]}）`;
-    return `${basePrompt.trim()}\n\n[当前日期]\n今天是 ${dateZh}。\n[回答准则]\n1. 请严格使用简体中文回答，禁止中途切换为英文。\n2. 涉及实时行情、新闻、天气或未验证事实时，若工具未返回确凿数据，必须直接如实告知未获取到，严禁凭日期、训练记忆或常识猜测编造。`;
+    const simNote = opts?.hasSimulator
+      ? "\n[本机模拟器]\n你可以直接调用 sim__* 工具（sim__list_devices、sim__boot_device、sim__launch_app、sim__describe_ui、sim__screenshot、sim__tap、sim__swipe、sim__type_text、sim__press_button）自动发现、启动、查看并点击验证本机 iOS/Android 模拟器。调用后桌面右侧会自动弹出实时预览画面；优先用 sim__describe_ui 精确定位元素，并用 sim__screenshot 确认视觉结果。"
+      : "";
+    return `${basePrompt.trim()}\n\n[当前日期]\n今天是 ${dateZh}。\n[回答准则]\n1. 请严格使用简体中文回答，禁止中途切换为英文。\n2. 涉及实时行情、新闻、天气或未验证事实时，若工具未返回确凿数据，必须直接如实告知未获取到，严禁凭日期、训练记忆或常识猜测编造。${simNote}`;
   }
   const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const dateOnly = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]})`;
-  return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.`;
+  const simNote = opts?.hasSimulator
+    ? "\n[Local Simulator]\nYou can proactively discover, boot, inspect, and interact with local iOS/Android simulators via sim__* tools (sim__list_devices, sim__boot_device, sim__launch_app, sim__describe_ui, sim__screenshot, sim__tap, sim__swipe, sim__type_text, sim__press_button). Using them automatically opens the live desktop preview pane; prefer sim__describe_ui for semantic element targeting and sim__screenshot for visual verification."
+    : "";
+  return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.${simNote}`;
 }
 
 /**

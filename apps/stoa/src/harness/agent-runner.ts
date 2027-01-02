@@ -184,6 +184,7 @@ export interface AgentTurnContext {
   customSystemPrompt: string;
   chromeMcpConn: StdioMcpConnection | null;
   extraMcpTools?: OpenAIToolDef[];
+  simulatorActive?: boolean;
   callExtraMcpTool?: (toolName: string, rawArgs: string, signal?: AbortSignal) => Promise<string | null>;
 
   // Side-effect callbacks into App state
@@ -564,16 +565,19 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     routeTarget: effectiveRoute,
     mcpTools: ctx.extraMcpTools ?? [],
     chromeMcpTools: ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : [],
+    simulatorActive: ctx.simulatorActive,
   });
 
   const targetBaseUrl = effectiveRoute === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
   const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
   const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : ctx.localModelId;
 
+  const hasSimulatorTools = openAiTools.some((t) => t.function.name.startsWith("sim__"));
   const effectiveSystem = buildStaticSystemPrompt(
     ctx.customSystemPrompt.trim() || ctx.systemPrompt,
     now,
     threadLang,
+    { hasSimulator: hasSimulatorTools },
   );
 
   const fullHistory = historyForModel(session);
