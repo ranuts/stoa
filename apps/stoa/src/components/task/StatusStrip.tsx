@@ -170,7 +170,7 @@ export function StatusStrip(props: StatusStripProps) {
             tooltip={<Tooltip>{props.contextLabel()}</Tooltip>}
             class={pillBtn}
             onPress={() => {
-              if (pct() >= 50) props.onCompactContext?.();
+              props.onCompactContext?.();
             }}
           >
             <View class="w-10 h-1.5 rounded-full bg-foreground/15 overflow-hidden">

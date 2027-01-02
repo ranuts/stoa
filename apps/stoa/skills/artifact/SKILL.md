@@ -16,13 +16,15 @@ Use the `publish_artifact` tool to create a polished, self-contained artifact fo
    - Output a single-file, zero-placeholder, immediately runnable HTML/CSS/Vanilla JS, SVG, or Mermaid document (no build step, never `// ... rest of code`).
    - Reuse the exact same `id` on follow-up edits to iterate versions cleanly (`v1 -> v2 -> v3`).
 
-3. **Native Light/Dark Theming**:
-   - Style using Stoa's host-injected semantic CSS variables (`var(--background)`, `var(--card)`, `var(--secondary)`, `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--accent)`, `var(--primary)`, `var(--primary-foreground)`, `var(--destructive)`, `var(--chart-1)`..`var(--chart-6)`) instead of hardcoded white/slate colors.
+3. **Native Ranui Light/Dark Theming & Motion Tokens**:
+   - Style using Stoa's host-injected semantic CSS variables (`var(--background)`, `var(--card)`, `var(--secondary)`, `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--accent)`, `var(--primary)`, `var(--primary-foreground)`, `var(--destructive)`, `var(--chart-1)`..`var(--chart-6)`) rather than hardcoded colors.
+   - Use Stoa's injected motion tokens (`var(--ease-standard)`, `var(--ease-snappy)`, `var(--duration-fast)`, `var(--duration-base)`) on `transform`/`opacity` only, respecting `@media (prefers-reduced-motion: reduce)`.
 
-4. **Anti-Slop Visual Craft**:
-   - Intentional visual hierarchy, crisp spacing, restrained typography (`font-weight <= 500`, minimum `12px` text including SVG `<text>`, `font-variant-numeric: tabular-nums` for numbers/metrics).
-   - Responsive down to `310px` right-dock width (`overflow-x: auto` for wide tables/SVGs).
-   - No cliché purple gradients, no excessive centered-everything layouts, no fabricated external image URLs.
-   - Quote Mermaid node labels containing parentheses or brackets (e.g. `id["Label (Info)"]`).
+4. **Anti-Nesting & Anti-Slop Visual Craft**:
+   - **Zero card-inside-card nesting**: reach for whitespace, alignment spines, typographic weight, and `1px` hairline dividers before wrapping regions in nested bordered boxes.
+   - **Monochrome primary actions**: primary buttons use `var(--primary)` / `var(--primary-foreground)`; reserve `var(--accent)` for links, active indicators, and focus rings.
+   - Crisp typography (`font-weight <= 600`, minimum `12px` text including SVG `<text>`, `font-variant-numeric: tabular-nums` for numbers/metrics, `line-height >= 1.7` for CJK body text).
+   - **Restrained micro-feedback**: crisp button press states, copy-to-check confirmation, and smooth tab/disclosure transitions — no gratuitous bounce, purple gradients, or particle clutter.
+   - Responsive down to `310px` right-dock width (`overflow-x: auto` for wide tables/SVGs); quote Mermaid node labels containing parentheses or brackets (e.g. `id["Label (Info)"]`).
 
 User request:

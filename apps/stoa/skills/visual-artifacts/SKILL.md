@@ -10,7 +10,7 @@ Use `publish_artifact` to communicate UI choices, interactive prototypes, decks,
 
 ### 1. Choose the Right Interactive Format
 
-- **Artboard (Option Picker)** — Whenever there are 2–3 meaningful UI/UX or architecture directions, draw them side by side as crisp selectable cards, mark one as `Recommended` with a 1-sentence rationale, let the user select a card + add an optional note, and include a **Submit Choice** button.
+- **Artboard (Option Picker)** — Whenever there are 2–3 meaningful UI/UX or architecture directions, draw them side by side as crisp selectable options, mark one as `Recommended` with a 1-sentence rationale, let the user select an option + add an optional note, and include a **Submit Choice** button.
 - **Interactive Bench** — For spacing, typography, animation curves, or pricing/data models, render live sliders/toggles that update the preview in real time plus a **Send Settings to Stoa** button.
 - **Slides Deck** — For reviews or summaries, render keyboard-navigable (`←` / `→`) full-bleed slides with slide counter and clean hierarchy.
 - **Verify Report** — After implementing a feature, render each acceptance claim / screen state with **Pass** / **Reject (+ note)** buttons and a **Submit Review** button.
@@ -21,17 +21,19 @@ Stoa injects `window.stoa` inside every HTML artifact preview so user clicks flo
 
 ```js
 // Submit a chosen Artboard option
-window.stoa?.pick("Option B — Slide-over drawer", optionalNote);
+window.stoa?.pick("Option B — Editorial Hairline Split", optionalNote);
 
 // Submit a structured verification verdict or tuned parameters
-window.stoa?.submit("Approved Option B with compact header spacing");
+window.stoa?.submit("Approved Option B with Ranui Graphite tokens");
 ```
 
-Always provide clear visual confirmation ("Sent to Stoa ✓") when a button calls `window.stoa?.pick(...)` or `window.stoa?.submit(...)`.
+Always provide clear tactile confirmation ("Sent to Stoa ✓") when a button calls `window.stoa?.pick(...)` or `window.stoa?.submit(...)`.
 
-### 3. Follow Stoa's Visual Craft (`DESIGN.md`)
+### 3. Follow Stoa × Ranui Visual & Motion Craft (`DESIGN.md`)
 
-- **Theme-native**: Style exclusively with Stoa's injected CSS variables (`var(--background)`, `var(--card)`, `var(--secondary)`, `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--accent)`, `var(--primary)`, `var(--primary-foreground)`, `var(--destructive)`, `var(--chart-1)`..`var(--chart-6)`).
+- **Theme-native**: Style exclusively with Stoa's injected Ranui CSS variables (`var(--background)`, `var(--card)`, `var(--secondary)`, `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--accent)`, `var(--primary)`, `var(--primary-foreground)`, `var(--destructive)`, `var(--chart-1)`..`var(--chart-6)`).
+- **Zero card-inside-card nesting**: Separate inner sections with `1px` hairlines and spacing (`16–24px`), not concentric borders.
+- **Restrained motion**: Use `var(--ease-standard)` / `var(--ease-snappy)` on `transform` and `opacity` only; keep `tabular-nums` on live metrics; respect `prefers-reduced-motion`.
 - **Self-contained & crisp**: Zero external CDN imports, zero placeholder comments, clean 12px+ typography, generous whitespace, responsive down to 360px mobile width.
 - **Iterative**: Reuse the same artifact `id` on follow-up revisions so Stoa tracks versions cleanly (`v1 → v2 → v3`).
 

@@ -118,7 +118,7 @@ export function TopBar(props: TopBarProps) {
             <View
               role="button"
               accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.chooseDesktopModel")}
-              class="min-h-11 py-0.5 px-3.5 rounded-full bg-background/55 dark:bg-card/60 shadow-sm active:scale-95 items-center justify-center max-w-full transition-all"
+              class={`min-h-11 px-3.5 rounded-full active:scale-95 items-center justify-center max-w-full transition-all ${glassMobilePillClass()}`}
               style={GLASS_PILL_STYLE}
               ios={GLASS_MOBILE_BAR_IOS}
               onPress={() => {

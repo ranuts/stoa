@@ -3,80 +3,83 @@
 Authoritative visual, layout, and interaction constitution for every `ranuts/stoa` surface:
 Desktop (macOS, Windows, Linux), Mobile (iOS, Android), Web Workbench (`apps/site`), and Interactive Artifacts.
 
-Inspired by **macOS 27 Tahoe Liquid Glass HIG**, **Claude Desktop**, **Linear**, **Arc**, and **Artideck** (`Pick → Comment → Verify`).
+Built on **Ran Design (`ranui` v1.0.0 Graphite tokens)**, **macOS 27 Tahoe / iOS 26 Liquid Glass HIG**, **Linear**, **Zed**, and **Artideck** (`Pick → Comment → Verify`).
 
 ---
 
-## 1. Aesthetic Philosophy: Translucent Glass Frame + Calm Editorial Surface
+## 1. Aesthetic Philosophy: Ranui Graphite Hairlines + Selective Mobile Glass
 
-Stoa separates **chrome** from **content** into three deliberate elevation tiers:
+Stoa separates **reading surfaces** from **floating chrome** while maintaining strict anti-nesting restraint:
 
-1. **Tier 0 — Native Glass Shell (Outer Frame & Sidebar)**
-   - **macOS**: `<Window backdrop="sidebar" />` + `bg-transparent` outer shell so wallpaper depth refracts cleanly without milky wash.
-   - **Windows 11**: `backdrop="sidebar"` + `bg-sidebar/55` (Mica/Acrylic bleed).
-   - **Linux**: solid `bg-sidebar` fallback.
-   - **iOS 26+ / Android 13+**: floating Liquid Glass chrome (`TopBar`, `Composer` capsule, `BottomSheet`, `RemoteScreen` HUD) over a crisp solid reading feed.
-2. **Tier 1 — Floating Elevated Reading Cards (Main Canvas & Side Docks)**
-   - Content cards (`TaskWorkbench`, `WorkspacePanel`, `SourcesDrawer`, `EngineDrawer` detail) float inside the glass shell with `rounded-2xl`, subtle specular edge (`border-white/60 dark:border-white/10`), and generous `8px` gutters.
-   - Reading backgrounds are high-contrast and calm: **Warm Alabaster Paper** (`#fcfcfa`) in Light mode and **Smoked Obsidian** (`#141519`) in Dark mode.
-3. **Tier 2 — Interactive Liquid Glass Controls & Overlays**
-   - Top-bar pill clusters, segmented tab controls, active sidebar pills, scroll-to-bottom FABs, popovers, and context menus use `nsh 0.12.0`'s native `glassEffect: "regular"` / `"regular interactive"` with `backdropFilter: "blur(...)"` fallback.
+1. **Desktop — Editorial Monochrome Split (Hairline Pro + Native OS Chrome)**
+   - Clean `1px` hairline dividers (`border-border`), neutral Graphite canvas (`#ffffff` light / `#0a0a0b` dark), and subtle sidebar (`#f7f7f8` / `#111113`).
+   - Reactive native OS window chrome (`titleBarInsets()`) so macOS traffic lights (left), Windows 11 caption controls (right), and Linux GTK buttons each feel 100% native.
+   - **Zero card-inside-card nesting**: settings rows, thread rows, tool timelines, and diff blocks sit directly on the canvas separated by `1px` hairlines and `16–32px` whitespace rhythm — never boxed inside boxes.
+2. **Mobile — Floating Liquid Glass Companion (iOS 26+ / Android 13+)**
+   - Unified 3-capsule Liquid Glass TopBar (`glassMobilePillClass()`), floating Liquid Glass Composer, and 24–28px rounded Glass BottomSheets (`WorkSheet`, `Notifications`, `RemoteModelSheet`) over a solid, high-contrast Ranui reading feed.
+   - Dark surfaces (`MobileRemoteHub`, `RemoteScreenModal`) align directly to Ranui Dark (`#0a0a0b` / `#111113` / `#18181b`) with monochrome white primary CTAs.
+3. **Monochrome Primary Emphasis**
+   - Primary CTAs are **monochrome** (`#111113` with `#ffffff` ink in Light; `#ededef` with `#0a0a0b` ink in Dark).
+   - Accent blue (`#084ec0` light / `#5b9dff` dark) is reserved strictly for links, active indicators, citation badges, and focus rings — never overused as loud fills on every button.
 
 ---
 
-## 2. Color Tokens & WCAG Contrast Red Lines
+## 2. Color Tokens & WCAG Contrast Red Lines (`ranui` v1.0.0 Aligned)
 
 Defined in `apps/stoa/nsh.json` and mechanically enforced by `apps/stoa/src/theme-contrast.test.ts` (**minimum 4.5:1** for all text on every surface):
 
-| Role | Light (Warm Paper) | Dark (Smoked Obsidian) | Usage |
+| Role | Light (Ranui Graphite) | Dark (Ranui Graphite) | Usage |
 | --- | --- | --- | --- |
-| `background` | `#fcfcfa` | `#141519` | Primary reading canvas |
-| `card` | `#ffffff` | `#1a1b20` | Elevated dock cards, composer, grouped settings |
-| `secondary` | `#f4f3ef` | `#22242a` | Inset subcards, tool timelines, code headers |
-| `muted` | `#ecebe6` | `#2a2c34` | Segmented tracks, hover fills, chips |
-| `foreground` | `#0f1115` | `#f4f5f7` | Primary text |
-| `muted-foreground` | `#5c6066` | `#9ca2ad` | Secondary labels, metadata |
-| `accent` | `#2554bc` | `#6e9bff` | Primary interactive highlight, running dots, focus rings |
-| `destructive` | `#c20f0f` | `#f56868` | Errors, stop/delete actions |
-| `border` | `#e4e3dd` | `#2b2d35` | Hairline dividers |
+| `background` | `#ffffff` | `#0a0a0b` | Primary reading canvas |
+| `card` | `#ffffff` | `#18181b` | Elevated surfaces, popovers, dark sheets |
+| `secondary` | `#f7f7f8` | `#1c1c20` | Subtle zones, code slabs, HITL wash |
+| `muted` | `#f0f0f2` | `#232328` | Selected nav wash, segmented tracks |
+| `foreground` | `#111113` | `#ededef` | Primary text & monochrome primary CTA |
+| `muted-foreground` | `#55555e` | `#a1a1aa` | Secondary labels, metadata |
+| `accent` | `#084ec0` | `#5b9dff` | Links, focus rings, running dots, active indicators |
+| `destructive` | `#c80d2b` | `#ff676d` | Errors, stop/delete actions, diff removals |
+| `border` | `#e4e4e8` | `#26262b` | `1px` hairline dividers |
+| `sidebar` | `#f7f7f8` | `#111113` | Desktop navigation sidebar |
 
 ---
 
-## 3. Spatial Grid & Cross-Platform Alignment Invariants
+## 3. Spatial Grid, Typography & Cross-Platform Invariants
 
 - **Unified Desktop Top Chrome**: Always `h-11` (`44px`), matching `<Window titleBar={{ style: "hidden", height: 44 }} />` so macOS traffic lights (`y = 22px` center) align horizontally with every header control across all columns.
-- **Dynamic OS Window-Button Insets**: Never hardcode `pl-20` or ignore right-side caption buttons. Always read reactive `titleBarInsets()` (`titleBar().left` & `titleBar().right`) so:
-  - macOS clears traffic lights on the left and collapses cleanly in Full Screen (`left === 0`);
-  - Windows & Linux clear Min/Max/Close caption buttons on the right (`right > 0`) on whichever column touches the window's right edge.
-- **Unified Card Top & Bottom Baselines**:
-  - Sidebar search bar, Center Canvas top edge, and Right Dock top edge all start at exact `y = 44px`.
-  - All floating cards terminate flush above the `h-7` (`28px`) bottom `StatusStrip` (or `pb-2` in Settings / secondary windows).
+- **Dynamic OS Window-Button Insets**: Always read reactive `titleBarInsets()` (`titleBar().left` & `titleBar().right`) so macOS clears traffic lights on the left (collapsing to `0` in Full Screen), while Windows and Linux clear right-side caption controls on whichever column touches the right edge.
+- **4px Spacing Scale & Alignment Spines**: `4px` inside one control, `8px` between related controls, `16px` between groups, `24–32px` between major regions. CJK running prose uses generous leading (`~1.7`); all numeric metrics (`tok/s`, `%`, timers, diffs) use `tabular-nums`.
 - **Mobile Touch & Safe-Area Rules**:
   - Every interactive touch target on iOS/Android is `>= 44×44pt` (`w-11 h-11` / `min-h-11`).
-  - Every full-screen page, drawer, sheet, and modal applies `safeArea().top`, `safeArea().bottom`, **and** horizontal `safeArea().left / right` for landscape notches/Dynamic Island.
-  - Narrow-phone floor is **360px**: no horizontal clipping or crushed single-row toolbars at `360px`.
-- **Motion**: Prefer `nsh 0.12.0` native `spring(360, 32)` for pane/panel transitions and `createMotion` for sheet/popover entrances; respect system reduced-motion settings.
+  - Every full-screen page, drawer, sheet, and modal applies `safeArea().top`, `safeArea().bottom`, **and** horizontal `safeArea().left / right`.
+  - Narrow-phone floor is **360px**: zero horizontal clipping or crushed single-row toolbars at `360px`.
 
 ---
 
-## 4. Visual Artifacts Loop (`Pick → Comment → Verify`)
+## 4. Restrained Motion & Micro-Interaction Craft (`/motion`)
+
+Guided by `apps/stoa/skills/ui-motion/SKILL.md`:
+
+- **Critically-damped curves (no wobble on tools)**: `200ms cubic-bezier(0.2, 0, 0, 1)` (`--ease-standard`), `140ms cubic-bezier(0.33, 0, 0.15, 1)` (`--ease-snappy`), and native `nsh` `spring(360, 32)` for pane/sheet transitions. Never animate theme color switches or use `transition: all`.
+- **Native `nsh` safe patterns**: Breathing `LiveDot` for active execution, discrete opacity-stepped rows for live Reasoning Peek, `CopyCheckPill` for immediate copy confirmation, and `tabular-nums` for live metrics (`tok/s`, context `%`, download progress).
+- **Reduced motion first**: Respect `prefers-reduced-motion` everywhere (disable travel/spring motion; fall back to instant or short opacity fade).
+
+---
+
+## 5. Visual Artifacts Loop (`Pick → Comment → Verify`)
 
 Stoa treats Artifacts as **interactive decision surfaces**, not dead read-only HTML:
 
-- **Bidirectional Bridge**: `ArtifactPreview` injects `window.stoa` (`submit`, `pick`, `comment`, `verify`) over `<WebView onMessage>` so clicking an option or submitting a review inside an Artifact sends structured feedback directly back to the active conversation.
-- **Pin-Comment Overlay**: Users can toggle **Annotate** on any HTML/SVG/Mermaid preview, click any rendered element, attach a short comment, and send the element context + note back to the assistant.
-- **Standard Interactive Formats** (documented in `apps/stoa/skills/visual-artifacts/SKILL.md`):
-  1. **Artboard** — 2–3 side-by-side UI/flow options with a recommended badge and one-click Pick + Submit.
-  2. **Interactive Bench** — Live sliders/toggles tuning motion, layout, or parameters with Submit values.
-  3. **Slides** — Clean keyboard-navigable decks in Light/Dark theme.
-  4. **Verify Report** — Acceptance checklist with per-claim Pass / Reject feedback.
+- **Bidirectional Bridge**: `ArtifactPreview` injects `window.stoa` (`submit`, `pick`, `comment`, `verify`) over `<WebView onMessage>` with a per-render nonce and user-activation gate.
+- **Multi-Pin Batch Review Overlay**: Users can toggle **Annotate** on any HTML/SVG/Mermaid preview, drop numbered review pins (`1, 2, 3`) across multiple elements, and submit all critiques together in one structured prompt.
+- **Standard Interactive Formats** (documented in `apps/stoa/skills/visual-artifacts/SKILL.md`): Artboard, Interactive Bench, Slides Deck, and Verify Report.
 
 ---
 
-## 5. Strict Visual Anti-Patterns (Never Do These)
+## 6. Strict Visual Anti-Patterns (Never Do These)
 
-1. **Never paint `/80`–`/95` opaque backgrounds on top of `glassEffect`** on macOS/iOS/Android — `glassEffect` renders *behind* `backgroundColor`, so heavy fills bury Apple Liquid Glass refraction and edge highlights.
-2. **Never mount a transparent full-window overlay on top of a visible workbench** — hide the underlying workbench (`visibility: "hidden", pointerEvents: "none"`) while preserving scroll/terminal state so zero text ghosts through.
-3. **Never use Tailwind JIT arbitrary bracket syntax (`[...]`)** — standard Tailwind tokens only (`scripts/verify-quality.ts` mechanically rejects arbitrary brackets).
-4. **Never use `window.prompt` / `window.confirm` in Web Workbench** — use inline editors or in-modal confirmation states.
-5. **Never hardcode raw `#fff`/`#000` inside Artifact HTML** — always consume Stoa's injected CSS variables (`var(--background)`, `var(--card)`, `var(--foreground)`, `var(--accent)`, `var(--border)`).
+1. **Never nest cards inside cards**: reach for whitespace, alignment spines, weight, and `1px` hairlines before adding another border or elevated box.
+2. **Never paint `/80`–`/95` opaque backgrounds on top of `glassEffect`** on macOS/iOS/Android — `glassEffect` renders *behind* `backgroundColor`, so heavy fills bury Liquid Glass refraction.
+3. **Never mount a transparent full-window overlay on top of a visible workbench** — hide the underlying workbench (`visibility: "hidden", pointerEvents: "none"`) while preserving scroll/terminal state so zero text ghosts through.
+4. **Never use Tailwind JIT arbitrary bracket syntax (`[...]`)** — standard Tailwind tokens only (`scripts/verify-quality.ts` mechanically rejects arbitrary brackets).
+5. **Never use `window.prompt` / `window.confirm` in Web Workbench** — use inline editors or in-modal confirmation states.
+6. **Never hardcode raw `#fff`/`#000` inside Artifact HTML** — always consume Stoa's injected CSS variables (`var(--background)`, `var(--card)`, `var(--foreground)`, `var(--accent)`, `var(--border)`).
